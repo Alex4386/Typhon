@@ -2905,6 +2905,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - "hawaiian fountain" overran too (12.5 ms, one tick, no stack), with and without the change.
     - So most overruns are jitter on this machine. The save's one-region pieces are the
       repeatable one; P29 reported it too. They are in the store and lava code, not touched here.
+    - Both the save's pieces and the conduit's tail were done in step
+      "save-and-plumbing-budget" (below, after the step sections of P15).
   - Tests: the products, bombs, crater, phreatomagmatic, sea-pass, submerged, hydrothermal, seal,
     plumbing-events, visual-protocol and edifice tests in `:core:test` pass (231 tests).
     `:core:longTest`: `PlumbingEdificeTest` and `GuidedFissureTest` give the same numbers as
@@ -5727,6 +5729,59 @@ min. Nearly all of it is `PlumbingEdificeTest.aVentUnderWaterRecordsWetEruptions
 - Also found: `GeothermalTest.aHotBodyUnderAWaterTableGrowsItsFeaturesAndTwoRunsAgree`
   fails (one spring or geyser where it asks for two). It passes at `ff9ff04e` and fails
   from `18cbea6b` (the stress fix). Not changed in this step.
+
+Step save-and-plumbing-budget (2026-12-19), owner decision: two tick-guard overruns.
+
+- The save:
+  - `LavaCells` and `WaterLayer` took a whole region in one call of the save (up to 15 ms).
+    Both now take it in pieces within the save's budget (`RegionLayer.snapshotInPieces`):
+    lava a cell at a time, water an array at a time.
+  - The lava cells are sorted, and their fields numbered, on the writer thread. The file is
+    the same to the byte (checked against the old writer before it was removed).
+  - `AshGround` had the same stall (14.5 ms in "hawaiian fountain" once the other two were
+    gone). It is taken a tile at a time now.
+  - `beginSave` asked the store, for each file still in flight, whether it was queued, by
+    comparing it with every queued path. That took 6–8 ms at a world's close. A file is now
+    looked up with the folders it is in (`StoreIo.pendingFile`).
+- The plumbing (`Plumbing.stepConduits`):
+  - The parts of a conduit's step around its sub-steps ran past the budget: reading its
+    surroundings, the solve of a manual eruption's pressure (`ManualHold`, 60 bisections of
+    a drain solve, up to 16 ms on a wet vent), and what follows the sub-steps.
+  - Each part now goes on at the next call once a budget of time is spent. The parts after
+    the sub-steps: books and record; column and clots (`launch`); the other products; the
+    split between segments; the rest. The pressure is solved a drain at a time.
+  - The volcano's step waits for its conduits, as it did for cut sub-steps.
+  - A budget of units does not count these parts, so the tests that run under one cut where
+    they did and give the same numbers.
+  - Test: `PlumbingControlTest.aConduitStepCutAfterEachPartEndsWhereAWholeOneDoes`.
+- Tick guard, worst ms (overruns), on this machine, before and in two runs after:
+
+  | scenario          | call     | before      | after 1     | after 2     |
+  |-------------------|----------|-------------|-------------|-------------|
+  | fissure eruption  | plumbing | 2.42 (0)    | 9.37 (1)    | 0.85 (0)    |
+  |                   | tick     | 10.69 (1)   | 9.97 (2)    | 9.55 (2)    |
+  |                   | close    | 6.36        | 5.68        | 5.65        |
+  | hawaiian fountain | plumbing | 1.60 (0)    | 0.67 (0)    | 0.71 (0)    |
+  |                   | tick     | 11.65 (2)   | 14.48 (1)   | 7.37 (2)    |
+  |                   | close    | 5.95        | 4.90        | 5.17        |
+  | surtsey           | plumbing | 16.34 (6)   | 3.79 (0)    | 0.71 (0)    |
+  |                   | tick     | 17.57 (14)  | 15.28 (4)   | 16.70 (9)   |
+  |                   | close    | 8.45        | 5.21        | 6.17        |
+
+  - "after 1" is before the ash change: its hawaiian tick of 14.48 ms is
+    `AshGround.snapshot`. Its fissure plumbing overrun of 9.37 ms has no stack.
+  - "hawaiian fountain" passed in "after 2". Fissure and surtsey still fail, on other engines:
+    the bombs' booking (`DepositLedger.book`, `BombField.planAndBook`), the heat field's
+    `allocate`, a `SurfaceModel` patch made in a tick, and ticks with no stack.
+  - "maar" fails before any timing, on its explosions (P14e), as before.
+- Left: a world's close is one call, a save taken whole. It still takes 5–6 ms, now in
+  encoding `world.json` (`WorldStore.finishSave`) and in `PaletteCells.snapshot`.
+- Tests: `:core:test` 1020 tests in 31.5 min, one failure:
+  `GeothermalTest.aHotBodyUnderAWaterTableGrowsItsFeaturesAndTwoRunsAgree`, failing since
+  `18cbea6b` (step test-slowdown). New: `LavaStoreTest.aRegionTakenInPiecesWritesWhatTheWholeWrites`,
+  `PermeabilityTest.aPatchTakenInPiecesWritesWhatTheWholeWrites`, `AshGroundSnapshotTest`,
+  `RegionStoreTest.aFileIsPendingWhileItOrAFolderItIsInIsQueued`. `:core:longTest` and the game
+  tests were not run.
 
 ### P16: domes emerge in `LavaField`
 
