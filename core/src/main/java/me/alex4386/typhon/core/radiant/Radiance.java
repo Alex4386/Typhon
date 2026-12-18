@@ -115,28 +115,62 @@ public final class Radiance {
 
     /**
      * Seconds after it was laid that a deposit's net exitance falls under {@code floor}
-     * ({@link #depositSurfaceK}, at {@code emissivity} into air at {@code airC}): by bisection on the
-     * logarithm of the time, as the surface only cools. 0 for a deposit under the floor when laid;
-     * at most 1e13 s.
+     * ({@link #depositSurfaceK}, at {@code emissivity} into air at {@code airC}). 0 for a deposit under
+     * the floor when laid; at most 1e13 s.
+     *
+     * <p>Solved in closed form, not by a search over t. The floor is reached at one surface
+     * temperature, T* = (T_a⁴ + floor / εσ)^¼. Each branch of {@link #depositSurfaceK} only cools, so
+     * each crosses T* once:
+     * <ul>
+     *   <li>the half-space at t_hs, when its conductance k / √(π κ t) carries floor + h (T* − T_a)
+     *       across T₀ − T*;
+     *   <li>the slab temperature at t_slab = slabM² / (4 κ x²), where erf(x) = (T* − T_a) / (T₀ − T_a)
+     *       ({@link DepositLedger#erf} inverted);
+     *   <li>the switch between them at t_sw = slabM² / (π κ).
+     * </ul>
+     * Before t_sw only the half-space counts; after it the lower of the two. So the expiry is
+     * min(t_hs, max(t_sw, t_slab)). It matches a bisection on t over {@link #depositSurfaceK} to that
+     * surface solve's precision (RadianceTest); the bisection cost about 60 surface solves a booking.
      */
     public static double depositExpiryS(double frozenC, double slabM, double diffusivity, double volumetricHeat, double airC,
             double emissivity, double convection, double floor) {
-        double air = airC + ZERO_C;
-        if (!(netExitance(emissivity, frozenC + ZERO_C, air) >= floor)) return 0;
-        double lo = 1e-3, hi = 1;
-        while (hi < 1e13 && netExitance(emissivity, depositSurfaceK(frozenC, slabM, hi, diffusivity, volumetricHeat, airC, emissivity,
-                convection), air) >= floor) {
-            lo = hi;
-            hi *= 16;
+        double air = airC + ZERO_C, frozen = frozenC + ZERO_C;
+        if (!(netExitance(emissivity, frozen, air) >= floor)) return 0;
+        double atFloor = Math.sqrt(Math.sqrt(air * air * air * air + floor / (emissivity * SIGMA)));
+        if (!(frozen > atFloor)) return 0;
+        // the half-space: the conductance that carries the floor's loss across what is left of the excess
+        double conductance = (floor + convection * (atFloor - air)) / (frozen - atFloor);
+        double depth = diffusivity * volumetricHeat / conductance;
+        double expiry = depth * depth / (Math.PI * diffusivity);
+        double sw = slabM * slabM / (Math.PI * diffusivity);
+        if (expiry > sw) {
+            double x = inverseErf((atFloor - air) / (frozen - air));
+            double slab = x > 0 ? slabM * slabM / (4 * diffusivity * x * x) : Double.POSITIVE_INFINITY;
+            expiry = Math.min(expiry, Math.max(sw, slab));
         }
-        if (hi >= 1e13) return 1e13;
-        for (int i = 0; i < 48; i++) {
-            double mid = Math.sqrt(lo * hi);
-            if (netExitance(emissivity, depositSurfaceK(frozenC, slabM, mid, diffusivity, volumetricHeat, airC, emissivity, convection),
-                    air) >= floor) lo = mid;
-            else hi = mid;
+        return expiry < 1e13 ? expiry : 1e13;
+    }
+
+    /**
+     * x with {@link DepositLedger#erf}(x) = {@code r}, for 0 < r < 1: Newton's steps, kept inside a
+     * bracket that bisects where a step leaves it. {@code r} of erf(6) or more gives 6.
+     */
+    static double inverseErf(double r) {
+        if (!(r > 0)) return 0;
+        double lo = 0, hi = 6;
+        if (!(DepositLedger.erf(hi) > r)) return hi;
+        double x = 1;
+        for (int i = 0; i < 100; i++) {
+            double f = DepositLedger.erf(x) - r;
+            if (f == 0) return x;
+            if (f > 0) hi = x;
+            else lo = x;
+            double next = x - f / (2 / Math.sqrt(Math.PI) * Math.exp(-x * x));
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+            if (Math.abs(next - x) <= 1e-14 * x) return next;
+            x = next;
         }
-        return hi;
+        return x;
     }
 
     // ---- air ----

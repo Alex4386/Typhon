@@ -218,6 +218,64 @@ class RadianceTest {
         assertEquals(frozenC + K, Radiance.depositSurfaceK(frozenC, slab, 0, kappa, rhoC, airC, eps, h), "just laid");
     }
 
+    /** The expiry as it was solved before the closed form: bisection on log t over the surface (about 60 surface solves). */
+    static double bisectedExpiryS(double frozenC, double slabM, double kappa, double rhoC, double airC, double eps, double h, double floor) {
+        double air = airC + K;
+        if (!(Radiance.netExitance(eps, frozenC + K, air) >= floor)) return 0;
+        double lo = 1e-3, hi = 1;
+        while (hi < 1e13 && Radiance.netExitance(eps, Radiance.depositSurfaceK(frozenC, slabM, hi, kappa, rhoC, airC, eps, h), air) >= floor) {
+            lo = hi;
+            hi *= 16;
+        }
+        if (hi >= 1e13) return 1e13;
+        for (int i = 0; i < 48; i++) {
+            double mid = Math.sqrt(lo * hi);
+            if (Radiance.netExitance(eps, Radiance.depositSurfaceK(frozenC, slabM, mid, kappa, rhoC, airC, eps, h), air) >= floor) lo = mid;
+            else hi = mid;
+        }
+        return hi;
+    }
+
+    @Test
+    void theClosedFormExpiryIsTheBisectedOne() {
+        LavaConfig config = new LavaConfig();
+        double kappa = config.groundConductivityWPerMK / config.groundHeatCapacityJPerM3K, eps = config.emissivity, h = config.convectionWPerM2K;
+        double worst = 0;
+        int hot = 0, cases = 0;
+        for (double rhoC : new double[] {1.5e6, 2.4e6, 3.0e6})
+            for (double frozenC = 30; frozenC <= 1250; frozenC += 13.7)
+                for (double lg = -4; lg <= 2; lg += 0.0731)
+                    for (double airC = -30; airC <= 40; airC += 7.1) {
+                        double slab = Math.pow(10, lg);
+                        double bisected = bisectedExpiryS(frozenC, slab, kappa, rhoC, airC, eps, h, Radiance.Q_FLOOR);
+                        double closed = Radiance.depositExpiryS(frozenC, slab, kappa, rhoC, airC, eps, h, Radiance.Q_FLOOR);
+                        cases++;
+                        // under the floor when laid: both 0
+                        if (bisected == 0) {
+                            assertEquals(0.0, closed, frozenC + " °C into " + airC + " °C");
+                            continue;
+                        }
+                        hot++;
+                        // the bisection starts at 1 ms: below that it cannot tell
+                        if (bisected <= 2e-3) {
+                            assertTrue(closed <= bisected, frozenC + " °C, " + slab + " m: " + closed + " s against " + bisected);
+                            continue;
+                        }
+                        worst = Math.max(worst, Math.abs(closed / bisected - 1));
+                        // the exitance crosses the floor at the closed form's expiry (at the switch it may drop past it)
+                        if (closed < 1e13) {
+                            String what = frozenC + " °C, " + slab + " m into " + airC + " °C at " + closed + " s";
+                            double before = Radiance.depositSurfaceK(frozenC, slab, 0.999 * closed, kappa, rhoC, airC, eps, h);
+                            double after = Radiance.depositSurfaceK(frozenC, slab, 1.001 * closed, kappa, rhoC, airC, eps, h);
+                            assertTrue(Radiance.netExitance(eps, before, airC + K) >= Radiance.Q_FLOOR, what);
+                            assertTrue(Radiance.netExitance(eps, after, airC + K) < Radiance.Q_FLOOR, what);
+                        }
+                    }
+        System.out.printf("expiry: closed form against bisection over %d cases (%d hot): largest relative difference %.2g%n", cases, hot, worst);
+        assertTrue(hot > 1000, "the sweep reaches hot deposits: " + hot);
+        assertTrue(worst < 1e-5, "largest relative difference " + worst);
+    }
+
     // ---- from the lava field's own state ----
 
     static final Magma BASALT = new Magma(50, 1150, 0.1, 0);

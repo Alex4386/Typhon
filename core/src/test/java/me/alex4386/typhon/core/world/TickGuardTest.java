@@ -430,6 +430,7 @@ class TickGuardTest {
             System.out.printf("hawaiian fountain: %.3g kg thrown, %.3g deposited, %.3g splashed, %.3g airborne, %d patterns, %d tables, %d passes, %d columns, "
                     + "%d trajectories, %.1f MB largest pattern%n", b.launchedKg, b.depositedKg, b.splashedKg, b.airborneKg(), b.patterns, b.tables, b.passes,
                     b.columnsBooked, b.trajectories, b.largestPatternBytes / 1e6);
+            passesClose(g, b);
             save(g, runtime);
             close(g, runtime);
         });
@@ -762,8 +763,23 @@ class TickGuardTest {
         double rest = b.launchedKg - b.splashedKg;
         if (!(b.depositedKg > 0.01 * rest)) throw new AssertionError("the ramparts barely grew: " + b.depositedKg + " kg deposited of " + rest
                 + " not coalesced, " + b.passes + " passes, " + b.columnsBooked + " columns booked");
+        passesClose(g, b);
         save(g, runtime);
         close(g, runtime);
+    }
+
+    /**
+     * A bombs launcher's books close (thrown = deposited + splashed + airborne), and in the measured pass its passes finish
+     * within the scenario. The warm-up runs on a cold JIT and is not judged. A pass that does not finish is a failure of the
+     * guard, judged with the stalls, so that the scenarios after this one still run.
+     */
+    static void passesClose(Guard g, me.alex4386.typhon.core.products.BombField b) {
+        System.out.printf("%s: booking %.2f µs a column over %d columns, %.1f ms in all; plan and tables %.1f ms%n", g.scenario,
+                b.bookNanos / 1e3 / Math.max(1, b.columnsBooked), b.columnsBooked, b.bookNanos / 1e6, b.planNanos / 1e6);
+        if (!(Math.abs(b.accountedKg() - b.launchedKg) <= 1e-9 * b.launchedKg)) throw new AssertionError("the books do not close: "
+                + b.launchedKg + " kg thrown, " + b.accountedKg() + " accounted");
+        if (g.measured && !(b.passes > 0)) g.failures.add(g.scenario + ": no pass of the bombs finished: " + b.columnsBooked
+                + " columns booked, " + b.airborneKg() + " kg still in the air");
     }
 
     /** Effusion rate of the radiant scenario's flow (m³/s). */

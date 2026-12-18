@@ -3107,6 +3107,47 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     the young-fissure criterion instead of the steady one.
   - Other tests: `:core:test` `GuidedFissureTest` passes (9).
 
+- Booking cost (owner decision of 2026-12-19, step "booking-cost"). The radiant expiry of a
+  booked column is now a closed form. The fissure's passes finish; the fountain's still do not.
+  - Changed: `Radiance.depositExpiryS` no longer bisects on t (about 60 surface solves). It
+    solves each branch of `depositSurfaceK` for the one surface temperature at the floor,
+    T* = (T_a⁴ + q_floor / εσ)^¼:
+    - half-space: t_hs, when k / √(π κ t) carries q_floor + h (T* − T_a) across T₀ − T*;
+    - slab: t_slab = slabM² / (4 κ x²), with erf(x) = (T* − T_a) / (T₀ − T_a)
+      (`DepositLedger.erf` inverted by safeguarded Newton, `Radiance.inverseErf`);
+    - switch: t_sw = slabM² / (π κ).
+    - Both branches only cool, so the expiry is min(t_hs, max(t_sw, t_slab)).
+  - No table and no tolerance were needed: the closed form is the same physics, not an
+    approximation of it.
+  - Error (`RadianceTest.theClosedFormExpiryIsTheBisectedOne`): against the old bisection over
+    224,100 cases (30–1250 °C, slabs 0.1 mm to 100 m, air −30 to 40 °C, three ρc), the largest
+    relative difference is 2.3e-6. Deposits under the floor give 0 in both. The exitance crosses
+    the floor at the expiry in every case.
+  - Cost:
+    - One solve: about 3.4 µs before, 0.4 µs now (desktop, warm).
+    - `DepositLedger.hot` in the tick guard's fountain: 7.4 µs a call before, 1.5 µs now. Of
+      that, about 0.5 µs is the solve and about 0.9 µs the hot list's sorted set.
+    - A column booked (`BombField.bookNanos`): 20.6 µs before, 10.8 µs now.
+  - The tick guard checks, in the fissure and fountain scenarios: the books close
+    (thrown = deposited + splashed + airborne), and in the measured pass at least one pass of the
+    bombs finished. A pass that did not finish is recorded as a guard failure, so the scenarios
+    after it still run.
+  - Results, tick guard (measured pass):
+    - "fissure eruption": 64 and 66 passes in two runs (11 before), 21,600 columns booked
+      (10,100 before), 4.1e9 kg deposited, books close.
+    - The fissure scenario still fails on single ticks of 9–13 ms in other engines (tephra,
+      gas, the save job). The same scenario without this change fails the same way (13.2 ms in
+      `BombField.toJson` under the save job). Not changed here.
+    - "hawaiian fountain": still no pass finishes, so the guard fails there. 23,800–24,200
+      columns booked in 1200 ticks (12,700 before); a pass of the crater is about 29,000. Its
+      ticks stay under the ceiling (worst 3.5 ms), and the books close.
+  - Left to the owner, the rest of the booking cost. Measured on the fountain, per column:
+    - two rolls (the molten and the cold share), about 3.2 µs each without the booking: the
+      angle-of-repose scan reads nine columns (`surfaceY`, `ready`, `stored`);
+    - the ledger's booking, about 1.8 µs each, of it 0.9 µs the hot list's sorted set.
+    - Booking gets a third to a half of the bombs' slice; the plan and the tables take the
+      rest (450–530 ms of the 1200 ticks).
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
@@ -6405,9 +6446,10 @@ about 970 °C). So each source takes its surface from its own state:
   - κ is the ledger's one ground diffusivity (`context.diffusivity()`); ρc is the deposit kind's
     (`volumetricHeat(kind)`, made visible to the package). k = κ ρc mixes the two. Flag.
   - Only for radiance. The ledger's own cooling model is not changed.
-  - Hot-column list: when a deposit is booked hotter than the air, the ledger solves once (by
-    bisection on t, with the rule above) for the clock time its exitance falls under q_floor, and
-    keeps the column with that expiry. The ledger prunes by expiry in its own step, switches on or
+  - Hot-column list: when a deposit is booked hotter than the air, the ledger solves once (with
+    the rule above) for the clock time its exitance falls under q_floor, and keeps the column with
+    that expiry. Since step "booking-cost" this is a closed form, not a bisection on t (see that
+    step). The ledger prunes by expiry in its own step, switches on or
     off. Memory only: not saved and not in the state hash.
   - A hot column is skipped while a molten `LavaField` cell covers it or its top is under the
     current floor.
