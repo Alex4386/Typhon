@@ -55,6 +55,48 @@ class PlumbingControlTest {
         assertTrue(p.poll("main").tick().started(), "the start is told");
     }
 
+    /**
+     * Under a budget of time, the parts of a conduit's step around its sub-steps (its surroundings, the
+     * solve of a manual eruption's pressure, its products) wait for the next call once the budget is
+     * spent. A step cut after each part ends where a whole one does.
+     */
+    @Test
+    void aConduitStepCutAfterEachPartEndsWhereAWholeOneDoes() {
+        // a whole step; one whose sub-steps are cut by a spent budget of units; one cut by a spent budget of time
+        PlumbingRig[] rigs = {rig(), rig(), rig()};
+        ConduitState[] conduits = new ConduitState[3];
+        int[] calls = new int[3];
+        for (int k = 0; k < 3; k++) {
+            Plumbing p = rigs[k].plumbing;
+            p.manualFluxM3PerS = 30;
+            conduits[k] = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+            rigs[k].run(60, 1);
+            assertTrue(conduits[k].system.erupting);
+            // the pressure is solved again in the step that follows
+            conduits[k].manual.fluxM3PerS = 40;
+            conduits[k].manual.solvedFor = null;
+            java.util.function.Supplier<me.alex4386.typhon.core.job.StepBudget> budget = switch (k) {
+                case 0 -> me.alex4386.typhon.core.job.StepBudget::unlimited;
+                case 1 -> () -> me.alex4386.typhon.core.job.StepBudget.ofUnits(0);
+                default -> () -> new me.alex4386.typhon.core.job.StepBudget(0);
+            };
+            p.step(1, budget.get());
+            calls[k] = 1;
+            while (!p.finishStep(budget.get())) assertTrue(++calls[k] < 10_000, "the step ends");
+        }
+        assertEquals(1, calls[0]);
+        // the units count the sub-steps only; the clock cuts the other parts too, and the solve of the pressure drain by drain
+        assertTrue(calls[2] - calls[1] > 60, "parts cut by the clock: " + (calls[2] - calls[1]));
+        for (int k = 1; k < 3; k++) {
+            assertEquals(conduits[0].manual.overpressurePa(), conduits[k].manual.overpressurePa());
+            assertEquals(conduits[0].manual.fluxNowM3PerS(), conduits[k].manual.fluxNowM3PerS());
+            assertEquals(erupted(rigs[0].plumbing), erupted(rigs[k].plumbing));
+            assertEquals(conduits[0].lastOutput.massRateKgPerS, conduits[k].lastOutput.massRateKgPerS);
+            assertEquals(conduits[0].quietS, conduits[k].quietS);
+            assertEquals(rigs[0].plumbing.source().storedM3, rigs[k].plumbing.source().storedM3);
+        }
+    }
+
     /** With no reservoir under the vent a manual start draws on the deep source: held there, refilled from below, until stop. */
     @Test
     void aManualStartWithoutAReservoirHoldsTheDeepSource() {

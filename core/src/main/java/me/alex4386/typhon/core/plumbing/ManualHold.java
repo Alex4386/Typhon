@@ -38,29 +38,74 @@ public final class ManualHold {
      * no pressure up to {@link #MAX_OVERPRESSURE_PA} is enough, the conduit carries what it can there.
      */
     void solve(ConduitInput in, Magma magma, VentEnvironment env) {
-        solvedFor = magma;
-        if (!(fluxM3PerS > 0)) {
-            pressurePa = DEFAULT_OVERPRESSURE_PA;
-            VentOutput o = Conduit.drain(in, magma, pressurePa, env);
-            effectiveFluxM3PerS = o.drainM3PerS;
-            matched = o.drainM3PerS > 0;
-            selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
-            return;
-        }
-        double lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM(), hi = MAX_OVERPRESSURE_PA;
-        matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
-        if (matched) {
-            for (int i = 0; i < 60; i++) {
-                double mid = 0.5 * (lo + hi);
-                if (Conduit.drain(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
-                else lo = mid;
+        begin(in, magma, env);
+        step(() -> false);
+    }
+
+    /** A solve begun ({@link #begin}) and not finished: its inputs and the bracket of the bisection; null between. */
+    private ConduitInput solvingIn;
+    private Magma solvingMagma;
+    private VentEnvironment solvingEnv;
+    private double lo, hi;
+    private int bisections;
+
+    /** Begins {@link #solve}; {@link #step} goes on with it. */
+    void begin(ConduitInput in, Magma magma, VentEnvironment env) {
+        solvingIn = in;
+        solvingMagma = magma;
+        solvingEnv = env;
+        bisections = -1;
+    }
+
+    /** Whether a solve was begun and is not finished. */
+    boolean solving() {
+        return solvingIn != null;
+    }
+
+    /**
+     * Goes on with the solve begun, a drain solve at a time, until it is done or {@code stop} says to
+     * stop (asked after each). The pressure is the same however the solve is cut.
+     *
+     * @return true once it is done
+     */
+    boolean step(java.util.function.BooleanSupplier stop) {
+        ConduitInput in = solvingIn;
+        Magma magma = solvingMagma;
+        VentEnvironment env = solvingEnv;
+        if (bisections < 0) {
+            solvedFor = magma;
+            if (!(fluxM3PerS > 0)) {
+                pressurePa = DEFAULT_OVERPRESSURE_PA;
+                VentOutput o = Conduit.drain(in, magma, pressurePa, env);
+                effectiveFluxM3PerS = o.drainM3PerS;
+                matched = o.drainM3PerS > 0;
+                selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
+                solvingIn = null;
+                return true;
             }
+            lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM();
+            hi = MAX_OVERPRESSURE_PA;
+            matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
+            bisections = matched ? 0 : BISECTIONS;
+            if (stop.getAsBoolean()) return false;
+        }
+        while (bisections < BISECTIONS) {
+            double mid = 0.5 * (lo + hi);
+            if (Conduit.drain(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
+            else lo = mid;
+            bisections++;
+            if (bisections < BISECTIONS && stop.getAsBoolean()) return false;
         }
         pressurePa = hi;
         VentOutput o = Conduit.drain(in, magma, pressurePa, env);
         effectiveFluxM3PerS = matched ? fluxM3PerS : o.drainM3PerS;
         selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
+        solvingIn = null;
+        return true;
     }
+
+    /** Halvings of the bracket of overpressure: 3e8 Pa to below a micropascal. */
+    private static final int BISECTIONS = 60;
 
     /** The overpressure the body is held at (Pa). */
     public double overpressurePa() {

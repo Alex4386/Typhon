@@ -574,20 +574,33 @@ public final class Plumbing {
 
     /**
      * A manual eruption's step before its conduit is stepped: solved again where the body's magma or
-     * the vent's surroundings changed (and, with keepStyle, solved again for the style asked for).
+     * the vent's surroundings changed (and, with keepStyle, solved again for the style asked for). The
+     * solve of the pressure goes on until {@code stop} says to stop; one cut there goes on at the next
+     * call, and the conduit waits for it.
+     *
+     * @return true once the body is held at the pressure solved
      */
-    private void holdManual(ConduitState c, VentEnvironment env) {
+    private boolean holdManual(ConduitState c, VentEnvironment env, java.util.function.BooleanSupplier stop) {
+        ManualHold m = c.manual;
+        if (!m.solving() && !beginHold(c, env)) return true;
+        if (!m.step(stop)) return false;
+        holdBody(c.feedId, m.pressurePa);
+        return true;
+    }
+
+    /** The part of {@link #holdManual} before the solve of the pressure: false where none is needed. */
+    private boolean beginHold(ConduitState c, VentEnvironment env) {
         ManualHold m = c.manual;
         Resolved solved = resolved(c, env);
         if (solved != null && solved.result() instanceof StyleSolver.StyleSolution s && m.requested != null && m.keepStyle) {
-            // the style solved again on a worker for these surroundings
+            // the style solved again on a worker for these surroundings: the pressure is solved again below, for its flux and radius
             m.fluxM3PerS = s.fluxM3PerS();
             c.size(s.radiusM(), s.fluxM3PerS());
             c.holds = solved.holds();
-            solveManual(c, env);
+            m.solvedFor = null;
         }
         boolean moved = !env.equals(c.solvedFor);
-        if (!moved && c.feed.magma().equals(m.solvedFor)) return;
+        if (!moved && c.feed.magma().equals(m.solvedFor)) return false;
         c.solvedFor = env;
         // within the range the last solved configuration keeps its style over, the surroundings did not move it
         if (moved && m.requested != null && m.keepStyle && c.resolving == null && (c.holds == null || !c.holds.covers(env))) {
@@ -609,7 +622,8 @@ public final class Plumbing {
                 });
             }
         }
-        solveManual(c, env);
+        m.begin(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env);
+        return true;
     }
 
     /**
@@ -2194,6 +2208,12 @@ public final class Plumbing {
         /** The conduit whose step is cut, and its environment; null when none is. */
         ConduitState at;
         VentEnvironment env;
+        /** How far that conduit's step got: its surroundings read ({@link #READ}), its sub-steps begun, or done. */
+        int part;
+        static final int READ = 0, BEGUN = 1, AFTER = 2;
+        /** Its sub-steps' outcome once they are done, and the next part of what follows them ({@link Plumbing#after}). */
+        MagmaSystem.Step done;
+        int after;
 
         ConduitStep(double slow, double fast, double conduction) {
             this.slow = slow;
@@ -2882,26 +2902,31 @@ public final class Plumbing {
      * sub-step, and one cut by the budget goes on where it was. Adds to {@code step.onSource} the time
      * conduits on the deep source erupted (s).
      *
+     * <p>The rest of a conduit's step is cut too, under a budget of time: reading its surroundings, the
+     * solve of a manual eruption's pressure, and what follows its sub-steps (the books, the column and
+     * the clots it launches, the other products, the split of the flow between a fissure's segments).
+     * Each part goes on at the next call once the budget is spent, so the time they take counts against
+     * it. A budget of units does not count them: runs under one are cut where they were.
+     *
      * @return whether every conduit has taken its step
      */
     private boolean stepConduits(ConduitStep step, ScaleDomain domain, StepBudget work) {
-        double dtS = step.fast, conductionS = step.conduction;
+        double dtS = step.fast;
         java.util.function.BooleanSupplier stop = () -> {
             work.work(CONDUIT_SUBSTEP_WORK);
             return work.spent();
         };
+        java.util.function.BooleanSupplier late = () -> overTime(work);
         // under a budget of time a column is solved on a worker and the step waits for it; without one (a save, a
         // test, a budget of units) it is solved here, so that the step ends where it is asked to
         boolean columns = work.timed();
+        // each call takes one part at least
+        boolean progressed = false;
         for (int i = 0; i < conduits.size(); i++) {
             ConduitState c = conduits.get(i);
             if (conduitsDone.contains(c)) continue;
-            MagmaSystem.Step r;
-            VentEnvironment env;
-            if (step.at == c) {
-                env = step.env;
-                r = c.system.advance(c, env, stop, columns ? c.columns : null);
-            } else {
+            if (step.at != c) {
+                if (progressed && overTime(work)) return false;
                 if (c.feedId > 0) c.feed = world.finder.byId(c.feedId);
                 if (c.feed == null) {
                     if (c.system.erupting) ended(c);
@@ -2911,8 +2936,16 @@ public final class Plumbing {
                     if (c.manual == null) onDead.accept(c.vent);
                     continue;
                 }
-                env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
-                if (c.manual != null) holdManual(c, env);
+                step.at = c;
+                step.env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
+                step.part = ConduitStep.READ;
+                step.after = 0;
+                progressed = true;
+                if (overTime(work)) return false;
+            }
+            VentEnvironment env = step.env;
+            if (step.part == ConduitStep.READ) {
+                if (c.manual != null && !holdManual(c, env, late)) return false;
                 if (c.feed instanceof GuidedFeed solved) {
                     if (!c.system.erupting) solved.recharge(dtS);
                     resolve(c, solved, env, domain);
@@ -2920,52 +2953,23 @@ public final class Plumbing {
                 }
                 if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
                 c.system.begin(dtS, c);
-                r = c.system.advance(c, env, stop, columns ? c.columns : null);
+                step.part = ConduitStep.BEGUN;
+                progressed = true;
+                if (overTime(work)) return false;
             }
-            if (r == null) {
-                step.at = c;
-                step.env = env;
-                return false;
+            if (step.part == ConduitStep.BEGUN) {
+                MagmaSystem.Step r = c.system.advance(c, env, stop, columns ? c.columns : null);
+                if (r == null) return false;
+                step.done = r;
+                step.part = ConduitStep.AFTER;
+                progressed = true;
             }
+            if (!after(c, step, domain, work, progressed)) return false;
+            progressed = true;
             step.at = null;
             step.env = null;
+            step.done = null;
             conduitsDone.add(c);
-            if (c.manual != null) influx(c);
-            c.lastOutput = r.vent();
-            if (r.started()) {
-                c.pollStarted = true;
-                event(new PlumbingEvent.EruptionStarted(c.vent));
-            }
-            if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
-                // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
-                Magma m = c.magma();
-                c.recCollapsed = world.pdc.summary(c.recCollapse, config, m != null ? m.silicaWt() : Double.NaN);
-            }
-            if (r.ended()) ended(c, env, domain);
-            double erupting = r.eruptingS();
-            c.aged(dtS); // the magma's own clock: its transit and contact are on it
-            c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
-            if (erupting > 0) {
-                c.quietS = 0;
-                if (c.feedId == ConduitState.SOURCE) step.onSource += erupting;
-                // a manual eruption holds its conduit's radius with the rest of its state
-                if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
-                products(c, r.vent(), dtS, erupting, env, domain);
-                if (c.manual == null && !c.segments.isEmpty()) {
-                    // the flow while it erupted, bubble-free, split between the segments
-                    double flux = r.vent().magmaDensityKgPerM3 > 0 ? r.vent().massRateKgPerS / r.vent().magmaDensityKgPerM3 * dtS / erupting : 0;
-                    if (c.flow(erupting * conductionS / dtS, flux)) focus(c, domain);
-                }
-            }
-            if (!c.system.erupting) {
-                c.quietS += conductionS * (1 - erupting / dtS);
-                c.rested(conductionS * (1 - erupting / dtS)); // and cool back while it rests
-            }
-            stepTremorW += r.unrest().tremorPowerW();
-            if (!silent) {
-                c.pollOut.add(r.vent(), dtS);
-                c.pollS += dtS;
-            }
             // a conduit physics opened that froze shut is gone; one a user opened stays until the user closes it
             if (c.manual == null && !c.repeats() && !c.system.erupting && !c.open()) {
                 drop(c);
@@ -2975,6 +2979,80 @@ public final class Plumbing {
         }
         return true;
     }
+
+    /** Whether a budget of time is spent; a budget of units or none never is here. */
+    private static boolean overTime(StepBudget work) {
+        return work.timed() && work.remainingNanos() == 0;
+    }
+
+    /**
+     * What follows a conduit's sub-steps ({@code step.done}), part by part from {@code step.after}: its
+     * books and record, the column and the clots it launches, its other products, the split of its flow
+     * between the segments, its rest. Under a budget of time it stops between two parts once the budget
+     * is spent (after one part at least where nothing else was done in this call).
+     *
+     * @return true once every part is done
+     */
+    private boolean after(ConduitState c, ConduitStep step, ScaleDomain domain, StepBudget work, boolean progressed) {
+        MagmaSystem.Step r = step.done;
+        VentEnvironment env = step.env;
+        double dtS = step.fast, conductionS = step.conduction, erupting = r.eruptingS();
+        for (; step.after < AFTER_PARTS; step.after++, progressed = true) {
+            if (progressed && overTime(work)) return false;
+            switch (step.after) {
+                case 0 -> {
+                    if (c.manual != null) influx(c);
+                    c.lastOutput = r.vent();
+                    if (r.started()) {
+                        c.pollStarted = true;
+                        event(new PlumbingEvent.EruptionStarted(c.vent));
+                    }
+                    if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
+                        // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
+                        Magma m = c.magma();
+                        c.recCollapsed = world.pdc.summary(c.recCollapse, config, m != null ? m.silicaWt() : Double.NaN);
+                    }
+                    if (r.ended()) ended(c, env, domain);
+                    c.aged(dtS); // the magma's own clock: its transit and contact are on it
+                    c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
+                    if (erupting > 0) {
+                        c.quietS = 0;
+                        if (c.feedId == ConduitState.SOURCE) step.onSource += erupting;
+                        // a manual eruption holds its conduit's radius with the rest of its state
+                        if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
+                    }
+                }
+                case 1 -> {
+                    if (erupting > 0) launch(c, r.vent(), dtS, erupting, domain);
+                }
+                case 2 -> {
+                    if (erupting > 0) products(c, r.vent(), dtS, erupting, env, domain);
+                }
+                case 3 -> {
+                    if (erupting > 0 && c.manual == null && !c.segments.isEmpty()) {
+                        // the flow while it erupted, bubble-free, split between the segments
+                        double flux = r.vent().magmaDensityKgPerM3 > 0 ? r.vent().massRateKgPerS / r.vent().magmaDensityKgPerM3 * dtS / erupting : 0;
+                        if (c.flow(erupting * conductionS / dtS, flux)) focus(c, domain);
+                    }
+                }
+                default -> {
+                    if (!c.system.erupting) {
+                        c.quietS += conductionS * (1 - erupting / dtS);
+                        c.rested(conductionS * (1 - erupting / dtS)); // and cool back while it rests
+                    }
+                    stepTremorW += r.unrest().tremorPowerW();
+                    if (!silent) {
+                        c.pollOut.add(r.vent(), dtS);
+                        c.pollS += dtS;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /** The parts of {@link #after}. */
+    private static final int AFTER_PARTS = 5;
 
     /** Work units counted for a sub-step of a conduit's step (a solve of the conduit takes some microseconds). */
     private static final int CONDUIT_SUBSTEP_WORK = 8;
@@ -3032,8 +3110,8 @@ public final class Plumbing {
         return agedBuild.size();
     }
 
-    /** Where an eruption's heat, gas and groundwater go: the conduit walls, the gas field over the vent, the aquifer. */
-    private void products(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
+    /** The first part of an eruption's products: its column, and the ballistic clasts it launches. */
+    private void launch(ConduitState c, VentOutput out, double dtS, double eruptingS, ScaleDomain domain) {
         if (silent) return; // a sprint places nothing in the world's surface fields
         // the umbrella grows while a buoyant column feeds it
         me.alex4386.typhon.core.physics.Column.Result col = out.column;
@@ -3043,6 +3121,16 @@ public final class Plumbing {
         world.columns.step(uid, c.vent, c.ventX, c.ventY + 1, c.ventZ, out, umbrellaM, dtS, domain.scale, settings);
         // the ballistic clasts land around the vent (products P3)
         world.bombs.step(uid, c, out, dtS, domain.scale, settings);
+    }
+
+    /**
+     * The rest of an eruption's products, after {@link #launch}: its ash, density currents, gas, the
+     * groundwater it took, its explosions with water, and the heat it left in the walls.
+     */
+    private void products(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
+        if (silent) return; // a sprint places nothing in the world's surface fields
+        me.alex4386.typhon.core.physics.Column.Result col = out.column;
+        double umbrellaM = col != null ? col.umbrellaRadiusM(c.umbrellaAgeS, config.umbrellaShape) : 0;
         // the column's ash falls from its umbrella, all of it, above the tropopause too (products P6)
         double hfTakenKg = world.tephra.step(uid, c, out, umbrellaM, dtS, domain.scale, settings);
         // the collapse's solids run over the ground as dense density currents (products P11); its gas stays in the surface field
