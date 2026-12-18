@@ -5783,6 +5783,96 @@ Step save-and-plumbing-budget (2026-12-19), owner decision: two tick-guard overr
   `RegionStoreTest.aFileIsPendingWhileItOrAFolderItIsInIsQueued`. `:core:longTest` and the game
   tests were not run.
 
+Step reuse (2026-12-19), owner decision: OpenJ9's concurrent mark makes the threads that
+allocate do marking work, which stalls ticks by 5–20 ms. No GC options: the simulation
+allocates less by reusing arrays, buffers and objects.
+
+- How it was measured (tools kept out of the repository):
+  - Bytes per call from `ThreadMXBean.getCurrentThreadAllocatedBytes` around each engine,
+    each part of `WorldRuntime.tick` and `serveAll`, and each phase of `ProductsEngine`.
+  - A sampler thread that takes the tick thread's stack each time it has allocated 2 KB.
+  - `-Xdump:stack:events=allocation` for single allocations over 2 KB.
+  - The GC log (`-Xverbosegclog`) for the whole JVM: cycles and bytes.
+  - OpenJ9's JFR has no allocation sample event.
+- Fixed, same results (the tests of each part pass unchanged):
+  - `WorldRuntime`: the volcanoes are kept in an array, remade when one is added or
+    removed. Looking up a domain, a deposit or a volcano made a map iterator each time.
+  - `Terrain`, `TerrainView`: fastutil long maps and sets instead of boxed `Long` keys. A
+    round's sets are cleared and kept for the next round.
+  - `Groundwater`: a sweep takes the patch without copying it. No patch steps until the
+    sweep is done.
+  - `PaletteCells`: each region keeps up to 16 emptied section arrays for the next new
+    sections. A published section's array is written over in place, then set again
+    (readers see whole ids, old or new; see the class comment).
+    Test: `sectionsEmptiedAndFilledAgainKeepNothingOfEachOther`.
+  - `SurfaceModel`: reading a region nothing was seen in returns one shared empty patch
+    instead of making one. Test: `readingAnUnseenRegionMakesNoPatch`.
+  - `Magma`, `LavaRheology`: viscosity without a magma record (static methods).
+  - `Iapws97`: the powers of each region's terms are kept in per-thread arrays.
+  - `Conduit`: the pressure profile down the conduit is made only when it is read: by the
+    caller's profile, or by the water at a wet vent. A drain's searches and a dry vent
+    leave it unmade. A fissure's slots make a profile only for the widest slot.
+  - `RadianceSources`, `RadiantField`: the off-thread source copy is columnar and kept
+    from pass to pass. A copy still being built is not reused; a new one is made then.
+    The molten and hot key lists are kept too. Test: `aCopyUsedAgainBuildsWhatANewOneBuilds`.
+  - `RadiantSections`: a section served unchanged is not copied again.
+  - `BlockKind.of(ordinal)` reads a cached array; `values()` copied every kind each call.
+  - `BombField`: a pattern's and a pile table's index are made for the size of the one
+    they replace, instead of growing from a few slots.
+- Allocation on the tick thread, KB per tick (tick + serve), with the probe on. Work is cut
+  by time budgets, so this moves between runs by 10–20 %:
+
+  | scenario          | before        | after         |
+  |-------------------|---------------|---------------|
+  | fissure eruption  | 160.1 + 20.7  | 92.5 + 20.8   |
+  | hawaiian fountain | 145.9 + 22.6  | 97.1 + 20.6   |
+  | surtsey           | 125.1 + 204.9 | 84.0 + 30.2   |
+  | plinian tephra    | 149.2 + 34.9  | 113.5 + 34.8  |
+  | column collapse   | 114.4 + 15.2  | 64.2 + 15.5   |
+
+  - "maar" fails before any timing, on its explosions (P14e), as before.
+- GC: collections in the timed pass (MXBean), and over the whole test JVM (GC log):
+
+  | scenario          | timed pass  | JVM cycles  | JVM bytes          |
+  |-------------------|-------------|-------------|--------------------|
+  | fissure eruption  | 42 → 34     | 176 → 162   | 0.77 → 0.63 GB     |
+  | hawaiian fountain | 58 → 42     | 395 → 244   | 1.53 → 0.72 GB     |
+  | surtsey           | 39 → 40     | 219 → 209   | 2.72 → 2.06 GB     |
+  | maar              | –           | 200 → 179   | 0.43 → 0.34 GB     |
+  | plinian tephra    | 38 → 32     | 450 → 223   | 1.94 → 1.06 GB     |
+  | column collapse   | 67 → 49     | 503 → 283   | 2.90 → 1.53 GB     |
+
+- Tick guard, tick worst ms (overruns, ticks skipped for a GC). "Before" and "after" had the
+  probe on; "after, no probe" is the plain test:
+
+  | scenario          | before        | after         | after, no probe |
+  |-------------------|---------------|---------------|-----------------|
+  | fissure eruption  | 8.40 (2, 30)  | 12.53 (1, 21) | 6.87 (1, 25)    |
+  | hawaiian fountain | 6.09 (1, 43)  | 3.36 (0, 29)  | 8.18 (1, 29)    |
+  | surtsey           | 14.47 (5, 28) | 7.27 (2, 31)  | 8.81 (8, 31)    |
+  | plinian tephra    | 9.74 (1, 22)  | 6.28 (5, 15)  | 7.24 (12, 17)   |
+  | column collapse   | 8.87 (3, 42)  | 4.65 (1, 29)  | 10.92 (4, 46)   |
+
+  - Runs differ a lot: plinian again with no probe gave 4.91 (1, 16).
+  - No probe, fissure and hawaiian passed; surtsey, plinian and collapse failed. Surtsey's
+    overruns are compute in `MagmaWater.peak` under `Conduit.through`, not GC. Many tick
+    overruns have no stack.
+  - Close still takes 4.8–5.1 ms in encoding `world.json` (`WorldStore.finishSave`) and in
+    `LayerStore.saveIndex`, as before.
+- Left, and why:
+  - Copy-on-write snapshots (`FieldView` chunks, `TerrainView`, `RadiantSections` copies):
+    readers on other threads may still hold them, so they cannot be reused without a
+    way to know they are let go (owner decision).
+  - `BombField` pattern pages: piles, passes and bombs in flight refer to them.
+  - `Terrain`'s spare sets over the number kept: a memory trade (owner decision).
+  - `WorldReads` tiles: a dead tile stays in the order queue.
+  - The save copies of `AshGround` and `DepositGround`, `Groundwater.conduitAquifer`'s
+    arrays, `Conduit`'s `VentOutput`, `RadiantField`'s scan sets.
+  - Ground cells `Tephra` and `AshGround` make the first time a column is hit: real state.
+- Tests: `:core:test` 1023 tests in 31 min, one failure, the known
+  `GeothermalTest.aHotBodyUnderAWaterTableGrowsItsFeaturesAndTwoRunsAgree`. `:core:longTest`
+  and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
