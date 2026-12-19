@@ -68,6 +68,7 @@ Every setting is looked up through four layers:
 | `geo.reservoirDepth` | 10 | m | live | world | The depth of the shallow ground whose wetness the surface shows. The ground counts as half wet when the water table is at this depth. |
 | `plumbing.supply` | 0.05 | m³/s | live | volcano | Magma entering the deep source of a volcano in dynamics mode. A boundary condition of the site, like the composition of that magma: 0.01 to 0.3 m³/s covers most arc and hotspot volcanoes, and Gaia gives each site its own value. 0 = no source: nothing new forms and what is there freezes. A volcano in manual mode is never supplied. |
 | `manual.hold` | pressure | choice | live | volcano | What a manual start holds on the body under the vent. `pressure`: the body is held at the pressure that gives the vent's `lava.supply`, and as much comes in from below as erupts; the vent erupts that flux from the start. `supply`: `lava.supply` comes in from below and the body is not held; its pressure, the flow and the level of the magma in the conduit follow physics. The flow settles at the same flux, but a body too weak to lift its magma to the vent erupts nothing until the supply has filled it, and its magma stands under the vent until then. A body at its rupture limit takes no more. `pressure` is the default because it gives the asked flux at once; `supply` can take a long time to settle on a large body. Changing it during an eruption switches that eruption at its next step. |
+| `guided.water` | free | choice | live | volcano | The water of the magma a guided start erupts. `free`: Typhon chooses it with the rest of the magma, as the style needs. `magma`: it keeps the vent's `magma.water` (the site's `source.water` until set) and chooses only the rest, so a dry magma may not give an explosive style. |
 | `plumbing.sourceVolume` | 10000000000 | m³ | live | volcano | Elastic volume of the deep source region. It cannot be observed; with the supply it sets how much magma one pulse carries (volume × compressibility × the pressure the source's wall breaks at) and how long the source takes to fill again. |
 | `plumbing.fractureToughness` | 10000000 | Pa·m^0.5 | live | volcano | What the tip of a dike or sill has to overcome to advance. Field-scale values are 10⁷ to 10⁹, far above laboratory ones. |
 | `plumbing.maxMoltenDikes` | 8 | dikes | live | volcano | The most dikes a volcano simulates at once. A performance cap, not physics: when it is reached the coldest waiting dike is turned into cells as it is. The number of times this happened is reported. |
@@ -196,6 +197,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |
 | `plumbing.supply` | 0 to 1000000 |
 | `manual.hold` | `pressure`, `supply` |
+| `guided.water` | `free`, `magma` |
 | `plumbing.sourceVolume` | 1000 to 1e15 |
 | `plumbing.fractureToughness` | 1 to 1e12 |
 | `plumbing.maxMoltenDikes` | 0 to 1024 |

@@ -31,6 +31,9 @@ public final class StyleSolver {
      *
      * @param maxOverpressurePa the wall's rupture limit
      * @param fixedMagma true keeps {@code start} as it is and solves for overpressure and radius only (a real reservoir)
+     * @param fixedWater true keeps the water of {@code start} (the vent's {@code magma.water}, or the site's {@code source.water}),
+     *                   within what dissolves at the feed; the solver then chooses only silica, crystals, overpressure and
+     *                   radius ({@code guided.water magma}). False lets it choose the water too, as it chooses the rest
      * @param fissure the slots of the fissure the vent opens as, or null for a pipe: the radius searched for is the pipe of
      *                their conductance, and the conduit solves the slots ({@link ConduitInput})
      * @param ageS how long the conduit will have held magma when the eruption solved for ends (s): the radius has to stay
@@ -38,7 +41,13 @@ public final class StyleSolver {
      *             runtime stops it, pipe or fissure. Infinite for an eruption with no end in view: the steady freezing speed
      */
     public record Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa,
-                             boolean fixedMagma, Fissure fissure, double ageS) {
+                             boolean fixedMagma, boolean fixedWater, Fissure fissure, double ageS) {
+        /** The water free where the rest of the magma is. */
+        public Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa, boolean fixedMagma,
+                          Fissure fissure, double ageS) {
+            this(lengthM, crustDensityKgPerM3, config, maxOverpressurePa, fixedMagma, fixedMagma, fissure, ageS);
+        }
+
         /** A conduit held to the steady freezing speed. */
         public Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa, boolean fixedMagma,
                           Fissure fissure) {
@@ -163,7 +172,7 @@ public final class StyleSolver {
         Point best = null, nearest = null;
         double startMelt = 1 - Math.clamp(start.crystalFraction(), 0, 1);
         double[] silicas = at.fixedMagma() ? new double[] {start.silicaWt()} : SILICA;
-        double[] waters = at.fixedMagma() ? new double[] {start.waterWt()} : WATER;
+        double[] waters = at.fixedMagma() || at.fixedWater() ? new double[] {start.waterWt()} : WATER;
         double[] melts = at.fixedMagma() ? new double[] {startMelt} : MELT;
         for (double silica : silicas) {
             for (double water : waters) {
@@ -194,6 +203,7 @@ public final class StyleSolver {
         for (int round = 0; round < 24; round++) {
             boolean improved = false;
             for (int k = at.fixedMagma() ? 3 : 0; k < 5; k++) {
+                if (k == 1 && at.fixedWater()) continue;
                 for (int sign = -1; sign <= 1; sign += 2) {
                     Point p = best.copy();
                     switch (k) {
@@ -330,6 +340,10 @@ public final class StyleSolver {
         if (intensity == intensity && Math.abs(Math.log10(o.massRateKgPerS / intensity)) > 0.5) return;
         Conduit.column(o, env.air(), at.config());
         if (EruptionClassifier.style(o) != target) return;
+        // the style's own traits, beyond what the classifier names it by: outside them the point is not that style. They bound
+        // the search; inside them the classifier's margin ranks the points, as before (the reported margin counts both)
+        double traits = traitMargin(target, o);
+        if (!(traits >= 0)) return;
         double margin = EruptionClassifier.margin(o);
         if (intensity == intensity) {
             margin -= Math.abs(Math.log10(o.massRateKgPerS / intensity));
@@ -342,8 +356,37 @@ public final class StyleSolver {
         }
         double departure = Math.abs(m.silicaWt() - start.silicaWt()) / 30 + Math.abs(m.waterWt() - start.waterWt()) / 6
                 + Math.abs(m.temperatureC() - start.temperatureC()) / 500;
-        p.margin = EruptionClassifier.margin(o);
+        p.margin = Math.min(EruptionClassifier.margin(o), traits);
         p.score = margin - TIE * departure;
+    }
+
+    /**
+     * Fountain heights observed in Hawaiian eruptions (m), low and high: a fissure fountaining 3-5 m and feeding a channel on
+     * Kilauea's east rift during Pu'u 'O'o-Kupaianaha (Flynn 1992, pp. 147-149), to 1,900 ft, about 580 m, in the 15th
+     * phase at Kilauea Iki in 1959 (Richter et al. 1970, USGS PP 537-E). Mauna Ulu's 13-32 m (Parcheta 2013), Holuhraun's up to 133 m (Witt et al. 2018)
+     * and Pu'u 'O'o's up to 470 m (Heliker et al. 2003) lie between. Flag: higher fountains are reported elsewhere
+     * (Izu-Oshima 1986, about 1.6 km), not read.
+     */
+    public static final double[] HAWAIIAN_FOUNTAIN_M = {3, 580};
+
+    /**
+     * How far inside a style's own traits an output is, beyond the classifier's naming (0 on an edge, negative outside, +∞ where
+     * the style has none here). A Hawaiian eruption fountains lava (owner decisions 7-9 of 2026-12-19): its
+     * fountain within {@link #HAWAIIAN_FOUNTAIN_M}, measured as the distance in ln h to the nearer end over half the range's
+     * width (1 in its geometric middle). A Plinian eruption is a sustained buoyant column: part of it has to stay buoyant
+     * and spread as an umbrella ({@link Column.Result#buoyant}); a column that all collapses is not Plinian, however high its
+     * fountain.
+     */
+    static double traitMargin(Style target, VentOutput o) {
+        return switch (target) {
+            case HAWAIIAN -> {
+                double h = o.fountainHeightM, low = HAWAIIAN_FOUNTAIN_M[0], high = HAWAIIAN_FOUNTAIN_M[1];
+                if (!(h > 0)) yield -1;
+                yield Math.min(Math.log(h / low), Math.log(high / h)) / (0.5 * Math.log(high / low));
+            }
+            case PLINIAN -> o.column != null && o.column.buoyant() ? Double.POSITIVE_INFINITY : -1;
+            default -> Double.POSITIVE_INFINITY;
+        };
     }
 
     private static Infeasible infeasible(Style target, Cause cause, Point nearest, Conditions at) {
@@ -356,12 +399,16 @@ public final class StyleSolver {
                     + " km: a longer conduit or a stronger wall, so that wet silicic magma can fragment at a high rate";
             case PELEAN, LAVA_DOME, VULCANIAN -> "viscous magma (above " + (int) EruptionClassifier.VISCOUS_MAGMA_PA_S
                     + " Pa s at the vent): more silica, cooler, or drier";
-            case HAWAIIAN, STROMBOLIAN -> "fluid magma (below " + (int) EruptionClassifier.VISCOUS_MAGMA_PA_S
+            case HAWAIIAN -> "fluid magma (below " + (int) EruptionClassifier.VISCOUS_MAGMA_PA_S
+                    + " Pa s at the vent) that fountains " + (int) HAWAIIAN_FOUNTAIN_M[0] + " to " + (int) HAWAIIAN_FOUNTAIN_M[1]
+                    + " m high: less silica, hotter, and enough water to fountain";
+            case STROMBOLIAN -> "fluid magma (below " + (int) EruptionClassifier.VISCOUS_MAGMA_PA_S
                     + " Pa s at the vent): less silica, hotter";
             case SURTSEYAN -> "magma fragmented by the water and a jet that carries it through the water into the air: shallower water"
                     + " over the vent, or a faster jet";
         };
         if (at.fixedMagma()) needed = "a different magma; this body's is not rewritten. It would take " + needed;
+        else if (at.fixedWater()) needed = "other water in the magma (guided.water keeps the vent's magma.water), or " + needed;
         return new Infeasible("no admissible configuration erupts as " + target + (cause == null ? "" : " (" + cause + ")")
                 + " here; the strongest flow found is " + got, needed);
     }

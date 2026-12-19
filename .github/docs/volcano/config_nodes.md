@@ -30,8 +30,8 @@ How much the site supplies is the setting `plumbing.supply` (m³/s).
 
 ## A vent's magma and manual flux (vent nodes)
 `magma.*` is the vent's own magma: what intrusions place, and what a guided start begins its search
-from where no reservoir lies under the vent. A manual start erupts the body under the vent, held at
-`lava.supply`.
+from where no reservoir lies under the vent (with `guided.water magma` it keeps `magma.water`).
+A manual start erupts the body under the vent, held at `lava.supply`.
 
 | Key | Unit | Meaning |
 |---|---|---|

@@ -575,6 +575,11 @@ public final class Plumbing {
         if (!c.manual.supply) holdBody(c.feedId, c.manual.pressurePa);
     }
 
+    /** Whether {@code guided.water} says a guided start keeps the water of the magma it is given. */
+    private boolean keepsWater() {
+        return settings.get(Settings.GUIDED_WATER) == Settings.GUIDED_WATER.choiceIndex("magma");
+    }
+
     /** Whether {@code manual.hold} says a manual eruption holds the supply, not the pressure. */
     private boolean holdsSupply() {
         return settings.get(Settings.MANUAL_HOLD) == Settings.MANUAL_HOLD.choiceIndex("supply");
@@ -1028,10 +1033,12 @@ public final class Plumbing {
         VentEnvironment env = environment(probe, domain);
         // the solve may run on a worker: it gets its own copy of the conduit settings, which the step reads again. A new
         // conduit, pipe or fissure, is as old as the eruption when it ends: the solver holds it to the freezing speed of that
-        // age, as the runtime does (ConduitState.ageS)
+        // age, as the runtime does (ConduitState.ageS). The magma's water is chosen with the rest, or kept as given
+        // (guided.water magma: the vent's magma.water, or the site's source.water)
         me.alex4386.typhon.core.physics.Fissure shape = shapeOf(vent, null, domain);
+        boolean fixedMagma = under != null || keepMagma;
         StyleSolver.Conditions conditions = new StyleSolver.Conditions(length, crust, config.copy(),
-                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null || keepMagma, shape, target);
+                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, fixedMagma, fixedMagma || keepsWater(), shape, target);
         return new GuidedPlan(vent, x, y, z, style, cause, intensityKgPerS, target, length, crust, surfaceM, under, env, conditions,
                 under != null ? under.magma : magma);
     }
@@ -1325,8 +1332,8 @@ public final class Plumbing {
             EruptionClassifier.Style style = feed.requested;
             double intensity = c.guidedIntensityKgPerS;
             ConduitConfig copy = config.copy();
-            StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false, c.fissure(),
-                    c.ageS() + (c.guidedTargetS - c.system.eruptionElapsedS));
+            StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false, keepsWater(),
+                    c.fissure(), c.ageS() + (c.guidedTargetS - c.system.eruptionElapsedS));
             Magma magma = feed.magma;
             double length = c.lengthM, crust = c.crustDensityKgPerM3;
             resolveLater(c, env, () -> {

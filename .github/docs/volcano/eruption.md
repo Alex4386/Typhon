@@ -13,7 +13,8 @@ Who starts an eruption depends on the volcano's mode (`/volcano <v> mode [dynami
   a dike reaches the surface. You can still open a conduit by hand with `/volcano <v> start`, on the
   reservoir under the vent.
 - **guided** (the mode of a volcano you create): you name a style, and Typhon works out the magma,
-  pressure and conduit under which the physics gives that style.
+  pressure and conduit under which the physics gives that style. With the setting
+  [`guided.water magma`](../settings.md) it keeps the vent's `magma.water` and chooses only the rest.
   `/volcano <v> start [vent] <style> [kg/s] [for <duration>|indefinite]`. Without a duration the
   eruption lasts as long as that style typically does; with `for 6h` it is sized to end after
   about six hours; `indefinite` keeps it going until you stop it (Vulcanian and Plinian eruptions

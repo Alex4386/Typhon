@@ -236,6 +236,14 @@ public final class Settings {
             List.of("pressure", "supply"), "pressure",
             "What a manual eruption holds: the body's pressure that gives the flux, or the supply that comes in from below"));
 
+    /**
+     * Whether a guided start chooses the magma's water itself (index 0, {@code free}) or keeps the vent's
+     * {@code magma.water} (index 1, {@code magma}) and chooses only the rest ({@code StyleSolver.Conditions.fixedWater}).
+     */
+    public static final Setting GUIDED_WATER = register(Setting.choice("guided.water", Apply.LIVE, Scope.VOLCANO,
+            List.of("free", "magma"), "free",
+            "Whether a guided start chooses the magma's water, or keeps the vent's magma.water"));
+
     /** Performance cap; when it is hit the coldest dike that waits is handed to the cells as it is, and the hits are reported. */
     public static final Setting PLUMBING_MAX_MOLTEN_DIKES = register(Setting.number("plumbing.maxMoltenDikes",
             Apply.LIVE, Scope.VOLCANO, 0, 1024, 8, "dikes",
