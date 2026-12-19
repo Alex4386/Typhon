@@ -165,6 +165,15 @@ class GuidedFissureTest {
         return new PlumbingBombsTest.Run(rig -> rig.plumbing.ventLine = vent -> Plumbing.Line.of("fissure", lengthBlocks, 0));
     }
 
+    /** As {@link #fissureRun}, the guided start keeping the water of the magma it is given ({@code guided.water magma}). */
+    private static PlumbingBombsTest.Run fissureRunKeepingWater(int lengthBlocks) {
+        return new PlumbingBombsTest.Run(rig -> {
+            rig.plumbing.ventLine = vent -> Plumbing.Line.of("fissure", lengthBlocks, 0);
+            rig.settings.set(me.alex4386.typhon.core.settings.Settings.GUIDED_WATER,
+                    me.alex4386.typhon.core.settings.Settings.GUIDED_WATER.choiceIndex("magma"));
+        });
+    }
+
     /**
      * Observed along a fissure (Witt et al. 2018, Holuhraun 2014): on the first day a near-continuous line of 57 fountains
      * on about 2 km built spatter ramparts along the active vents, lower and sparser towards the dike's tip. Baugur, the
@@ -172,6 +181,16 @@ class GuidedFissureTest {
      * (their Table 6): 2.4 to 1. Wilson &amp; Head 1981 build the rampart parallel to the fissure, at the clots' range.
      */
     static final double BAUGUR_ALONG_M = 471, BAUGUR_ACROSS_M = 195.3;
+
+    /**
+     * Holuhraun's magma for the Baugur case, its water measured: 0.55 wt% H2O in the undegassed carrier melt (Hartley et al.
+     * 2018, CMP 173:10, read: H2O/Ce = 253 ± 64 times the tephra glass's 21.7 ppm Ce; the most hydrous melt inclusion has
+     * 0.6 wt%, the degassed tephra glass 0.07-0.08 wt%). The case locks it ({@code guided.water magma}); the solver chooses
+     * the rest. 1170 °C: the carrier melt's liquidus at one atmosphere, as they give it (after Gudmundsson et al. 2016); the
+     * solver sets the temperature from the crystals it chooses. SiO2, CO2 and S are the default supply's (flag: Bali et al.
+     * 2018 give CO2 and S for Holuhraun, not read: REQUESTS.md).
+     */
+    static final Magma HOLUHRAUN_MAGMA = new Magma(50, 1170, 0.55, 0.1, 0.1, 0);
 
     /**
      * Mauna Ulu 1969, episode 1, western zone (Parcheta 2013 PhD thesis ch. 2, read; Parcheta et al. 2012): discontinuous
@@ -252,8 +271,12 @@ class GuidedFissureTest {
         // active length as a central vent, so the rampart needs the line to be the longer. On Holuhraun's first day fountains
         // played along the whole 2 km line, lower and sparser towards the dike's tip, but the paper gives no amounts to check
         int length = 200;
-        PlumbingBombsTest.Run run = fissureRun(length);
-        ConduitState c = run.erupt(Style.HAWAIIAN, 3e5, 1).conduit();
+        PlumbingBombsTest.Run run = fissureRunKeepingWater(length);
+        Plumbing.GuidedStart start = run.erupt(Style.HAWAIIAN, 3e5, 1, HOLUHRAUN_MAGMA, false);
+        ConduitState c = start.conduit();
+        StyleSolver.StyleSolution solved = assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
+        System.out.printf("Baugur magma: %s; fountain %.0f m at the start%n", solved.notes(), solved.predicted().fountainHeightM);
+        assertEquals(HOLUHRAUN_MAGMA.waterWt(), solved.magma().waterWt(), 1e-12, "Holuhraun's measured water, kept");
         double[] spread = spreads(run, c, length, "Baugur");
         // longer along the strike than across, at least as Baugur is: the test's line is four times Baugur's and its clots'
         // spread across it is set by their range, as Baugur's is, so a 2 km line can only be the more elongate. RMS spreads

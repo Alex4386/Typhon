@@ -132,4 +132,63 @@ class StyleSolverTest {
         assertTrue(Style.PLINIAN != EruptionClassifier.style(Conduit.solve(in, s.magma(), s.overpressurePa(), beyond)), "past the edge, at " + past);
         assertFalse(holds.covers(new VentEnvironment(1, 0)), "standing water over the vent is not a drift: compared exactly");
     }
+
+    // ---- the styles' own traits, and the water kept (owner decisions 7-9 of 2026-12-19) ----
+
+    /**
+     * A wet silicic magma for the kept-water cases: the June 15, 1991 dacite of Mount Pinatubo, a Plinian eruption. Its melt
+     * held about 6.4 wt% H2O (ion probe 6.4-6.6 in plagioclase-hosted inclusions, 5.1-6.4 by difference), under 20 ppm CO2 and
+     * about 70 ppm S, at 780 °C, with about 35 vol% phenocrysts; the melt is a high-silica rhyolite, 77.4 wt% SiO2 anhydrous
+     * (Rutherford &amp; Devine 1996, USGS "Fire and Mud", read, table 2). The bulk dacite is 64.5 wt% SiO2 (Pallister et al.
+     * 1996, same volume, read).
+     */
+    static final Magma PINATUBO_DACITE = new Magma(77.4, 780, 6.4, 0.002, 0.007, 0.35);
+
+    static StyleSolver.Conditions keepingWater() {
+        return new StyleSolver.Conditions(5000, 2700, new ConduitConfig(), 3e7, false, true, null, Double.POSITIVE_INFINITY);
+    }
+
+    @Test
+    void aHawaiianFountainsWithinTheHeightsObserved() {
+        double[] heights = StyleSolver.HAWAIIAN_FOUNTAIN_M;
+        for (Magma start : new Magma[] {BASALT, new Magma(50, 1180, 0.1, 0.1, 0.1, 0)}) {
+            StyleSolver.StyleSolution s = assertInstanceOf(StyleSolver.StyleSolution.class,
+                    StyleSolver.solve(Style.HAWAIIAN, null, Double.NaN, VentEnvironment.DRY, OPEN, start));
+            double h = s.predicted().fountainHeightM;
+            assertTrue(h >= heights[0] && h <= heights[1], "fountain " + h + " m from " + s.notes());
+        }
+    }
+
+    @Test
+    void aPlinianColumnStaysBuoyant() {
+        StyleSolver.StyleSolution s = assertInstanceOf(StyleSolver.StyleSolution.class,
+                StyleSolver.solve(Style.PLINIAN, null, Double.NaN, VentEnvironment.DRY, OPEN, BASALT));
+        assertTrue(s.predicted().column != null && s.predicted().column.buoyant(), "an umbrella spreads");
+        assertTrue(s.predicted().neutralHeightM > 0);
+    }
+
+    @Test
+    void theWaterKeptIsTheMagmasAndTheRestIsSolved() {
+        StyleSolver.Conditions at = keepingWater();
+        StyleSolver.StyleSolution s = assertInstanceOf(StyleSolver.StyleSolution.class,
+                StyleSolver.solve(Style.PLINIAN, null, Double.NaN, VentEnvironment.DRY, at, PINATUBO_DACITE));
+        double feed = at.config().atmosphericPressurePa + at.crustDensityKgPerM3() * Magma.GRAVITY * at.lengthM() + s.overpressurePa();
+        assertEquals(Math.min(PINATUBO_DACITE.waterWt(), Magma.waterSolubilityWt(feed)), s.magma().waterWt(), 1e-12,
+                "the dacite's water, as much as dissolves at the feed: " + s.notes());
+        assertEquals(Style.PLINIAN, EruptionClassifier.style(s.predicted()));
+        // a Hawaiian from the same kept water: the solver still chooses silica and crystals
+        StyleSolver.StyleSolution h = assertInstanceOf(StyleSolver.StyleSolution.class,
+                StyleSolver.solve(Style.HAWAIIAN, null, Double.NaN, VentEnvironment.DRY, at, BASALT));
+        assertEquals(BASALT.waterWt(), h.magma().waterWt(), 1e-12);
+    }
+
+    @Test
+    void aDryMagmasWaterKeptGivesNoPlinianAndSaysWhy() {
+        Magma dry = new Magma(50, 1180, 0.1, 0.1, 0.1, 0);
+        StyleSolver.Infeasible no = assertInstanceOf(StyleSolver.Infeasible.class,
+                StyleSolver.solve(Style.PLINIAN, null, Double.NaN, VentEnvironment.DRY, keepingWater(), dry));
+        assertTrue(no.needed().contains("guided.water"), no.needed());
+        // free, the solver finds the water a Plinian column needs
+        assertInstanceOf(StyleSolver.StyleSolution.class, StyleSolver.solve(Style.PLINIAN, null, Double.NaN, VentEnvironment.DRY, OPEN, dry));
+    }
 }

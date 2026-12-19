@@ -287,4 +287,19 @@ class GuidedModeTest {
         for (String bad : new String[] {"", "h", "-3h", "3x", "0d", "abc"}) assertTrue(Double.isNaN(Durations.parse(bad, 3.6)), bad);
         assertEquals("6.0 h (0.25 game days, 6000 ticks)", Durations.describe(6 * 3600, 3.6));
     }
+
+    /** {@code guided.water magma}: a guided start keeps the water of the magma it is given and chooses the rest; {@code free} chooses it. */
+    @Test
+    void aGuidedStartKeepsTheMagmasWaterWhenTheSettingSaysSo() {
+        Magma given = new Magma(50, 1180, 0.3, 0.1, 0.1, 0);
+        PlumbingRig rig = rig();
+        rig.settings.set(Settings.GUIDED_WATER, Settings.GUIDED_WATER.choiceIndex("magma"));
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, 3600, given, false);
+        StyleSolver.StyleSolution kept = assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
+        assertEquals(given.waterWt(), kept.magma().waterWt(), 1e-12, kept.notes());
+        // the default lets the solver choose it, as it chooses the silica and the crystals
+        assertEquals(Settings.GUIDED_WATER.choiceIndex("free"), rig().settings.get(Settings.GUIDED_WATER));
+    }
 }
