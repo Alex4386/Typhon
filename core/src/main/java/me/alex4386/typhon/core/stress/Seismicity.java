@@ -68,18 +68,29 @@ import java.util.function.Consumer;
  * GSI, c about 1.5–4 MPa for the hard rocks), so first ruptures drop the 1–10 MPa of Kanamori &amp;
  * Anderson (1975) a few km down.
  *
- * <h2>Loose ground slips without quakes</h2>
+ * <h2>Loose and hot ground slips without quakes</h2>
  *
  * <p>Earthquakes are a stick–slip instability, and only ground whose friction is velocity weakening
  * can be unstable. Unconsolidated sediment and gouge are velocity strengthening: their slip is stable,
  * no quake nucleates in them, and a rupture that runs into them meets a negative stress drop and stops
- * (Scholz 1998, box 2; Marone &amp; Scholz 1988; Marone 1998). Where the crust's material is velocity
- * strengthening ({@link CrustColumn#velocityStrengtheningAt}), a cell past failure therefore slips
- * stably: its stress relaxes to its sliding friction μ σ_n' (not the residual a quake overshoots to),
- * an opening cell's tension to zero. It is no rupture, nobody is told of it, and it sheds nothing to the
- * cells next to it: the stress it relaxes goes to {@link #notPassed}, as afterslip spreads it slowly
- * (flagged; the next load change tests the neighbours anyway). A cell of rock next to it still breaks
- * and sheds as before; what it sheds into loose ground creeps there and goes no further.
+ * (Scholz 1998, box 2; Marone &amp; Scholz 1988; Marone 1998). So is rock hotter than the onset of
+ * crystal plasticity of its most ductile mineral, about 300 °C with quartz and 450 °C without
+ * (Scholz 1998, fig. 1; {@link CrustColumn#plasticOnsetCAt}), read from the heat field ({@link Heat}).
+ * Where the ground is velocity strengthening ({@link CrustColumn#velocityStrengtheningAt}) or that hot,
+ * a cell past failure therefore slips stably: its stress relaxes to its sliding friction μ σ_n' (not the
+ * residual a quake overshoots to), an opening cell's tension to zero. It is no rupture and nobody is
+ * told of it.
+ *
+ * <p>The stress it relaxes is afterslip's: it goes on, all of it, to the cells next to it along its
+ * plane (along strike and dip, both ways), a quarter each, whether they broke before or not, as stable
+ * slip carries the load over the slipping patch to its edges (Marone 1998: afterslip relaxes the stress a
+ * rupture left on the velocity-strengthening ground; Scholz 1998, p. 40). Only a way that reaches the
+ * air, the bottom of the world or magma gives its quarter to {@link #notPassed}. The cells it reached are
+ * tested once the ruptures under way have run out: afterslip is slow, and takes no part in them. Flagged:
+ * its time course (a fast start and a logarithmic decay, half the first year's afterslip in the first
+ * fortnight, Marone 1998) is not followed; the stress is on the cells at once and they are tested after
+ * the ruptures, in the same step while the budget lasts. A cell of rock next to it still breaks and sheds
+ * as before; what it sheds into loose or hot ground creeps there and goes on as afterslip.
  *
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
  * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
@@ -161,6 +172,14 @@ public final class Seismicity {
      * own few kPa of cohesion are left out).
      */
     @FunctionalInterface
+    public interface Heat {
+        Heat NONE = (x, y, z) -> Double.NaN;
+
+        /** Temperature of the cell holding block x, y, z (°C); NaN where nobody knows. */
+        double temperatureC(int x, int y, int z);
+    }
+
+    @FunctionalInterface
     public interface Weakness {
         Weakness NONE = (x, z, elevationM) -> 0;
 
@@ -204,6 +223,9 @@ public final class Seismicity {
     private final double shearModulus, poisson, lambda, friction, residual, consumption, metresPerBlock, dxM;
     private final Surface surface;
     private Weakness weakness = Weakness.NONE;
+    private Heat heat = Heat.NONE;
+    /** Cells afterslip loaded, by key, in the order it reached them: tested once the ruptures under way have run out. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet afterslip = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
     /** Columns of cells (by their origin block) whose rock was weakened: their tracked cells are tested again. */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet weakened = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
 
@@ -241,7 +263,8 @@ public final class Seismicity {
 
     /**
      * Cells tested, failures (the quakes), walks, and stable slips since this was made. A stable slip is a
-     * failure of velocity-strengthening ground ({@link CrustColumn#velocityStrengtheningAt}): no quake.
+     * failure of velocity-strengthening ground ({@link CrustColumn#velocityStrengtheningAt}) or of rock past
+     * its plastic onset ({@link CrustColumn#plasticOnsetCAt}): no quake.
      */
     public long tests, failures, walks, slips;
     /**
@@ -290,6 +313,18 @@ public final class Seismicity {
         this.weakness = weakness;
     }
 
+    /** Where the temperature of the rock is read from: rock hotter than its {@link CrustColumn#plasticOnsetCAt} slips stably. */
+    public void heat(Heat heat) {
+        this.heat = heat;
+    }
+
+    /** Whether the cell whose origin block is x, y, z slips stably: velocity-strengthening ground, or rock past its plastic onset. */
+    private boolean creepsAt(int x, int y, int z, double elevationM) {
+        if (crust.velocityStrengtheningAt(elevationM)) return true;
+        double t = heat.temperatureC(x, y, z);
+        return t >= crust.plasticOnsetCAt(elevationM);
+    }
+
     /** The rock of the column holding block x, z was weakened (or healed): its tracked cells are tested again, within the budget. */
     public void weakened(int x, int z) {
         weakened.add(Keys.column(cellX(x), cellX(z)));
@@ -330,9 +365,9 @@ public final class Seismicity {
         return tracked.size();
     }
 
-    /** Cells waiting to be tested. */
+    /** Cells waiting to be tested, those afterslip reached in the last step among them. */
     public int queuedCells() {
-        return queue.size();
+        return queue.size() + afterslip.size();
     }
 
     /** The margin a tracked cell was left with (Pa), NaN where it is not tracked. For tests and inspection. */
@@ -514,11 +549,17 @@ public final class Seismicity {
         // the pore pressures queue what they can break, then the queue is tested; the rest goes on next step
         chargePore(budget);
         weak(budget);
-        while (!queue.isEmpty() && !budget.spent()) {
-            long k = queue.dequeueLong();
-            queued.remove(k);
-            test(Keys.sectionX(k) + originX, Keys.sectionY(k), Keys.sectionZ(k) + originZ, out);
-            budget.work(32);
+        // the ruptures run out first; then the cells the afterslip reached are tested, and what they break or
+        // slip runs out in turn, while the budget lasts
+        while (!budget.spent()) {
+            while (!queue.isEmpty() && !budget.spent()) {
+                long k = queue.dequeueLong();
+                queued.remove(k);
+                test(Keys.sectionX(k) + originX, Keys.sectionY(k), Keys.sectionZ(k) + originZ, out);
+                budget.work(32);
+            }
+            if (afterslip.isEmpty() || budget.spent()) break;
+            while (!afterslip.isEmpty()) enqueue(afterslip.removeFirstLong());
         }
         // what is left of the budget brings the shapes to the new geometry: they set the levels of later charges only
         shapes(budget);
@@ -1180,8 +1221,8 @@ public final class Seismicity {
         t.pore = pore;
         effective.set(sample.stress).addIsotropic(pore);
         boolean broken = cell != null && cell.damage > 0;
-        // loose ground (velocity strengthening) slips stably: it creeps to its strength, with no quake and no rupture front
-        boolean creeps = crust.velocityStrengtheningAt(elevation);
+        // loose or hot ground (velocity strengthening) slips stably: it creeps to its strength, with no quake and no rupture front
+        boolean creeps = creepsAt(x, y, z, elevation);
         double[] n = new double[3];
         Failure.Mode mode;
         double margin, strike, dip;
@@ -1287,8 +1328,8 @@ public final class Seismicity {
         cell.addOffset(drop, 1);
         cells.changed(x, y, z);
         if (creeps) {
-            // stable slip: the stress it relaxes is not passed on as a rupture front, and no quake is told; the medium carries it
-            notPassed.add(drop);
+            // stable slip: no quake is told; the stress it relaxes goes on to the cells next to it as afterslip
+            afterslip(x, y, z, xc, zc, elevation, n, strike);
         } else {
             shed(x, y, z, xc, zc, elevation, n, strike);
             out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
@@ -1350,6 +1391,49 @@ public final class Seismicity {
             count++;
         }
         return count;
+    }
+
+    /**
+     * Gives all the stress a cell relaxed by stable slip ({@link #drop}, negated) to the cells next to it
+     * along its plane, along strike and along dip both ways, a quarter each, broken or not. A way that
+     * reaches the air, the bottom of the world or a body's magma gives its quarter to {@link #notPassed}.
+     * The cells are tested once the ruptures under way have run out ({@link #afterslip}).
+     */
+    private void afterslip(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike) {
+        double ste = Math.cos(strike), stn = -Math.sin(strike);
+        double de = n[2] * stn, dn = -n[2] * ste, du = -(n[0] * stn - n[1] * ste); // down dip = −(n × strike)
+        double kept = 0;
+        for (int w = 0; w < 4; w++) {
+            double sign = (w & 1) == 0 ? 1 : -1;
+            double a = w < 2 ? ste : de, b = w < 2 ? stn : dn, c = w < 2 ? 0 : du;
+            double norm = Math.sqrt(a * a + b * b + c * c);
+            a *= sign / norm;
+            b *= sign / norm;
+            c *= sign / norm;
+            double hx = size * metresPerBlock / 2, hy = (scale.elevationM(y + 1) - scale.elevationM(y)) / 2, run = Double.MAX_VALUE;
+            if (Math.abs(a) > 1e-9) run = Math.min(run, hx / Math.abs(a));
+            if (Math.abs(b) > 1e-9) run = Math.min(run, hx / Math.abs(b));
+            if (Math.abs(c) > 1e-9) run = Math.min(run, hy / Math.abs(c));
+            run *= 1.000001;
+            double bx = xc + a * run / metresPerBlock, bz = zc - b * run / metresPerBlock, be = elevation + c * run;
+            int nx = cellX((int) Math.floor(bx)), nz = cellX((int) Math.floor(bz)), ny = (int) Math.floor(scale.yAtElevation(be));
+            double ncx = nx + size / 2.0, ncz = nz + size / 2.0, nce = scale.elevationM(ny + 0.5);
+            if (ny < bottomY || nce >= ground(ncx, ncz) || inBody(ncx * metresPerBlock, -ncz * metresPerBlock, nce)
+                    || nx == x && ny == y && nz == z) {
+                kept += 0.25;
+                continue;
+            }
+            cells.make(nx, ny, nz).addOffset(drop, -0.25);
+            long k = key(nx, ny, nz);
+            track(nx, ny, nz, k);
+            afterslip.add(k);
+        }
+        notPassed.ee += drop.ee * kept;
+        notPassed.nn += drop.nn * kept;
+        notPassed.uu += drop.uu * kept;
+        notPassed.en += drop.en * kept;
+        notPassed.eu += drop.eu * kept;
+        notPassed.nu += drop.nu * kept;
     }
 
     /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */

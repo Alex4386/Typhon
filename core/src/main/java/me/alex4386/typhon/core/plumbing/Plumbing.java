@@ -2634,6 +2634,8 @@ public final class Plumbing {
         s.field.surface(b.cx0, b.cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, b.ground, b.rings, b.ringM);
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));
+        // rock past the plastic onset of its minerals slips stably: its temperature is the heat field's
+        s.heat(world.heat::temperatureC);
         if (world.water != null) {
             s.weakness(world.water::alteration);
             s.field.pore((x, elevation, z) -> {

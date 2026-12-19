@@ -332,11 +332,42 @@ public final class RockTable {
      * +0.006 for thick quartz gouge (Marone &amp; Scholz 1988, fig. 1; Marone 1998, "unconsolidated fault
      * gouge or sediments ... velocity-strengthening", lithified rock velocity weakening). The rocks are
      * velocity weakening at the temperatures of the shallow crust (granite below about 300 °C, Scholz 1998
-     * fig. 1). Flagged: clay and the argillic rows follow the loose kinds, not read for clay; a hot rock's
-     * turn to velocity strengthening above about 300 °C is not modelled.
+     * fig. 1). Flagged: clay and the argillic rows follow the loose kinds, not read for clay. A hot rock's
+     * turn to velocity strengthening is {@link #plasticOnsetC}.
      */
     public static boolean velocityStrengthening(BlockKind kind) {
         return !VOID[kind.ordinal()] && Double.isNaN(GSI[kind.ordinal()]);
+    }
+
+    /** Onset of crystal plasticity of quartz (°C): Scholz (1998), granite's (a − b) turns positive at about 300 °C. */
+    public static final double QUARTZ_PLASTIC_C = 300;
+    /** Onset of crystal plasticity of feldspar (°C), the most ductile mineral of a rock without quartz: Scholz (1998), about 450 °C. */
+    public static final double FELDSPAR_PLASTIC_C = 450;
+
+    /**
+     * Temperature (°C) above which the kind's friction is velocity strengthening, so that it slips stably
+     * and makes no earthquake: the onset of crystal plasticity in its most ductile major mineral (Scholz
+     * 1998, fig. 1 and p. 39). Rocks with quartz turn at about 300 °C (the quartz of granite, the
+     * representative rock of the continental crust); rocks without it at about 450 °C, where feldspar turns
+     * plastic (the basalt of the oceanic crust). NaN for a void kind.
+     *
+     * <p>Quartz-bearing here: granite, microgranite, granodiorite, rhyolite, dacite, quartzite, sediment
+     * (sandstone) and the crust's own rock (ROCK, ore, built blocks, hornfels, tuff), which is upper
+     * continental crust. Without quartz: the basalts, andesite, the diorites, dolerite, gabbro,
+     * hyaloclastite, the lower crust (DENSE_ROCK) and massive ore. The loose kinds are velocity
+     * strengthening at any temperature ({@link #velocityStrengthening}); they keep the quartz row. Flagged
+     * in the design's table: the sorting by kind (a block keeps no mineralogy, and rock.crustSilica can
+     * make the crust mafic), obsidian sorted with rhyolite (a glass, not crystals), and the strain rate:
+     * the transition is for faults at geological rates, and a faster rate raises it (Boettcher et al. 2007,
+     * abstract only: olivine 1000 °C in the laboratory, 600 °C in nature; not read in full, not used).
+     */
+    public static double plasticOnsetC(BlockKind kind) {
+        if (VOID[kind.ordinal()]) return Double.NaN;
+        return switch (kind) {
+            case BASALT, LAVA, MOLTEN_CRUST, PILLOW, ANDESITE, DOLERITE, MICRODIORITE, DIORITE, GABBRO, DENSE_ROCK, HYALOCLASTITE,
+                    MASSIVE_ORE -> FELDSPAR_PLASTIC_C;
+            default -> QUARTZ_PLASTIC_C;
+        };
     }
 
     /**

@@ -103,6 +103,11 @@ public final class CrustColumn {
         return RockTable.velocityStrengthening(kindAt(elevationM));
     }
 
+    /** Temperature above which the rock at an elevation slips stably, without quakes (°C): {@link RockTable#plasticOnsetC}. */
+    public double plasticOnsetCAt(double elevationM) {
+        return RockTable.plasticOnsetC(kindAt(elevationM));
+    }
+
     /** Lithostatic pressure at an elevation (Pa), 0 at and above the surface. */
     public double pressurePa(double elevationM) {
         if (elevationM >= topM[0]) return 0;

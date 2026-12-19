@@ -234,6 +234,68 @@ class SeismicityTest {
         assertEquals(0, bare.slips, "rock never slips stably");
     }
 
+    /**
+     * Owner decision 15: ground that slips stably passes the stress it relaxes on to the cells next to it,
+     * as afterslip, and loses none of it but where a way reaches the air, the bottom or magma. Under wet
+     * gravel alone no cell quakes, and cells that never failed hold stress only afterslip can have given
+     * them. What every cell holds sums to what
+     * reached the air, the bottom or magma.
+     */
+    @Test
+    void aseismicSlipPassesItsStressOnAsAfterslip() {
+        CrustColumn gravel = CrustColumn.uniform(0, BlockKind.GRAVEL);
+        StressCells cells = new StressCells(null);
+        Seismicity s = seismicity(cells, GRID, gravel);
+        s.field.pore((x, elevation, z) -> elevation < 0 ? 1000 * 9.81 * -elevation : 0);
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        List<Seismicity.Rupture> quakes = new ArrayList<>(update(s, body));
+        assertTrue(s.slips > 0, "the gravel slipped stably");
+        assertEquals(0, s.queuedCells(), "the afterslip ends");
+        assertEquals(0, quakes.size(), "no quake in the gravel");
+        assertEquals(0, s.failures);
+        double[] sum = new double[6], size = {0}, intact = {0};
+        cells.forEach((x, y, z, c) -> {
+            for (int i = 0; i < 6; i++) {
+                sum[i] += c.offset[i];
+                size[0] += Math.abs(c.offset[i]);
+                if (c.damage == 0) intact[0] += Math.abs(c.offset[i]);
+            }
+        });
+        assertTrue(intact[0] > 0, "cells that never slipped hold the stress the afterslip gave them");
+        double[] lost = {s.notPassed.ee, s.notPassed.nn, s.notPassed.uu, s.notPassed.en, s.notPassed.eu, s.notPassed.nu};
+        for (int i = 0; i < 6; i++) assertEquals(lost[i], sum[i], 1e-5 * size[0], "component " + i);
+    }
+
+    /**
+     * Owner decision 16: rock hotter than the plastic onset of its most ductile mineral slips stably (Scholz
+     * 1998: about 300 °C with quartz, 450 °C without). The withdrawing body that breaks rock in quakes
+     * breaks none at 500 °C; at 400 °C granite slips without quakes and basalt, below its 450 °C, still
+     * quakes; at 250 °C both quake.
+     */
+    @Test
+    void hotRockSlipsWithoutQuakes() {
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        int[] cool = quakesAt(BlockKind.GRANITE, 250, body), granite = quakesAt(BlockKind.GRANITE, 400, body);
+        int[] basalt = quakesAt(BlockKind.BASALT, 400, body), hot = quakesAt(BlockKind.BASALT, 500, body);
+        assertTrue(cool[0] > 0, "granite at 250 °C quakes: " + cool[0]);
+        assertEquals(0, cool[1], "and does not slip stably");
+        assertEquals(0, granite[0], "granite at 400 °C, past quartz's onset, makes no quake");
+        assertTrue(granite[1] > 0, "it slips stably: " + granite[1]);
+        assertTrue(basalt[0] > 0, "basalt at 400 °C, below feldspar's onset, quakes: " + basalt[0]);
+        assertEquals(0, hot[0], "basalt at 500 °C makes no quake");
+        assertTrue(hot[1] > 0, "it slips stably: " + hot[1]);
+    }
+
+    /** {failures, stable slips} of a body under a uniform crust of {@code kind} at {@code temperatureC}, the afterslip run out. */
+    private static int[] quakesAt(BlockKind kind, double temperatureC, List<Seismicity.Body> body) {
+        Seismicity s = seismicity(new StressCells(null), GRID, CrustColumn.uniform(0, kind));
+        s.heat((x, y, z) -> temperatureC);
+        int quakes = update(s, body).size();
+        for (int step = 0; step < 1000 && s.queuedCells() > 0; step++) quakes += update(s, body).size();
+        assertEquals(quakes, s.failures);
+        return new int[] {quakes, (int) s.slips};
+    }
+
     @Test
     void theNextCellTakesSneddonsShareOfTheDrop() {
         // (2/π)[q/√(1 − q²) − arcsin q] at q = 1/2
