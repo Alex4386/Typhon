@@ -213,8 +213,13 @@ public final class MagmaWater {
 
     /** Pressure steps (of the 1 % quantum) either side of a peak asked for whose peaks are solved ahead. */
     static final int AHEAD = 3;
-    /** Peaks waiting to be solved ahead, at most: past it a new one is not queued (performance). */
+    /**
+     * Peaks waiting to be solved ahead, at most: past it the one waiting longest is dropped for the new one (performance; the
+     * conduit has moved on from the pressures asked first).
+     */
     private static final int AHEAD_QUEUED = 64;
+    /** Peaks waiting to be solved ahead, the newest first: the solver takes the newest, which the conduit is nearest to. */
+    private static final java.util.concurrent.ConcurrentLinkedDeque<Conditions> WAITING = new java.util.concurrent.ConcurrentLinkedDeque<>();
     private static final java.util.Set<Conditions> QUEUED = ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.ThreadPoolExecutor SOLVER = new java.util.concurrent.ThreadPoolExecutor(1, 1, 30,
             java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
@@ -245,14 +250,25 @@ public final class MagmaWater {
             if (d == 0) continue;
             Conditions n = new Conditions(c.magmaK(), c.magmaHeatCapacity(), c.waterK(), Math.exp((step + d) / 100), c.airPa(),
                     c.sedimentPerWater(), c.sedimentHeatCapacity()).quantised();
-            if (n.equals(c) || PEAKS.containsKey(n) || QUEUED.size() >= AHEAD_QUEUED || !QUEUED.add(n)) continue;
-            SOLVER.execute(() -> {
-                try {
-                    if (!PEAKS.containsKey(n)) keep(n, searchPeak(n));
-                } finally {
-                    QUEUED.remove(n);
-                }
-            });
+            if (n.equals(c) || PEAKS.containsKey(n) || !QUEUED.add(n)) continue;
+            WAITING.addFirst(n);
+            while (QUEUED.size() > AHEAD_QUEUED) {
+                Conditions oldest = WAITING.pollLast();
+                if (oldest == null) break;
+                QUEUED.remove(oldest);
+            }
+            SOLVER.execute(MagmaWater::solveWaiting);
+        }
+    }
+
+    /** Solves the newest peak waiting, if any is left (one task is queued per peak; a dropped peak leaves a task with none). */
+    private static void solveWaiting() {
+        Conditions n = WAITING.pollFirst();
+        if (n == null) return;
+        try {
+            if (!PEAKS.containsKey(n)) keep(n, searchPeak(n));
+        } finally {
+            QUEUED.remove(n);
         }
     }
 
