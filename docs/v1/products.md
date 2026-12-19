@@ -6252,6 +6252,97 @@ Fix round 2 after the build (2026-12-19):
     Both are test changes.
 - The rest of the list is pre-existing, as in round 1.
 
+Step tick-overruns (2026-12-19), owner decision: the overruns left after 5c. Performance
+only; no result changes, no ceiling raised, no stall added to the known list.
+
+- Fixed:
+  - `MagmaWater.peak`: a conduit's pressure drifts a 1 % quantum at a time, and each new
+    quantum cost the world's thread a peak (about 1.2 ms, up to 5 ms of a plumbing step in
+    surtsey). The states of the water that do not depend on the ratio are now solved once
+    per search (30 % less, the same to the bit). Each peak asked for queues those of the
+    pressures 3 quanta either side on a thread of their own (`MagmaWater.AHEAD`, flagged
+    in the thresholds table). A peak is a pure function of its quantised conditions, so
+    it does not matter which thread solved it.
+  - `HeatField.allocate`: a section that would be all air was made (36 KiB at scale 1),
+    shaped and dropped. Its tops are read first now, and no section is made where the
+    guess gives no rock. `shape` keeps its scratch lists.
+  - A world's close: `world.json` is encoded on the writer, as a volcano's file. Its parts
+    are made new by each save and not changed after. A closing world's save skips
+    `unloadIdle`. `SaveReport.bytes` counts the regions only.
+  - `Rafts.toJson` had no caller left outside the tests (the save takes the parcels in
+    pieces since the review fixes). It is package-private now.
+- Not changed:
+  - The `SurfaceModel` patch made in a tick under `Rafts.floats` did not show in four
+    runs of every scenario. Nothing was changed for it.
+  - The products engine (4.8–12 ms): the stacks are at allocation sites in `BombField`'s
+    plan (`cell`, its index and pages) and pile-up table, and `Tephra.land`'s tiles. A
+    plan is a pure function of its key except the ground it reads as its clasts fly, so
+    it could be worked out off the world's thread with a copy of that ground. That is a
+    step of its own.
+  - A close is still 2–5 ms, now in `LayerStore.beginSave` (the in-flight regions' paths
+    looked up in the writer's queue, twice: the world's save and the store's) and
+    `saveIndex`. It is a known stall with a ceiling of 40 ms.
+- Tick guard, each scenario on its own (`-Dtyphon.tickguard.only=...`), two runs at
+  `0f9a6488` and two after. Worst ms (overruns); "res." is the run's result. Runs vary a
+  lot: a scenario that passes in one run fails in the next on either side.
+
+  | scenario          | call     | before 1  | before 2  | after 1   | after 2   |
+  |-------------------|----------|-----------|-----------|-----------|-----------|
+  | surtsey           | res.     | fail      | pass      | fail      | pass      |
+  |                   | tick     | 5.9 (5)   | 6.2 (1)   | 7.9 (3)   | 5.6 (1)   |
+  |                   | plumbing | 5.4 (3)   | 4.1 (1)   | 3.0 (0)   | 3.2 (0)   |
+  |                   | products | 4.8 (1)   | 4.7 (1)   | 6.5 (2)   | 4.1 (1)   |
+  |                   | close    | 6.3       | 4.1       | 3.9       | 4.0       |
+  | fissure eruption  | res.     | fail      | fail      | pass      | fail      |
+  |                   | tick     | 11.1 (1)  | 8.5 (1)   | 3.7 (0)   | 2.8 (0)   |
+  |                   | close    | 5.1       | 3.7       | –         | 3.7       |
+  | eruption w. lava  | tick     | 8.3 (1)   | 4.6 (1)   | 2.8 (0)   | 10.6 (1)  |
+  |                   | products | 7.2 (1)   | 2.7 (0)   | 0.8 (0)   | 9.1 (1)   |
+  |                   | close    | 5.3       | 4.5       | 3.7       | 4.9       |
+  | hawaiian fountain | res.     | fail      | fail      | fail      | fail      |
+  |                   | tick     | 9.3 (6)   | 9.9 (3)   | 9.3 (2)   | 6.6 (3)   |
+  |                   | products | 6.3 (1)   | 9.0 (3)   | 8.4 (2)   | 1.9 (0)   |
+  |                   | close    | 4.8       | 5.4       | 4.6       | 4.3       |
+  | plinian tephra    | res.     | fail      | pass      | fail      | pass      |
+  |                   | tick     | 10.4 (10) | 5.7 (1)   | 12.6 (4)  | 5.7 (1)   |
+  |                   | products | 9.4 (1)   | 1.3 (0)   | 12.0 (1)  | 4.9 (1)   |
+  |                   | close    | 5.2       | 5.5       | 4.5       | 4.4       |
+  | column collapse   | res.     | fail      | fail      | fail      | fail      |
+  |                   | tick     | 15.3 (3)  | 14.0 (1)  | 11.9 (3)  | 18.2 (6)  |
+  | strombolian (3)   | res.     | fail      | fail      | pass      | pass      |
+  |                   | tick     | 8.7 (1)   | 10.9 (1)  | 5.5 (1)   | 7.9 (1)   |
+  | forecast          | res.     | fail      | pass      | pass      | fail      |
+  |                   | tick     | 9.1 (2)   | 6.5 (1)   | 6.6 (1)   | 5.7 (2)   |
+  | save and reload   | res.     | fail      | fail      | fail      | fail      |
+  |                   | tick     | 6.4 (6)   | 7.4 (2)   | 6.5 (5)   | 3.7 (0)   |
+  | maar              | res.     | fail      | fail      | fail      | fail      |
+
+  - "default site", "exact sprint", "coarse sprint", "steam blast ejecta" and "lava with
+    radiant heat" passed in all four runs.
+  - "strombolian (3)" is the three strombolian scenarios, run together (the filter
+    cannot tell them apart); its tick row is the worst of the three. The same holds for
+    "fissure eruption" and "eruption with lava".
+  - The surtsey plumbing is the one change that shows in every run: no plumbing overrun
+    after, against 3 and 1 before. The worst close came down from 6.3 to 4.9 ms.
+- Still failing, and where:
+  - "maar": its own check (no explosions, P14e), before any timing.
+  - "hawaiian fountain": its own check, no pass of the bombs finished (as before this
+    step); and products overruns in `BombField.cell`.
+  - "column collapse": `Seismicity.compact` under `chargePore` (plumbing) and
+    `LongSet.grow` in the terrain round, 6–18 ms.
+  - "save during sprint and reload": after the reopen, regions read on the world's thread
+    (`DepositGround.read` up to 22.7 ms, `WaterLayer.read`, `GasLayer.read`), and the gas
+    field's elevations (`SurfaceModel.topY` through `Terrain.knownY`). The reads after an
+    open are known stalls with their own ceiling; the plain ticks and the products engine
+    "after open" are what fails.
+  - "forecast": the coarse sprint's dike walk (`CoarseSprint.walk`), as before.
+  - Overruns elsewhere move between runs and parts (`RadiantSections.snapshot`, the gas
+    sweep, `DepositLedger.queue`, `Seismicity.test`), most at allocation sites: the
+    garbage collector's mark work, as the step reuse found.
+- Tests: `:core:test` 1034 tests, all pass. New:
+  `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked`.
+  `:core:longTest` and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
