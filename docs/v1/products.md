@@ -3369,6 +3369,20 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
         lowers it a little more and lifts fragmentation from 58 to 10–40 m as the rate falls.
       - So most of the ramparts come from the first two minutes' high fountain, before any pond.
     - The tick guard, the other long tests and the game tests were not run.
+- Coalescing premise (owner decision 6 of 2026-12-19, step "coalesce-premise"). The premise of
+  `aFissureCoalesces...` now uses the freezing test the fissure is ended by at runtime, not
+  Wilson & Head's steady limit. Test only; the case's rates and magma are unchanged.
+  - The check: the solved rise speed (`StyleSolution.predicted`) is at least
+    `ConduitInput.freezingSpeedMPerS(ageS)` of the fissure as the start opened it, at the hour the
+    case runs. The solver holds a new fissure to the same test (step "cooling-limit").
+  - `PlumbingBombsTest.Run.opened` keeps that conduit, before the run's walls change its slots.
+  - The steady limit is still printed for comparison; `coolingLimitPerMetre` and its two tests stay.
+  - Result (`:core:longTest`, this test only, 15 s): passes.
+    - Rise 0.103 m/s. The freezing speed is 0 at one hour: the widest slot's magma needs 8936 s
+      to cool before any speed freezes it. The steady speed would be 0.570 m/s.
+    - So within the hour no rise speed freezes this fissure; the premise holds on that.
+    - Coalesced share: 0.549 at 100 kg s⁻¹ m⁻¹ against 0.590 at 500.
+    - Wilson & Head's steady limit is still 129 against the case's 100 (printed only).
 
 ### P11: PDC dense layer
 
