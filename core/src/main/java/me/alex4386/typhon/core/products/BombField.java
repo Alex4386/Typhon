@@ -103,6 +103,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         /** The world's clock (s). */
         double clockS();
 
+        /**
+         * Whether what is known of the ground at a column is on disk and not read yet: its read is then started off the
+         * world's thread, and {@link #surfaceY} would wait for the disk. False by default: a world in memory.
+         */
+        default boolean onDisk(int x, int z) {
+            return false;
+        }
+
         /** Molten lava of the vent's field standing in a column (m), crust not counted; 0 for none. */
         default double pondM(long uid, String vent, int x, int z) {
             return 0;
@@ -347,6 +355,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Launcher.Flight flight = new Launcher.Flight();
         final Launcher.Air air;
         Launcher.Ground groundFn;
+        /** A flight met ground whose read is not done: it is flown again once the read is in. */
+        boolean awaitsGround;
 
         /** @param expectedEntries the entries of the pattern this plan replaces (0: none), what its index is made for */
         Plan(Key key, int expectedEntries) {
@@ -1570,6 +1580,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 if (speed > 0) {
                     Launcher.fly(d, k.density, k.drag, speed, polar, azimuth, air, k.reducedDragM, ground, f);
                     budget.work(f.steps / 2); // an RK4 step, four derivatives with their air lookups, is about half a microsecond
+                    if (p.awaitsGround) {
+                        // the ground it crossed is being read off the world's thread: the flight is thrown away and flown
+                        // again in a later step, never read on the world's thread
+                        p.awaitsGround = false;
+                        return false;
+                    }
                     p.lx[t] = f.xM;
                     p.lz[t] = f.zM;
                     p.reach = Math.max(p.reach, Math.hypot(f.xM, f.zM));
@@ -1818,7 +1834,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             long column = me.alex4386.typhon.core.platform.Keys.column(x, z);
             double y;
             if (p.ground.containsKey(column)) y = p.ground.get(column);
-            else p.ground.put(column, y = landY(k, x, z));
+            else if (p.awaitsGround || world.onDisk(x, z)) {
+                // not read yet: the flight ends here and is flown again (work)
+                p.awaitsGround = true;
+                return 0;
+            } else p.ground.put(column, y = landY(k, x, z));
             return y == y ? (y - k.topY) * mpb : 0;
         };
     }

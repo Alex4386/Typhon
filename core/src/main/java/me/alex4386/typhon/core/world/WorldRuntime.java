@@ -292,6 +292,14 @@ public final class WorldRuntime implements AutoCloseable {
             }
 
             @Override
+            public boolean onDisk(int x, int z) {
+                if (reads.cached(x, z) && reads.floorY(x, z, HostWorld.UNKNOWN) != HostWorld.UNKNOWN) return false;
+                // the terrain's height between cell centres reads the surface cells around the column
+                int c = me.alex4386.typhon.core.field.SurfaceModel.CELL;
+                return surface.onDisk(x - c, z - c) | surface.onDisk(x + c, z - c) | surface.onDisk(x - c, z + c) | surface.onDisk(x + c, z + c);
+            }
+
+            @Override
             public double waterBlocks(int x, int z) {
                 return reads.cached(x, z) ? reads.water(x, z) : 0;
             }

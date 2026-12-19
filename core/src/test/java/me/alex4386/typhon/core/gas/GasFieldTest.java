@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.gas;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -68,6 +69,40 @@ class GasFieldTest {
             }
             return worst;
         }
+    }
+
+    @Test
+    void aPatchReadInPiecesReadsWhatTheWholeReads() throws Exception {
+        Rig rig = new Rig(false, false);
+        GasLayer layer = new GasLayer(rig.gas, rig.domains);
+        GasPatch p = new GasPatch(me.alex4386.typhon.core.platform.Keys.region(0, 0, 0));
+        p.allocate(rig.domain);
+        double[][] air = p.layer(), rising = p.transit();
+        float[] sulfur = p.sulfur(), acid = p.acid();
+        for (int c = 0; c < p.cells; c += 7) {
+            air[GasPatch.CO2][c] = 1e-3 * (c % 11);
+            if (air[GasPatch.CO2][c] > 0) p.include(c % p.n, c / p.n);
+            rising[GasPatch.SO2][c] = c % 5;
+            p.transitDepth[c] = 10 + c % 3;
+            p.transitUid[c] = c;
+            if (rising[GasPatch.SO2][c] > 0) p.rising.add(c);
+            sulfur[c] = c % 4;
+            acid[c] = c % 9;
+        }
+        me.alex4386.typhon.core.store.ByteSink whole = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        layer.write(p, whole);
+        byte[] bytes = whole.toByteArray();
+        java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+        me.alex4386.typhon.core.store.RegionLayer.Pieces<GasPatch> pieces = layer.readInPieces(p.key, in);
+        int steps = 0;
+        while (!pieces.step(StepBudget.ofUnits(5))) steps++;
+        assertTrue(steps > 10, "read in pieces: " + steps);
+        assertEquals(0, in.available(), "the whole patch is read");
+        GasPatch q = pieces.region();
+        assertEquals(p.rising, q.rising, "the same columns with gas rising, in the same order");
+        me.alex4386.typhon.core.store.ByteSink again = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        layer.write(q, again);
+        assertArrayEquals(bytes, again.toByteArray(), "the same patch as the whole read");
     }
 
     @Test

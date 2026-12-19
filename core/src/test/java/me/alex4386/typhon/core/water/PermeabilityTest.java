@@ -336,6 +336,26 @@ class PermeabilityTest {
     }
 
     @Test
+    void aPatchReadInPiecesReadsWhatTheWholeReads() throws Exception {
+        Broken b = risenDike();
+        b.rig.water.dam(-40, 9, 40, 9, 1e9, 0);
+        WaterPatch p = b.patch(0, 0);
+        WaterLayer layer = new WaterLayer(b.rig.water, b.rig.domains);
+        me.alex4386.typhon.core.store.ByteSink whole = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        layer.write(p, whole);
+        byte[] bytes = whole.toByteArray();
+        java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+        me.alex4386.typhon.core.store.RegionLayer.Pieces<WaterPatch> pieces = layer.readInPieces(p.key, in);
+        int steps = 0;
+        while (!pieces.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(97))) steps++;
+        assertTrue(steps > 10, "read in pieces: " + steps);
+        assertEquals(0, in.available(), "the whole patch is read");
+        me.alex4386.typhon.core.store.ByteSink again = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        layer.write(pieces.region(), again);
+        assertArrayEquals(bytes, again.toByteArray(), "the same patch as the whole read");
+    }
+
+    @Test
     void theStructureIsSavedWithThePatch() throws Exception {
         Broken b = risenDike();
         b.rig.water.dam(-40, 9, 40, 9, 1e9, 0);

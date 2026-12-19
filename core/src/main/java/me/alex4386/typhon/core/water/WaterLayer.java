@@ -168,6 +168,14 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
 
     @Override
     public WaterPatch read(long regionKey, DataInput in) throws IOException {
+        Pieces<WaterPatch> pieces = readInPieces(regionKey, in);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.region();
+    }
+
+    /** A column at a time: a patch holds thousands, and its read after a world opens took milliseconds of the world's thread whole. */
+    @Override
+    public Pieces<WaterPatch> readInPieces(long regionKey, DataInput in) throws IOException {
         if (Keys.regionY(regionKey) != 0) throw new IOException("a water patch outside region y 0");
         WaterPatch p = new WaterPatch(regionKey);
         ScaleDomain domain = domains.byId(in.readInt());
@@ -179,25 +187,44 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
         p.budget.read(in);
         int kinds = BlockKind.values().length;
         float[][] structure = structure(p);
-        for (int c = 0; c < p.cells; c++) {
-            p.head[c] = in.readDouble();
-            p.flags[c] = in.readByte();
-            p.topKind[c] = in.readByte();
-            p.yield[c] = in.readFloat();
-            p.lakeM[c] = in.readFloat();
-            p.aquiferY[c] = in.readInt();
-            p.shallowC[c] = in.readFloat();
-            p.steamFlux[c] = in.readFloat();
-            for (float[] a : structure) a[c] = in.readFloat();
-            if (!(p.fracX[c] >= 0 && p.fracZ[c] >= 0 && p.fracUp[c] >= 0 && p.seal[c] >= 0 && p.seal[c] <= 1 && p.alteration[c] >= 0
-                    && p.alteration[c] <= 1 && p.damX[c] >= 0 && p.damZ[c] >= 0 && p.silicaKg[c] >= 0 && p.sealVar[c] >= 0 && p.fracPore[c] >= 0 && !(p.poreM3[c] < 0)))
-                throw new IOException("a column of ground structure that cannot be");
-            p.fix[c] = Groundwater.fixOf(p.flags[c]);
-            if (!Double.isFinite(p.head[c]) || p.topKind[c] < WaterPatch.UNKNOWN_KIND || p.topKind[c] >= kinds || !(p.yield[c] > 0)
-                    || !(p.steamFlux[c] >= 0))
-                throw new IOException("a column of groundwater that cannot be");
-        }
-        return p;
+        return new Pieces<>() {
+            private int c;
+
+            @Override
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                while (c < p.cells) {
+                    column(p, c, in, structure, kinds);
+                    c++;
+                    budget.work(1);
+                    if (budget.spent()) break;
+                }
+                return c == p.cells;
+            }
+
+            @Override
+            public WaterPatch region() {
+                return p;
+            }
+        };
+    }
+
+    private static void column(WaterPatch p, int c, DataInput in, float[][] structure, int kinds) throws IOException {
+        p.head[c] = in.readDouble();
+        p.flags[c] = in.readByte();
+        p.topKind[c] = in.readByte();
+        p.yield[c] = in.readFloat();
+        p.lakeM[c] = in.readFloat();
+        p.aquiferY[c] = in.readInt();
+        p.shallowC[c] = in.readFloat();
+        p.steamFlux[c] = in.readFloat();
+        for (float[] a : structure) a[c] = in.readFloat();
+        if (!(p.fracX[c] >= 0 && p.fracZ[c] >= 0 && p.fracUp[c] >= 0 && p.seal[c] >= 0 && p.seal[c] <= 1 && p.alteration[c] >= 0
+                && p.alteration[c] <= 1 && p.damX[c] >= 0 && p.damZ[c] >= 0 && p.silicaKg[c] >= 0 && p.sealVar[c] >= 0 && p.fracPore[c] >= 0 && !(p.poreM3[c] < 0)))
+            throw new IOException("a column of ground structure that cannot be");
+        p.fix[c] = Groundwater.fixOf(p.flags[c]);
+        if (!Double.isFinite(p.head[c]) || p.topKind[c] < WaterPatch.UNKNOWN_KIND || p.topKind[c] >= kinds || !(p.yield[c] > 0)
+                || !(p.steamFlux[c] >= 0))
+            throw new IOException("a column of groundwater that cannot be");
     }
 
     /** The saved arrays of the permeability structure, in their order on disk. */

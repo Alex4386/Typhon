@@ -400,53 +400,85 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public Region read(long regionKey, DataInput in) throws IOException {
+        Pieces<Region> pieces = readInPieces(regionKey, in);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.region();
+    }
+
+    /**
+     * A column at a time: a region of a wide deposit holds tens of thousands of columns, and its read
+     * after a world opens took up to 22 ms of the world's thread whole.
+     */
+    @Override
+    public Pieces<Region> readInPieces(long regionKey, DataInput in) throws IOException {
         Region region = new Region(regionKey);
         int n = in.readInt();
         if (n < 0 || n > 1 << 16) throw new IOException(n + " columns in a region");
-        for (int i = 0; i < n; i++) {
-            int local = in.readUnsignedShort();
-            Column g = new Column();
-            g.topY = in.readInt();
-            g.baseY = in.readInt();
-            g.residualM = in.readFloat();
-            g.blockM = in.readFloat();
-            g.frozenC = in.readFloat();
-            g.slabM = in.readFloat();
-            g.frozenAtS = in.readDouble();
-            g.heatedS = in.readFloat();
-            g.silica = in.readFloat();
-            g.lastAtS = in.readDouble();
-            g.substrate = in.readByte();
-            g.belowWater = in.readBoolean();
-            g.owed = in.readInt();
-            g.solubleFKgPerM2 = in.readFloat();
-            g.glassKgPerM2 = in.readFloat();
-            g.hairKgPerM2 = in.readFloat();
-            g.voidBaseY = in.readInt();
-            g.voidTopY = in.readInt();
-            g.underfillM = in.readFloat();
-            g.roofAshM = in.readFloat();
-            g.roofLapilliM = in.readFloat();
-            g.roofKgPerM2 = in.readFloat();
-            g.roofWaterKgPerM2 = in.readFloat();
-            g.roofFKgPerM2 = in.readFloat();
-            int layers = in.readUnsignedByte();
-            if (layers > MAX_LAYERS) throw new IOException(layers + " layers in a column");
-            g.grow(Math.max(1, layers));
-            for (int l = 0; l < layers; l++) {
-                g.thicknessM[l] = in.readFloat();
-                g.kind[l] = in.readByte();
-                g.source[l] = in.readByte();
-                g.layerSilica[l] = in.readFloat();
-                g.layerC[l] = in.readFloat();
-                g.layerAtS[l] = in.readDouble();
+        return new Pieces<>() {
+            private int i;
+
+            @Override
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                while (i < n) {
+                    readColumn(region, in);
+                    i++;
+                    // a column, its fields and layers: about a microsecond, as its snapshot
+                    budget.work(1);
+                    if (budget.spent()) break;
+                }
+                return i == n;
             }
-            g.layers = layers;
-            String bad = problem(regionKey, g, layers);
-            if (bad != null) throw new IOException(bad);
-            region.put(local, g);
+
+            @Override
+            public Region region() {
+                return region;
+            }
+        };
+    }
+
+    private static void readColumn(Region region, DataInput in) throws IOException {
+        long regionKey = region.key;
+        int local = in.readUnsignedShort();
+        Column g = new Column();
+        g.topY = in.readInt();
+        g.baseY = in.readInt();
+        g.residualM = in.readFloat();
+        g.blockM = in.readFloat();
+        g.frozenC = in.readFloat();
+        g.slabM = in.readFloat();
+        g.frozenAtS = in.readDouble();
+        g.heatedS = in.readFloat();
+        g.silica = in.readFloat();
+        g.lastAtS = in.readDouble();
+        g.substrate = in.readByte();
+        g.belowWater = in.readBoolean();
+        g.owed = in.readInt();
+        g.solubleFKgPerM2 = in.readFloat();
+        g.glassKgPerM2 = in.readFloat();
+        g.hairKgPerM2 = in.readFloat();
+        g.voidBaseY = in.readInt();
+        g.voidTopY = in.readInt();
+        g.underfillM = in.readFloat();
+        g.roofAshM = in.readFloat();
+        g.roofLapilliM = in.readFloat();
+        g.roofKgPerM2 = in.readFloat();
+        g.roofWaterKgPerM2 = in.readFloat();
+        g.roofFKgPerM2 = in.readFloat();
+        int layers = in.readUnsignedByte();
+        if (layers > MAX_LAYERS) throw new IOException(layers + " layers in a column");
+        g.grow(Math.max(1, layers));
+        for (int l = 0; l < layers; l++) {
+            g.thicknessM[l] = in.readFloat();
+            g.kind[l] = in.readByte();
+            g.source[l] = in.readByte();
+            g.layerSilica[l] = in.readFloat();
+            g.layerC[l] = in.readFloat();
+            g.layerAtS[l] = in.readDouble();
         }
-        return region;
+        g.layers = layers;
+        String bad = problem(regionKey, g, layers);
+        if (bad != null) throw new IOException(bad);
+        region.put(local, g);
     }
 
     /**

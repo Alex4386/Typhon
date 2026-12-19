@@ -70,6 +70,23 @@ final class GasLayer implements RegionLayer<GasPatch> {
 
     @Override
     public GasPatch read(long regionKey, DataInput in) throws IOException {
+        Pieces<GasPatch> pieces = readInPieces(regionKey, in);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.region();
+    }
+
+    /** One part of a patch's read: a row of cells of one of its arrays. */
+    private interface Row {
+        void read(GasPatch p, int c0, int c1, DataInput in) throws IOException;
+    }
+
+    /**
+     * A row of cells at a time: a patch holds several arrays of thousands of cells, and its read after
+     * a world opens took milliseconds of the world's thread whole. Reads what the whole read did, in
+     * the same order.
+     */
+    @Override
+    public Pieces<GasPatch> readInPieces(long regionKey, DataInput in) throws IOException {
         if (Keys.regionY(regionKey) != 0) throw new IOException("a gas patch outside region y 0");
         GasPatch p = new GasPatch(regionKey);
         ScaleDomain domain = domains.byId(in.readInt());
@@ -78,40 +95,79 @@ final class GasLayer implements RegionLayer<GasPatch> {
         p.transitS = in.readDouble();
         if (!Double.isFinite(p.transitS)) throw new IOException("a gas patch that cannot be");
         int flags = in.readUnsignedByte();
+        java.util.List<Row> rows = new java.util.ArrayList<>();
         if ((flags & LAYER) != 0) {
-            double[][] layer = p.layer();
-            for (double[] values : layer) {
-                for (int c = 0; c < p.cells; c++) {
-                    double v = values[c] = in.readDouble();
-                    if (!(v >= 0) || Double.isInfinite(v)) throw new IOException("a gas concentration that cannot be");
-                    if (v > 0) p.include(c % p.n, c / p.n);
-                }
+            for (double[] values : p.layer()) {
+                rows.add((q, c0, c1, from) -> {
+                    for (int c = c0; c < c1; c++) {
+                        double v = values[c] = from.readDouble();
+                        if (!(v >= 0) || Double.isInfinite(v)) throw new IOException("a gas concentration that cannot be");
+                        if (v > 0) q.include(c % q.n, c / q.n);
+                    }
+                });
             }
         }
         if ((flags & TRANSIT) != 0) {
             double[][] transit = p.transit();
             for (double[] values : transit) {
-                for (int c = 0; c < p.cells; c++) {
-                    values[c] = in.readDouble();
-                    if (!(values[c] >= 0) || Double.isInfinite(values[c])) throw new IOException("gas in transit that cannot be");
+                rows.add((q, c0, c1, from) -> {
+                    for (int c = c0; c < c1; c++) {
+                        values[c] = from.readDouble();
+                        if (!(values[c] >= 0) || Double.isInfinite(values[c])) throw new IOException("gas in transit that cannot be");
+                    }
+                });
+            }
+            rows.add((q, c0, c1, from) -> {
+                for (int c = c0; c < c1; c++) {
+                    q.transitDepth[c] = from.readFloat();
+                    if (!(q.transitDepth[c] >= 0)) throw new IOException("gas in transit from no depth");
                 }
-            }
-            for (int c = 0; c < p.cells; c++) {
-                p.transitDepth[c] = in.readFloat();
-                if (!(p.transitDepth[c] >= 0)) throw new IOException("gas in transit from no depth");
-            }
-            for (int c = 0; c < p.cells; c++) p.transitUid[c] = in.readLong();
-            for (int c = 0; c < p.cells; c++) if (transit[0][c] + transit[1][c] + transit[2][c] > 0) p.rising.add(c);
+            });
+            rows.add((q, c0, c1, from) -> {
+                for (int c = c0; c < c1; c++) q.transitUid[c] = from.readLong();
+            });
+            // reads nothing: the cells with gas rising, once their amounts are read
+            rows.add((q, c0, c1, from) -> {
+                for (int c = c0; c < c1; c++) if (transit[0][c] + transit[1][c] + transit[2][c] > 0) q.rising.add(c);
+            });
         }
         if ((flags & SULFUR) != 0) {
             float[] sulfur = p.sulfur();
-            for (int c = 0; c < p.cells; c++) if (!((sulfur[c] = in.readFloat()) >= 0)) throw new IOException("a sulfur deposit that cannot be");
+            rows.add((q, c0, c1, from) -> {
+                for (int c = c0; c < c1; c++) if (!((sulfur[c] = from.readFloat()) >= 0)) throw new IOException("a sulfur deposit that cannot be");
+            });
         }
         if ((flags & ACID) != 0) {
             float[] acid = p.acid();
-            for (int c = 0; c < p.cells; c++) if (!((acid[c] = in.readFloat()) >= 0)) throw new IOException("an acid dose that cannot be");
+            rows.add((q, c0, c1, from) -> {
+                for (int c = c0; c < c1; c++) if (!((acid[c] = from.readFloat()) >= 0)) throw new IOException("an acid dose that cannot be");
+            });
         }
-        return p;
+        return new Pieces<>() {
+            private int part, c;
+
+            @Override
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                while (part < rows.size()) {
+                    int c1 = Math.min(p.cells, c + p.n);
+                    rows.get(part).read(p, c, c1, in);
+                    c = c1;
+                    if (c == p.cells) {
+                        part++;
+                        c = 0;
+                    }
+                    // a row of cells, a few hundred nanoseconds to a few microseconds
+                    budget.work(1 + (p.n >> 6));
+                    if (budget.spent()) break;
+                }
+                return part == rows.size();
+            }
+
+            @Override
+            public GasPatch region() {
+                return p;
+            }
+        };
     }
 
     /** Nothing to compare: gas is not in blocks. */
