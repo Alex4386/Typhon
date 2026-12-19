@@ -93,6 +93,49 @@ class DepositLedgerTest {
         assertEquals(3, rig.ledger.hotExpiryEntries());
     }
 
+    /**
+     * The expiry buckets drop each column at its own expiry, as the sorted set did (owner decision 10 of 2026-12-19): over
+     * random bookings, hot and cold, and clock steps from a tick to minutes, a column is listed with the expiry its last
+     * booking solved exactly while that is ahead of the clock, and not once the clock has passed it.
+     */
+    @Test
+    void theExpiryBucketsDropEachColumnAtItsExpiry() {
+        Rig rig = new Rig(flat());
+        java.util.Random random = new java.util.Random(20261219);
+        java.util.Map<Long, Double> expiry = new java.util.HashMap<>();
+        DepositLedger.HotRead read = new DepositLedger.HotRead();
+        int dropped = 0, steps = 0;
+        for (int n = 0; n < 4000; n++) {
+            int x = random.nextInt(12), z = random.nextInt(12);
+            double tempC = random.nextDouble() < 0.1 ? 10 : 20 + 1080 * random.nextDouble();
+            double th = Math.pow(10, -4 + 3.5 * random.nextDouble());
+            rig.ledger.book(x, z, 47, th, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, tempC, rig.clock, false);
+            long col = Keys.column(x, z);
+            if (rig.ledger.readHot(col, read)) expiry.put(col, read.expiryS);
+            else expiry.remove(col);
+            if (random.nextInt(8) == 0) {
+                rig.clock += random.nextDouble() < 0.5 ? 0.05 : 60 * random.nextDouble();
+                rig.ledger.pruneHot();
+                steps++;
+                for (java.util.Iterator<java.util.Map.Entry<Long, Double>> it = expiry.entrySet().iterator(); it.hasNext(); ) {
+                    java.util.Map.Entry<Long, Double> e = it.next();
+                    boolean listed = rig.ledger.readHot(e.getKey(), read);
+                    if (e.getValue() <= rig.clock) {
+                        assertFalse(listed, "past its expiry " + e.getValue() + " at " + rig.clock);
+                        it.remove();
+                        dropped++;
+                    } else {
+                        assertTrue(listed, "listed until " + e.getValue() + " at " + rig.clock);
+                        assertEquals(e.getValue(), read.expiryS);
+                    }
+                }
+                assertEquals(expiry.size(), rig.ledger.hotColumns());
+                assertEquals(expiry.size(), rig.ledger.hotExpiryEntries());
+            }
+        }
+        assertTrue(dropped > 100 && steps > 100, "the clock passed many expiries: " + dropped + " in " + steps + " steps");
+    }
+
     @Test
     void aHeldColumnWritesItsBlockWhenTheHoldEndsAndOthersGoOn() {
         Rig r = new Rig(flat());

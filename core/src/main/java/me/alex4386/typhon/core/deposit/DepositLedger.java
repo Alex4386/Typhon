@@ -498,22 +498,45 @@ public final class DepositLedger {
 
     /**
      * A column whose top deposit still radiates at least {@link me.alex4386.typhon.core.radiant.Radiance#Q_FLOOR}:
-     * its entry, the ρc of the kind booked last, and the clock time it falls under that floor.
+     * its entry, the ρc of the kind booked last, and the clock time it falls under that floor. Kept for the column while
+     * it stays listed (a booking again updates it), and where it sits in its expiry bucket.
      */
     private static final class HotColumn {
-        final Column column;
+        Column column;
         final int x, z;
-        final double volumetricHeat, expiryS;
-        /** Order of listing: breaks ties in expiry, so that the set tells entries apart. */
-        final long seq;
+        double volumetricHeat, expiryS;
+        /** Its bucket and its place there, or null while unlisted. */
+        HotBucket bucket;
+        int slot;
 
-        HotColumn(Column column, int x, int z, double volumetricHeat, double expiryS, long seq) {
-            this.seq = seq;
-            this.column = column;
+        HotColumn(int x, int z) {
             this.x = x;
             this.z = z;
-            this.volumetricHeat = volumetricHeat;
-            this.expiryS = expiryS;
+        }
+    }
+
+    /**
+     * The hot columns whose expiry falls in one span of {@link #HOT_BUCKET_S} on the clock, unordered: an entry leaves by
+     * moving the last into its place.
+     */
+    private static final class HotBucket {
+        long key;
+        HotColumn[] entries = new HotColumn[4];
+        int size;
+
+        void add(HotColumn h) {
+            if (size == entries.length) entries = java.util.Arrays.copyOf(entries, 2 * size);
+            h.bucket = this;
+            h.slot = size;
+            entries[size++] = h;
+        }
+
+        void remove(HotColumn h) {
+            HotColumn last = entries[--size];
+            entries[h.slot] = last;
+            last.slot = h.slot;
+            entries[size] = null;
+            h.bucket = null;
         }
     }
 
@@ -524,18 +547,65 @@ public final class DepositLedger {
     }
 
     /**
-     * Hot columns by column key, and the same entries by expiry. An entry replaced or forgotten leaves both,
-     * so they hold one entry per hot column. Memory only: never saved.
+     * Span of the clock one expiry bucket holds (s). Not physics: the expiries are kept exact and each is checked against the
+     * clock, so it only sets how many entries {@link #pruneHot} looks at in the bucket the clock is in (flag).
+     */
+    static final double HOT_BUCKET_S = 1;
+
+    /**
+     * Hot columns by column key, and the same entries in expiry buckets: the buckets by key ({@link #HOT_BUCKET_S} spans
+     * of the clock), and their keys in a heap, earliest first. An entry replaced or forgotten leaves its bucket in place,
+     * so they hold one entry per hot column. A bucket emptied that way is dropped; its key stays in the heap until the clock
+     * reaches it or the heap is rebuilt. Memory only: never saved.
      */
     private final Long2ObjectOpenHashMap<HotColumn> hot = new Long2ObjectOpenHashMap<>();
-    private final java.util.TreeSet<HotColumn> hotExpiry = new java.util.TreeSet<>(
-            java.util.Comparator.<HotColumn>comparingDouble(h -> h.expiryS).thenComparingLong(h -> h.seq));
-    private long hotSeq;
+    private final Long2ObjectOpenHashMap<HotBucket> hotBuckets = new Long2ObjectOpenHashMap<>();
+    private final it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue hotBucketKeys = new it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue();
+    /** Buckets emptied, kept for the next bucket made: the hot list makes and drops them all the time. */
+    private final java.util.ArrayDeque<HotBucket> spareBuckets = new java.util.ArrayDeque<>();
 
-    /** Takes a column off the hot list, from both the map and the expiry order. */
+    /** Takes a column off the hot list, from both the map and its bucket. */
     private void unlistHot(long col) {
         HotColumn h = hot.remove(col);
-        if (h != null) hotExpiry.remove(h);
+        if (h != null) unbucket(h);
+    }
+
+    private void unbucket(HotColumn h) {
+        HotBucket b = h.bucket;
+        if (b == null) return;
+        b.remove(h);
+        if (b.size == 0) {
+            hotBuckets.remove(b.key);
+            spare(b);
+        }
+    }
+
+    private void spare(HotBucket b) {
+        if (spareBuckets.size() < 64) spareBuckets.addLast(b);
+    }
+
+    /** The bucket an expiry falls in. */
+    private static long hotKey(double expiryS) {
+        return (long) Math.floor(expiryS / HOT_BUCKET_S);
+    }
+
+    private void bucket(HotColumn h) {
+        long key = hotKey(h.expiryS);
+        HotBucket b = hotBuckets.get(key);
+        if (b == null) {
+            b = spareBuckets.pollLast();
+            if (b == null) b = new HotBucket();
+            b.key = key;
+            hotBuckets.put(key, b);
+            // keys of emptied buckets wait in the heap: rebuilt from the buckets when they outnumber them
+            if (hotBucketKeys.size() > 2 * hotBuckets.size() + 256) {
+                hotBucketKeys.clear();
+                for (it.unimi.dsi.fastutil.longs.LongIterator it = hotBuckets.keySet().iterator(); it.hasNext(); ) hotBucketKeys.enqueue(it.nextLong());
+            } else {
+                hotBucketKeys.enqueue(key);
+            }
+        }
+        b.add(h);
     }
 
     /**
@@ -557,20 +627,39 @@ public final class DepositLedger {
             unlistHot(col);
             return;
         }
-        unlistHot(col);
-        HotColumn h = new HotColumn(g, x, z, rhoC, expiry, hotSeq++);
+        // taken off and put back, as a new entry would be: the map's order (read by {@link #hotKeys}) stays the one it was
+        HotColumn h = hot.remove(col);
+        if (h == null) h = new HotColumn(x, z);
+        h.column = g;
+        h.volumetricHeat = rhoC;
+        h.expiryS = expiry;
+        if (h.bucket != null && h.bucket.key != hotKey(expiry)) unbucket(h);
+        if (h.bucket == null) bucket(h);
         hot.put(col, h);
-        hotExpiry.add(h);
     }
 
     /** Drops the hot columns whose time is past: called by {@link #drain}, whether anything reads them or not. */
     public void pruneHot() {
-        if (hotExpiry.isEmpty()) return;
+        if (hotBucketKeys.isEmpty()) return;
         double now = context.clockS();
-        while (!hotExpiry.isEmpty() && hotExpiry.first().expiryS <= now) {
-            HotColumn h = hotExpiry.pollFirst();
-            long col = Keys.column(h.x, h.z);
-            if (hot.get(col) == h) hot.remove(col);
+        while (!hotBucketKeys.isEmpty()) {
+            long key = hotBucketKeys.firstLong();
+            // a bucket wholly after now: so are all after it
+            if (key * HOT_BUCKET_S > now) return;
+            HotBucket b = hotBuckets.get(key);
+            if (b != null) {
+                for (int i = b.size - 1; i >= 0; i--) {
+                    HotColumn h = b.entries[i];
+                    if (!(h.expiryS <= now)) continue;
+                    b.remove(h);
+                    hot.remove(Keys.column(h.x, h.z));
+                }
+                // the bucket the clock is in: its later entries stay, and so does its key
+                if (b.size > 0) return;
+                hotBuckets.remove(key);
+                spare(b);
+            }
+            hotBucketKeys.dequeueLong();
         }
     }
 
@@ -579,9 +668,11 @@ public final class DepositLedger {
         return hot.size();
     }
 
-    /** Entries in the expiry order: always {@link #hotColumns()}. For tests. */
+    /** Entries in the expiry buckets: always {@link #hotColumns()}. For tests. */
     int hotExpiryEntries() {
-        return hotExpiry.size();
+        int n = 0;
+        for (HotBucket b : hotBuckets.values()) n += b.size;
+        return n;
     }
 
     /** The keys of the hot columns now: a copy, for a cursor over several ticks; {@link #readHot} skips those gone since. */
