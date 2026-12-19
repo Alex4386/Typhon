@@ -4267,6 +4267,45 @@ Runs on fresh worlds, all 41 tests each: mod mode twice (about 20 s each), vanil
 mode twice (about 20 s each). The 34 tests left in the overworld run as one batch; each of the
 seven others is a batch of its own.
 
+Step parallel-pdc (2026-12-19, owner decision: solve the two-layer step on several threads).
+
+As built (`8e22c0d8`):
+
+- `DenseLayer.solve` runs each part of a step over rows or columns of the box on `Lanes`, a pool
+  of its own in `products/pdc`. It is not the workers' pool: the solve runs on a worker, and a
+  worker must not wait on work queued behind itself.
+  - Pool threads: `WorkerPool.defaultThreads()` (7 on 16 cores), daemons below normal priority.
+  - The calling worker works rows too. It waits only for rows already started, so a busy pool
+    slows a solve down but never holds it.
+- The parts of a step, in order: the scan (rest, speeds, surge present), the surge's speeds, x
+  faces by row (both layers), z faces by column, gravity and the updates by row, the sources
+  (serial), the exchange and lift-off by row, then yield, water, peaks and the held box by row.
+  - A row's x faces change only its cells, a column's z faces only its. So each cell takes its
+    changes in the same order whatever thread works it.
+  - Scratch is per lane (`DiluteLayer.Lane`).
+  - What a row or column adds up (mass that left, air taken in, lofted books, mass under water) is
+    kept per row and summed in row order after the part.
+- So the result is the same bit for bit on any number of threads. The sums are now by row, so
+  they differ in the last bits from before this step.
+- Small boxes stay on the caller. A part is shared out at `Lanes.MIN_CELLS` (1024) cells of the
+  dense layer alone; in a part where the surge works, a cell counts `DenseLayer.SURGE_WORK` (16)
+  times. Both are chosen, not physics; they change no result.
+  - Measured on cones of 24² to 192² cells with 8 lanes, against one thread: with every part
+    shared out, a small dense flow ran at twice its time. At 1024 and 16 no run was slower; small
+    flows took 0.7–0.95 of the time, surges 0.56–0.67, a large dense flow 0.28–0.50.
+
+Tests:
+
+- `ParallelPdcTest` (new): a SHA-256 over every field of a result. One thread against four (every
+  part shared out), and two runs on four. A surge on a cone with a lake (lofting, water, mass
+  leaving) and a flow into the sea (steam). Both pass.
+- `:core:test`, at `4ed42f86` and after, on the same machine:
+
+  | | Before | After |
+  |---|---|---|
+  | `PlumbingEdificeTest.aVentUnderWaterRecordsWetEruptions` | 1653 s | 392 s |
+  | `:core:test` | 30 min 47 s, 1031 of 1031 pass | 9 min 40 s, 1033 of 1033 pass |
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
