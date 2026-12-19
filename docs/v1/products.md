@@ -3211,6 +3211,48 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     the free surface gives their decline an end. The tick guard, the other long tests and the
     game tests were not run.
 
+- Clot launch (owner decision 3 of 2026-12-19, step "clot-launch"). A clot the gas cannot lift
+  at the fragmentation level no longer drops back at the vent.
+  - Changed, `Launcher.gasDragLaunch`: where the gas is slower than the clot's terminal slip,
+    the clot waits in the conduit, its mass carried up with the mixture. Once the gas, faster
+    towards the vent, can lift it, the drag launches it from there. Both branches of the
+    integration do this: the coupled one (speed = gas − slip, held at 0) and the drag one (a
+    stalled clot stays at 0 instead of returning 0).
+  - A clot the gas cannot lift even at the vent still returns 0 and drops back into the crater
+    (the flag in `BombField` stays).
+  - Test: `LauncherTest.aClotTheSlowGasCannotLiftWaitsForTheFasterGasNearTheVent`.
+  - The slip closure, checked against the papers already read in full:
+    - Wilson, Parfitt & Head 1995 (p. 215): a clast's vertical speed is the gas's less the
+      clast's terminal velocity "through the gas"; large clasts "pass through the vent" slower
+      than the gas. That is the closure used.
+    - Wilson & Head 1981 (lunar section, "Ejection velocities and ranges of coarse
+      pyroclasts"): small particles locked to the gas form one compound
+      fluid; the decoupling size is where a droplet's terminal velocity "in the gas" equals the
+      gas speed (Walker et al. 1971's method, not read). Their bigger lunar droplets leave the
+      fragmentation level at the magma's rise speed, fly ballistically up the vent and leave only
+      if u > (2 g h)^½; otherwise they "accumulate progressively in the vent". That is a
+      different closure from the owner's (they are never lifted later), for the Moon's
+      escaping gas.
+    - Neither paper says whether "the gas" includes the locked fine clasts. The code drags with
+      the dusty gas (density ρ_g / n, all fragments counted as carried, flag as before). With the
+      gas alone a 50 cm clot's slip at the vent would be about 250 m/s and no fountain clot
+      would fly. Left to the owner.
+  - Results:
+    - Mauna Ulu (`:core:longTest`, the one case): the jet's clots (5–50 cm) now leave at
+      47–64 m/s. 1.68e7 kg thrown, 7.8e6 deposited, 9.0e6 coalesced (none before); a lava field
+      of 3460 m³ and a pond of up to 0.32 m over the slots. Still fails, now wider: 21.4 along
+      against 5.0 across (4.3 to 1; 17.5 against 0.8 before). The clots reach 347 m.
+    - `:core:test`: 1041 tests, 2 fail, both passed before:
+      - `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`: the Plinian
+        bombs (7–15 cm) all dropped back before and built a 6.8 m cone at 32.9°. Now they leave
+        at 290–380 m/s, and the steepest slope is 18.9° (needs 30.3°). The cone at the angle of
+        repose came from the drop-back. Not changed: owner decision.
+      - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: the jet now flies,
+        so its pattern and pass cost more. Under the test's slice 4.1e7 of 1.1e8 kg is still in
+        the air at the end (36 %, needs under 5 %): one pass, 3849 columns booked. The booking
+        cost is the one left to the owner in step "booking-cost".
+    - The tick guard, the other long tests and the game tests were not run.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
