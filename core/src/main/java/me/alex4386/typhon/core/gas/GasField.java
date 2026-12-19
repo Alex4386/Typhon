@@ -353,19 +353,21 @@ public final class GasField implements Engine, SurfaceModel.Listener {
     }
 
     /**
-     * Gives sulfur back to the ground of a column: a block of it that a feature no longer shows.
+     * Gives sulfur back to the ground of a column: a block of it that a feature no longer shows. A patch that went with its
+     * gas (it held nothing once the sulfur was in blocks) is made again to hold it.
      *
-     * @return the sulfur given back (kg of S); 0 where no patch holds sulfur there
+     * @return the sulfur given back (kg of S); 0 only where no domain lies
      */
     public double returnSulfurKg(int x, int z, double kg) {
-        GasPatch p = !(kg > 0) || patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
-        if (p == null || p.sulfur == null) return 0;
+        GasPatch p = kg > 0 ? claim(x, z) : null;
+        if (p == null) return 0;
         int c = p.cell(x, z);
-        float was = p.sulfur[c];
-        p.sulfur[c] = (float) (was + kg / p.areaM2);
+        float[] sulfur = p.sulfur();
+        float was = sulfur[c];
+        sulfur[c] = (float) (was + kg / p.areaM2);
         p.dirty = true;
         // the float is the store: what is given is what it gained
-        return ((double) p.sulfur[c] - was) * p.areaM2;
+        return ((double) sulfur[c] - was) * p.areaM2;
     }
 
     /**

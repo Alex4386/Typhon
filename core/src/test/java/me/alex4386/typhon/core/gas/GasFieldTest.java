@@ -176,6 +176,18 @@ class GasFieldTest {
         assertTrue(wet.gas.acidDosePpmS(100, 100) > 0);
     }
 
+    /** A block's sulfur given back where the patch went with its gas (all its sulfur was in blocks): the ground holds it again. */
+    @Test
+    void sulfurGivenBackWhereNoPatchIsLeftIsKept() {
+        Rig rig = new Rig(false, false);
+        rig.terrain((x, z) -> 70);
+        assertEquals(0, rig.gas.patchCount());
+        assertEquals(20.7, rig.gas.returnSulfurKg(100, 100, 20.7), 1e-5, "all of it given back");
+        assertEquals(20.7, rig.gas.sulfurKg(), 1e-5);
+        assertEquals(20.7 / (40 * 40), rig.gas.sulfurKgPerM2(100, 100), 1e-8);
+        assertEquals(20.7, rig.gas.takeSulfurKg(100, 100, 30), 1e-5, "and taken again");
+    }
+
     @Test
     void coolGroundTurnsSulfurDioxideIntoHydrogenSulfide() {
         Rig rig = new Rig(false, true);

@@ -1207,11 +1207,14 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                             f.dugBedY = HostWorld.UNKNOWN;
                         }
                         if (level == 0 && Feature.get(f.crust, p.column(x, z))) {
-                            // the water took the crust's block: its sulfur lies under the pool, in the ground again
+                            // the water took the crust's block: its sulfur lies under the pool, in the ground again.
+                            // A block holds what was taken for it, at most a block's mass, and never more than its
+                            // patch's blocks took (one written short of a block, or at another display thickness).
                             Feature.set(f.crust, p.column(x, z), false);
                             if (Feature.count(f.crust) == 0) f.crust = null;
                             sulfurBlocks--;
-                            p.sulfurTakenKg -= gas.returnSulfurKg(x, z, sulfurBlockKg(displayM, p.blockAreaM2));
+                            double kg = Math.min(sulfurBlockKg(displayM, p.blockAreaM2), p.sulfurTakenKg);
+                            p.sulfurTakenKg = Math.max(0, p.sulfurTakenKg - gas.returnSulfurKg(x, z, kg));
                         }
                     } else {
                         // not dug: the ground keeps its water
