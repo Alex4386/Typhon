@@ -7145,6 +7145,65 @@ Step hot-rock-relax (2026-12-20): hot rock creeps in place; afterslip follows it
     tested within the budget; the cost in the volcano runs is not measured.
   - The tick guard, the rest of the long tests and the game tests were not run.
 
+Step jet-speed (2026-12-20): the fountain's jet loses part of its speed to the wall on the way up.
+
+- Owner decision: find why Mauna Ulu's jet clots left at 47–64 m/s, where its 13–32 m fountains
+  (Parcheta 2013; Swanson et al. 1979) give 16–31 m/s. Fix the physics, not the test.
+- Found (a diagnostic print in `BombField.start`, not committed):
+  - The clots were not the cause. They left at the gas's speed less their slip, as the
+    clot-launch step made them. The gas itself left at 70–75 m/s (a 274 m fountain).
+  - `Conduit.through` took the jet's speed as u² = u₀² + 2 n R T ln(P_f / P_a). That is the
+    energy equation with no wall. It gives the same fountain at any rate per metre.
+  - Wilson & Head 1981 (fig. 7b) and Wilson, Parfitt & Head 1995 (Table 3, no pond) give much
+    lower fissure fountains at low rates per metre: 130 m at 100 kg s⁻¹ m⁻¹ and 600 m at 10⁶ for
+    0.3 wt% gas. The cause is the wall: their jet is as wide as its mass flux needs, centimetres
+    near the vent at 100 kg s⁻¹ m⁻¹, and the friction there takes much of the gas's work.
+  - Mauna Ulu's line carries 120 kg s⁻¹ m⁻¹.
+- Papers (D39): Wilson & Head 1981 read again, eqs. 1–18 and sect. III (notes updated). WPH 1995
+  read again in full (Tables 2 and 3). Head & Wilson 1987 is still not open (in `REQUESTS.md`).
+- Changed: `physics/FragmentedRise` (new), used by `Conduit.through` for the jet's speed.
+  - Their eq. 1 from the fragmentation level up: u du = −dP / ρ − g dz − f u² dz / (4r), ρ by
+    eq. 8, f = A / Re + K by eq. 3 (K 0.01; A 64 pipe, 24 fissure; Re on the gas's viscosity).
+  - The flow's width from its mass flux at each level (eqs. 4 and 6), as their main-phase
+    solutions take it. A slot's Reynolds number is then (M / L) / η.
+  - The pressure over the fragmentation level is lithostatic, as in their main phase. The jet's
+    weight and the liquid's share of the work then nearly cancel.
+  - 64 steps even in ln P; each step's friction taken at its end (Newton), so the narrow jet's
+    steep friction cannot overshoot.
+- Tried first and dropped: the pressure under the foam's own weight, the depth the conduit gives
+  the fragmentation level. The jet then lifts its weight over a four times deeper column, and
+  Kīlauea Iki phase 1 fell to 237 m against the 370 m observed (`FountainShieldTest`).
+- Flags (thresholds table, 2.12): the walls are the jet's own; the gas is all out from the
+  fragmentation level (theirs exsolves on the way up); the conduit's fragmentation depth is not
+  the one this rise uses.
+- Test: `FragmentedRiseTest`. Wide flow gives the energy equation's speed. A fissure's fountain
+  at 0.3 wt%: 112, 270, 469 m at 10², 10³, 10⁴ kg s⁻¹ m⁻¹ (WPH 130, 220, 364). At 100 kg s⁻¹ m⁻¹:
+  0.1 wt% 30 m (WPH 39), 0.03 wt% 6.7 m (WPH 6.9). A pipe loses little.
+- Results (`:core:longTest`, `GuidedFissureTest`):
+  - Mauna Ulu: the jet's gas leaves at 43–47 m/s at the start (70–75 before), its clots at
+    27–42 m/s (47–64 before). Once the pond forms the gas falls to 13 m/s and under, as before.
+    The start is still above the observed 16–31 m/s. By WPH Table 3 that start needs about
+    0.1 wt% gas exsolved at 120 kg s⁻¹ m⁻¹; the case's magma releases more.
+  - Mauna Ulu's ratio: 20.2 along against 3.3 across, 6.1 to 1 (21.0 against 4.8, 4.4 to 1
+    before). Still fails its 30 to 1.
+  - Coalescing reach: 80 m (150 m before). Still fails its 10–20 m.
+  - The reach of 340 m is the slug bursts (88 m/s), not the jet. The burst speed is not part of
+    this step.
+  - New failure: `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength`, dense 0.615
+    against sparse 0.627 (it passed before). The sparse case's fountain is now lower than the
+    dense one's, as W&H's fig. 7b has it. Its clots land closer, pile up faster and coalesce
+    more. Left to the owner: the test's premise against the lower fountain.
+  - Baugur passes, 44.2 along against 4.8 across.
+- `:core:test`: 1070 tests, 2 fail.
+  - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` (new failure). It pins the dry vents'
+    output to the code before P14a, bit for bit. The jet's speed is new physics, so every
+    fragmenting dry vent differs. The fingerprint file was not regenerated: that changes the
+    test's expectation. Left to the owner.
+  - `looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`: 5.9° (6.9° before), as before an
+    owner decision.
+  - `FountainShieldTest` (W&H's observed fountains) and the other `GuidedFissureTest` cases pass.
+- The tick guard, the other long tests and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
