@@ -1212,6 +1212,7 @@ public final class Plumbing {
         if (c.feed instanceof GuidedFeed gf) {
             gf.plannedRadiusM = c.radiusM; // sized again below at the radius of now
             gf.replan = null;
+            gf.resize = null;
         }
         boolean indefinite = Double.isInfinite(durationS), transientStyle = StyleSolver.transientStyle(c.guidedStyle);
         String note = null;
@@ -1291,11 +1292,17 @@ public final class Plumbing {
      * The plan of a guided eruption follows its conduit: the wall heat balance narrows or widens it, and
      * the decline was planned at a fixed radius. Once the radius has moved by {@link #RADIUS_DRIFT} the
      * feed's capacity is sized again, from its pressure now, for the time left. The decline is worked out
-     * a flow at a time within the plumbing's budget.
+     * a flow at a time within the plumbing's budget, and its capacity a walk of it at a time ({@link Decline.CapacitySearch}),
+     * for the time left when the search began (flag: it ends within a few steps).
      */
     private void followRadius(ConduitState c, GuidedFeed feed, VentEnvironment env, java.util.function.BooleanSupplier stop) {
         if (!c.system.erupting || c.repeats() || !Double.isFinite(c.guidedTargetS) || !(c.radiusM > 0)) {
             feed.replan = null;
+            feed.resize = null;
+            return;
+        }
+        if (feed.resize != null) {
+            resize(feed, stop);
             return;
         }
         if (!(feed.plannedRadiusM > 0)) feed.plannedRadiusM = c.radiusM;
@@ -1313,7 +1320,15 @@ public final class Plumbing {
         feed.plannedRadiusM = feed.replanRadiusM;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
         if (!(left > 0)) return;
-        double capacity = decline.capacityFor(left, feed.rechargeM3PerS, c.system.crustAgeS);
+        feed.resize = decline.capacitySearch(left, feed.rechargeM3PerS, c.system.crustAgeS);
+        if (!stop.getAsBoolean()) resize(feed, stop);
+    }
+
+    /** Steps the feed's capacity search within the budget, and sizes the feed once it is done. */
+    private static void resize(GuidedFeed feed, java.util.function.BooleanSupplier stop) {
+        if (!feed.resize.step(stop)) return;
+        double capacity = feed.resize.capacity();
+        feed.resize = null;
         if (capacity > 0) feed.capacityM3PerPa = Math.max(1e-6, capacity);
     }
 
@@ -1354,6 +1369,7 @@ public final class Plumbing {
         feed.radiusM = feed.plannedRadiusM = s.radiusM();
         c.size(s.radiusM(), s.fluxM3PerS());
         feed.replan = null;
+        feed.resize = null;
         c.holds = done.holds();
         c.solvedFor = env;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
@@ -1362,7 +1378,8 @@ public final class Plumbing {
             if (!c.repeats()) feed.rechargeM3PerS = decline.startFlowM3PerS();
             else c.guidedPlugPa = feed.overpressurePa;
         } else if (left > 0) {
-            feed.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(left, feed.rechargeM3PerS));
+            // searched within the budget by followRadius, which steps next (flag: for the time left now)
+            feed.resize = decline.capacitySearch(left, feed.rechargeM3PerS, 0);
         }
     }
 

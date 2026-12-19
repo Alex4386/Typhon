@@ -276,6 +276,25 @@ class GuidedModeTest {
         assertTrue(Conduit.solve(in, basalt, d.endPa(), VentEnvironment.DRY).drainM3PerS > 0);
     }
 
+    /**
+     * The capacity for a time left, under a crust, searched a walk of the decline at a time as a guided eruption's re-plan does
+     * within the plumbing's budget: the same capacity as the search at once, over many steps.
+     */
+    @Test
+    void theCapacitySearchSpreadOverStepsGivesTheSameCapacity() {
+        ConduitInput in = new ConduitInput(3000, 8, 2700, new ConduitConfig());
+        Decline d = new Decline(in, Plumbing.defaultSupply(), VentEnvironment.DRY, 2e7);
+        double crust = 3600;
+        double once = d.capacityFor(6 * 3600, 0, crust);
+        Decline.CapacitySearch search = d.capacitySearch(6 * 3600, 0, crust);
+        int steps = 1;
+        while (!search.step(() -> true)) steps++;
+        System.out.printf("capacity %.6g m3/Pa in %d steps%n", search.capacity(), steps);
+        assertTrue(once > 0);
+        assertEquals(once, search.capacity(), "the same numbers");
+        assertTrue(steps > 10, "one walk a step: " + steps);
+    }
+
     @Test
     void durationsAreParsedOnThePhysicalClock() {
         assertEquals(5400, Durations.parse("90m", 3.6));

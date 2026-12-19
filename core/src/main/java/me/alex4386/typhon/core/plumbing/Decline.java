@@ -351,22 +351,66 @@ public final class Decline {
      * it), so it is bisected: first a capacity that lasts longer, by doubling from the one of the decline with no crust.
      */
     public double capacityFor(double durationS, double rechargeM3PerS, double crustAgeS) {
-        if (!(durationS > 0)) return Double.NaN;
-        double unit = durationS(1, rechargeM3PerS, crustAgeS);
-        double hi = Double.isFinite(unit) && unit > 0 ? durationS / unit : 1;
-        int grow = 0;
-        while (durationS(hi, rechargeM3PerS, crustAgeS) < durationS) {
-            if (++grow > CAPACITY_DOUBLINGS) return Double.NaN;
-            hi *= 2;
+        CapacitySearch search = capacitySearch(durationS, rechargeM3PerS, crustAgeS);
+        search.step(() -> false);
+        return search.capacity();
+    }
+
+    /** {@link #capacityFor(double, double, double)} a walk of {@link #end} at a time, to spread over steps within a budget. */
+    public CapacitySearch capacitySearch(double durationS, double rechargeM3PerS, double crustAgeS) {
+        return new CapacitySearch(durationS, rechargeM3PerS, crustAgeS);
+    }
+
+    /** {@link #capacityFor(double, double, double)} a walk of {@link #end} at a time: the same numbers. */
+    public final class CapacitySearch {
+        private final double durationS, recharge, crustAgeS;
+        private double hi = Double.NaN, lo;
+        private int grow, bisections;
+        private boolean bracketed, done;
+        private double capacity = Double.NaN;
+
+        private CapacitySearch(double durationS, double rechargeM3PerS, double crustAgeS) {
+            this.durationS = durationS;
+            this.recharge = rechargeM3PerS;
+            this.crustAgeS = crustAgeS;
+            done = !(durationS > 0);
         }
-        double lo = 0;
-        for (int i = 0; i < CAPACITY_BISECTIONS; i++) {
+
+        /** Walks until done, or until {@code stop} says so after a walk; true once done. */
+        public boolean step(java.util.function.BooleanSupplier stop) {
+            while (!done) {
+                one();
+                if (!done && stop.getAsBoolean()) return false;
+            }
+            return true;
+        }
+
+        private void one() {
+            if (hi != hi) {
+                // first a capacity that lasts longer, by doubling from the one of the decline with no crust
+                double unit = durationS(1, recharge, crustAgeS);
+                hi = Double.isFinite(unit) && unit > 0 ? durationS / unit : 1;
+                return;
+            }
+            if (!bracketed) {
+                if (durationS(hi, recharge, crustAgeS) >= durationS) bracketed = true;
+                else if (++grow > CAPACITY_DOUBLINGS) done = true;
+                else hi *= 2;
+                return;
+            }
             double mid = 0.5 * (lo + hi);
-            if (durationS(mid, rechargeM3PerS, crustAgeS) < durationS) lo = mid;
+            if (durationS(mid, recharge, crustAgeS) < durationS) lo = mid;
             else hi = mid;
+            if (++bisections < CAPACITY_BISECTIONS) return;
+            double c = 0.5 * (lo + hi);
+            capacity = c > 0 ? c : Double.NaN;
+            done = true;
         }
-        double c = 0.5 * (lo + hi);
-        return c > 0 ? c : Double.NaN;
+
+        /** The capacity (m³/Pa), once done; NaN where none lasts that long. */
+        public double capacity() {
+            return capacity;
+        }
     }
 
     /** Numerical, not physics: the doublings a capacity's bracket may take, and its bisections (to round-off). */

@@ -36,6 +36,8 @@ public final class GuidedFeed implements MagmaFeed {
     /** A plan in work for the radius {@link #replanRadiusM}, or null. Not saved. */
     Decline.Build replan;
     double replanRadiusM;
+    /** The capacity for what is left of the target, searched on a finished plan within the budget, or null. Not saved. */
+    Decline.CapacitySearch resize;
     public boolean open = true;
     /** The style asked for; the classifier's answer is shown beside it. */
     public EruptionClassifier.Style requested;
