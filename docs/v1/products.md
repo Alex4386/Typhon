@@ -7265,6 +7265,52 @@ Step jet-speed (2026-12-20): the fountain's jet loses part of its speed to the w
   - `FountainShieldTest` (W&H's observed fountains) and the other `GuidedFissureTest` cases pass.
 - The tick guard, the other long tests and the game tests were not run.
 
+Step cone-test (2026-12-20): the loose-bomb cone test asks for a Strombolian eruption.
+
+- Owner decision: `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` took a
+  Plinian eruption. Real cones of loose bombs are built by Strombolian and Hawaiian activity.
+  Change the case to a sourced Strombolian one, keep the checks, and fix the physics if it fails.
+- Changed: the test's case only. It now asks for a Strombolian eruption at 9.4e3 kg/s for an
+  hour: Cerro Negro, 19 November 1995, a basaltic cinder cone (Mastin et al. 2009, table 1,
+  after Hill et al. 1998). Its checks are as they were.
+- Paper (D39): Mastin et al. 2009 read in full (notes and text in `typhon-papers`).
+- The test fails: the solver finds no Strombolian case at that rate.
+  - In the conduit model a fluid basalt between 1e1 and 1e5 kg/s is always Hawaiian. Its bursts
+    stay under 1 % of what it erupts; the classifier needs 10 %.
+  - Strombolian points exist only above about 1e6 kg/s, where a fountain collapses and its
+    collapse counts as fine fragments. Without a rate, that is what the solver had picked:
+    704 m³/s at 277 MPa.
+  - The cause: `Conduit.through` lets the slugs separate at the Stokes speed of one 3 cm bubble
+    (about 1 cm/s in basalt). The drift flux of the same conduit moves the coalesced gas at the
+    slug's speed, Fr √(g D) (about 1 m/s in a 2 m pipe).
+- Trial, not kept: the separated share u_s / (u_s + u) at the slug's speed u_s.
+  - Strombolian points appear from 1e1 to 1e4 kg/s; Hawaiian ones still dominate above 1e5.
+    Slower magma gives Strombolian, as Parfitt & Wilson 1995 have it by their abstract (the full
+    text is behind a bot check; in `REQUESTS.md`).
+  - The test's case is then feasible: 6.2 MPa, a 1 m pipe, 48 wt% SiO2, 1 wt% water.
+  - The cone still fails: steepest 1.8°, 0.52 m high after the hour (30.3° needed); 9.1° and
+    2.7 m after 6 h. Next to nothing flows (1.8e4 of 2.3e6 kg).
+    - The clots leave fast: the jet at 150–170 m/s, the bursts at 136 m/s. They land up to 660 m
+      out, so the pile is thin.
+    - The guided decline throws most of the mass in the first 8 minutes of the hour; the rest is
+      slow tail that owner decision 11 (the time asked is the fountain's) is still to change.
+    - Half the clots weld where they land.
+  - It also failed two tests that pass now:
+    - `MagmaSystemTest.shallowWaterRaisesExplosivityAndDeepWaterSuppressesIt`: the Surtseyan run's
+      wet share falls from 54 % to 47 % of its mass, so its cause turns magmatic. The vent erupts
+      less per second, so the water stands past its peak ratio for longer.
+    - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: the bursts add clots,
+      and 6.8 % of the mass is still in the air at the end (5 % allowed).
+  - Not kept: it does not make the cone, and it breaks two passing tests.
+- Left to the owner:
+  - Whether slugs separate at the slug's speed (the trial). Without it no Strombolian eruption
+    can be asked for at observed rates.
+  - The clots' launch speed and reach, as in the Mauna Ulu cases (`GuidedFissureTest`).
+  - The decline's slow tail (owner decision 11, not built yet).
+- `PlumbingBombsTest`: 14 tests, only this one fails. `:core:test` with the trial: 1072 tests,
+  4 fail (this one, `ConduitTest`'s dry vent, and the two above). Without the trial only this
+  test's file changed.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
