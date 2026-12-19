@@ -711,8 +711,11 @@ public final class Rafts {
 
     // ---- saved with the world ----
 
-    /** The parcels as saved in {@code world.json}, all at once. */
-    public JsonArray toJson() {
+    /**
+     * The parcels as saved in {@code world.json}, all at once: for the tests only. It walks every parcel in one call, so the
+     * world's save takes them in pieces instead ({@link #beginSave}, {@link #saveSome}).
+     */
+    JsonArray toJson() {
         JsonArray array = new JsonArray();
         for (Parcel p : parcels) array.add(json(p));
         return array;
@@ -783,7 +786,7 @@ public final class Rafts {
         return o;
     }
 
-    /** Takes back the parcels {@link #toJson} wrote; what is afloat starts the books. */
+    /** Takes back the parcels a save wrote ({@link #saveSome}); what is afloat starts the books. */
     public void load(JsonArray array) throws IOException {
         saving = null;
         saved = null;
