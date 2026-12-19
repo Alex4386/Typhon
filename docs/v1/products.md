@@ -5928,6 +5928,67 @@ As built, maar-confinement (2026-12-19): what confines the mix at the magma's le
   `debrisFillingTheHoleConfinesTheMixByItsWeight`. The open-hole tests are unchanged.
 - Thresholds: the row marked "maar-confinement" in `docs/ai/subsurface-design.md` 2.12.
 
+As built, wet-fill (2026-12-20): magma broken up by the water in the hole, at its level.
+
+- Owner decision: a maar needs magma that keeps flowing while its top stays under the water table. Magma
+  rising into the flooded hole or the wet diatreme fill is broken up by the water there, and the mix is
+  carried up the hole: the outlet is the level, not the vent.
+- Papers (D39), read in full for this step: Valentine et al. 2017 (intrusions wander into the wet fill and
+  explode there; a higher magma flux overwhelms the water and turns the eruption magmatic). White & Ross 2011,
+  the sections on supply, root zones and intra-diatreme fragmentation zones (read in full before, maar-level).
+  Valentine & White 2012 and Lorenz 1986: still no open copy (REQUESTS.md, **verify**).
+- The law (`Conduit.wetFill`):
+  - A conduit whose feed does not lift its column to the vent stands at the head balance's level
+    (`ConduitPressure.standing`). Where that level is under the water's top in the hole, and flow runs
+    through the hole, the column is in the wet-fill state.
+  - The water is what the ground lets into the hole over the level, the hole drawn to the vent's pressure
+    (`ConduitPressure.drawn`): the mix carries the water up as fast as it comes.
+  - It mixes at the level, confined by what stands in the hole over it (maar-confinement), and expands to the air.
+  - The magma that flows is W / R*, R* the peak ratio there: what the water breaks up. All of it goes up the
+    column as wet fragments, with the water's liquid and steam.
+  - With more magma than that the top would rise out of the water and the magma reach the vent; with less, the
+    water would take the top down.
+- The hole at rest: its water stands at the table's head, takes none from the ground, and nothing flows, as
+  before. Flow runs through it while the conduit erupts or is held open (`ConduitHole.drawn`, `Plumbing.hole`).
+- The pressure hold (`ManualHold`): two pressures can carry a flux. The lower stands the column's top under the
+  water; the higher lifts it to the vent. The hold takes the lower where it exists (a body pressurising from
+  below reaches it first, flag). It scans the levels down from the water's top and bisects the first that
+  carries the flux. The water does not break up more evenly with depth (a shallow aquifer over tight rock), so
+  a bisection over the whole conduit found a level 2.6 km down.
+- The ground's samples (`Groundwater.conduitAquifer`): before, a 5.1 km conduit had 64 samples of 78 m, each
+  reading the conductivity at its middle. The first began 40 m under the table and read the rock, so the 50 m of
+  gravel the maar runs stand on gave no water. Now one a block row for the first rows, graded longer with depth,
+  each the mean of its rows' conductivity (at most 4 read).
+- Flags: the head the flow itself needs over the static level is left out (millimetres for these basalts); the
+  standing water over the vent does not take part (its weir would run into an empty hole); a fissure's slot
+  takes the ground's water by its share of the strike; the drawn hole is not weighed for the inflow.
+- Tests: `ConduitAquiferTest.magmaRisingIntoTheFloodedHoleIsBrokenUpByTheWaterThere`, `ManualHoldWetFillTest`
+  (new). The existing hole tests are unchanged and pass: they build holes at rest.
+- `MaarLandformTest` (long) fails; not changed. Its first assertion now passes; the second and third fail.
+  - Groundwater run: the vent starts in the wet-fill state 25 m down (the table 18.5 m down), 135 kg/s of magma
+    broken up by 67 kg/s of water (R* 0.5). 15 explosions make a crater 78 m in radius, dug 40 m.
+  - The crater's fallback lands as `TUFF` (10^-7 m/s). The hole's own column then reads the tuff, and the water
+    over every level falls short of the flux: the hold turns to the column reaching the vent. Its fountain
+    builds a spire in the crater (crest 78 m) and the floor ends 0.6 m over the old ground. Through the run the
+    state goes back and forth as the table and the fill change; the table at the vent ends 25 m under the datum.
+  - Run to run the count varies: an earlier run of the same code had 4 explosions and the floor 9.1 m over.
+  - A trial with the ejecta landing as `DEBRIS` (10^-5 m/s, loose) gave at most 0.025 m³/s through the fill
+    against the asked 0.05: the same turn. Not kept.
+  - Standing-water run: wet 0.3 m down for the first 30 hours, then the same turn. 12 explosions, a crater
+    15 m in radius; a cone 44 m over the old ground. Liquid water 0.000 kg per kg against the groundwater run's
+    0.051: the third assertion would fail too (it is not reached).
+- Tick guard `maar` (run alone, ceilings unchanged): its own check passes now, 44 explosions make a crater and
+  14 are contained (the table at the vent 50 m). It fails on 10 overruns of 6.8–14.1 ms, none in this step's
+  code: `Terrain.Round.invalidate` and `LongSet.grow` (terrain), `TephraFall.Air.of` (tephra),
+  `BombField.Longs.ensure` (bombs).
+- `SurtseyanLandformTest` (long) passes: the island after 11 h.
+- `:core:test`: only the two failures known before this step (`ConduitTest`'s dry vent against the jet-speed
+  step, `PlumbingBombsTest.looseBombs`, 5.9° here).
+- Owner decisions:
+  - What the crater's fill is: lithified `TUFF` seals the hole; Valentine et al. 2017 have it as an aquifer.
+  - The pressure hold's choice of the lower of two states.
+- Thresholds: the rows marked "wet-fill" in `docs/ai/subsurface-design.md` 2.12.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.
