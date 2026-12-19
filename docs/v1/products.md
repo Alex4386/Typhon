@@ -3173,6 +3173,9 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - Flags (thresholds table): the open surface, not a lake's measured crusted loss (which
       would end flows about 30 times smaller); no exchange flow; nothing under water or under
       standing lava; the conduit's area, not a crater's.
+    - Fix: the surface's area is only the part of the opening open to the air
+      (`VentSurface.openAreaM2`). A pipe under standing lava has none; a fissure counts only
+      its slots with no lava over them. Before, the open-air loss was applied under a pond too.
   - The integrator (`MagmaSystem.untilEnd`), so that the end does not depend on the tick:
     - a sub-step ends where the line the flow is taken on reaches the surface's freezing flux,
       the freezing speed, or the age a² / (κ Gz_c);
@@ -6376,6 +6379,10 @@ hour. Three causes; the test's checks are unchanged.
   blocks in the world). Now the water that takes a crust block clears it, and its sulfur goes
   back to the ground (`GasField.returnSulfurKg`), where a pool's bed is drawn from. A pool
   does not anchor under a spike.
+  - Fix after review: the block gives back a block's mass, but never more than its patch's
+    blocks took (a block written short of a block, or at another display thickness), so the
+    books do not go negative. Where the gas patch went with its gas, `returnSulfurKg` makes it
+    again to hold the sulfur; before, the sulfur was lost and still counted as in blocks.
 - Result: all retired by day 231 after the freeze; last seen geysers day 179, springs 205,
   fumaroles 230. In the traces, feature changes over the whole run fell from 18,700 to
   2,500 (with the heat field stepping and the two `Geothermal` fixes).
