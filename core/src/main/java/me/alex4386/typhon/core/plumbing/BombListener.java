@@ -18,5 +18,13 @@ public interface BombListener {
      */
     void step(long uid, ConduitState conduit, VentOutput out, double dtS, GeoScale scale, SettingsLayer settings);
 
+    /**
+     * Molten clots of a vent falling back into its opening, by column, as of its last step (kg/s): the degassed lava that drains
+     * back into the column (Greenland, Okamura &amp; Stokes 1988). Null where none falls back, or nobody knows.
+     */
+    default PlumbingWorld.StandingLava drainback(long uid, String vent) {
+        return null;
+    }
+
     BombListener NONE = (uid, conduit, out, dtS, scale, settings) -> {};
 }

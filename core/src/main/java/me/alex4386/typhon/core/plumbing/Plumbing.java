@@ -2745,6 +2745,11 @@ public final class Plumbing {
         VentEnvironment env = new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
                 pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)))
                 .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN).withHole(hole);
+        // the clots falling back into the opening drain into the top of the column: a pipe's at its vent column, a fissure's slots
+        // each what falls on their own columns (Greenland, Okamura & Stokes 1988)
+        PlumbingWorld.StandingLava drained = world.bombs.drainback(uid, c.vent);
+        if (drained != null) env = env.withDrainback(pipe ? drainback(drained.depthM(c.ventX, c.ventZ)) : 0,
+                pipe ? null : drainback(c.perSegmentSum(domain.scale.metresPerBlock(), drained)));
         if (ground == null) return env;
         me.alex4386.typhon.core.physics.ConduitPressure now = magmaPressure(c, env);
         me.alex4386.typhon.core.physics.Aquifer.Inflow in = now == null ? me.alex4386.typhon.core.physics.Aquifer.Inflow.NONE
@@ -2899,6 +2904,20 @@ public final class Plumbing {
      */
     static double wettedDepth(double depthM) {
         return depthM == depthM ? Math.rint(depthM) : depthM;
+    }
+
+    /** A drainback rate (kg/s) to three significant figures (numerical, flagged): a smaller change is not new surroundings. */
+    static double drainback(double kgPerS) {
+        if (!(kgPerS > 0)) return 0;
+        double unit = Math.pow(10, Math.floor(Math.log10(kgPerS)) - 2);
+        return Math.rint(kgPerS / unit) * unit;
+    }
+
+    static double[] drainback(double[] kgPerS) {
+        if (kgPerS == null) return null;
+        boolean any = false;
+        for (int i = 0; i < kgPerS.length; i++) any |= (kgPerS[i] = drainback(kgPerS[i])) > 0;
+        return any ? kgPerS : null;
     }
 
     static double pond(double depthM) {

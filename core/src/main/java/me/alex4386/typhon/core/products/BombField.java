@@ -173,10 +173,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     private final World world;
 
     /**
-     * Books since this was made (kg): launched, deposited (all, and the part under water), splashed into lava. Clasts handed to
+     * Books since this was made (kg): launched, deposited (all, and the part under water), splashed into lava (or into the magma
+     * at a liquid opening, {@link #drainedBackKg}). Clasts handed to
      * the rafts count as deposited under water, and apart ({@link #raftedKg}).
      */
     public double launchedKg, depositedKg, underwaterKg, splashedKg, raftedKg;
+    /** Of {@link #splashedKg}, the molten clots that fell back into a liquid opening and drained into the column (kg). */
+    public double drainedBackKg;
     /** The pumice rafts (products P15c), or null. */
     private Rafts rafts;
 
@@ -545,6 +548,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Doubles coldD = new Doubles();
         /** The columns that are liquid: the vent's own, where magma stands at its opening. */
         final java.util.BitSet liquid = new java.util.BitSet();
+        /**
+         * The molten share of the launch landing on the liquid columns, which drains back into the column (Greenland, Okamura &amp;
+         * Stokes 1988): in all, and per such column its key and its share. Worked out with the table.
+         */
+        double openShare;
+        long[] openKeys = new long[0];
+        double[] openShares = new double[0];
+        /** Building: the molten share landing on each liquid column, by the column's index. */
+        private Long2DoubleOpenHashMap opening = new Long2DoubleOpenHashMap();
         /** Building: the vent's columns, where they are liquid (else null); and each entry's mean clast size (m). */
         private it.unimi.dsi.fastutil.longs.LongOpenHashSet ventColumns;
         private double[] entrySize;
@@ -711,6 +723,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 phase++;
                 cursor = 0;
             }
+            openKeys = new long[opening.size()];
+            openShares = new double[opening.size()];
+            int o = 0;
+            for (var e : opening.long2DoubleEntrySet()) {
+                openKeys[o] = keys.get((int) e.getLongKey());
+                openShare += openShares[o++] = e.getDoubleValue();
+            }
+            opening = null;
             bins = weights.keySet().toLongArray();
             Arrays.sort(bins);
             cumulative = new double[bins.length];
@@ -790,6 +810,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             coldT.add(c, coldShare * t);
             coldD.add(c, coldShare * entrySize[e]);
             if (w > 0) {
+                if (liquid.get(c)) opening.addTo(c, w);
                 rate.add(c, w * perKg);
                 landingColumn[molten] = c;
                 landingEntry[molten] = e;
@@ -1019,6 +1040,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double fedClockS = Double.NaN, fedDtS;
         /** Cooled dense clots that sank into liquid at the vent, waiting to be reheated through before they merge ({@link Sunk}). */
         final ArrayDeque<Sunk> sunk = new ArrayDeque<>();
+        /** Molten clots falling back into its opening at its last step, by column (kg/s): what drains into its column. */
+        final Long2DoubleOpenHashMap opening = new Long2DoubleOpenHashMap();
 
         Vent(long uid, String name) {
             this.uid = uid;
@@ -1120,6 +1143,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.srcZ[i] = sources.get(i).z();
             v.srcShare[i] = sources.get(i).share();
         }
+        v.opening.clear();
         for (int l = 0; l < STEADY; l++) {
             v.lastKgPerS[l] = kg[l];
             if (!(kg[l] > 0) && v.waitingKg[l] <= 0) {
@@ -1135,11 +1159,19 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             // the clots that pile up faster than they freeze through flow from where they land as one: they go to the lava
             // now, at the vent's columns (flag: not at the ring they land on, and not a flight later). The rest is booked by
             // the passes, by the newest pile-up table worked out. Until the launch has one the mass waits unsplit; its pass splits it.
-            double thrown = kg[l] * dtS, lava = 0;
+            // Of them, the molten clots falling back into the liquid opening drain into the column (Greenland, Okamura & Stokes
+            // 1988; Wilson, Parfitt & Head 1995 at Kilauea 1974 and Pu'u 'O'o): not poured, but mixed into the top of the column
+            // and thrown again, a step later (Conduit). Flags: the opening is the vent's source columns; the lag of one step.
+            double thrown = kg[l] * dtS, lava = 0, drained = 0;
             Pile pile = v.pile[l];
             if (pile != null && pile.pattern.key.metresPerBlock == v.metresPerBlock && v.magma != null) {
                 lava = thrown * pile.share(kg[l]);
-                if (lava > 0 && !splash(v, pile, lava, v.magma)) lava = 0;
+                drained = Math.min(lava, thrown * pile.openShare);
+                if (lava - drained > 0 && !splash(v, pile, lava - drained, v.magma)) lava = drained = 0;
+                if (drained > 0) {
+                    drainedBackKg += drained;
+                    for (int o = 0; o < pile.openKeys.length; o++) v.opening.addTo(pile.openKeys[o], kg[l] * pile.openShares[o]);
+                }
             }
             if (lava > 0) {
                 splashedKg += lava;
@@ -1154,6 +1186,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             }
         }
         launchedKg += total * dtS;
+    }
+
+    @Override
+    public me.alex4386.typhon.core.plumbing.PlumbingWorld.StandingLava drainback(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        if (v == null || !v.liquid || v.opening.isEmpty()) return null;
+        Long2DoubleOpenHashMap opening = v.opening;
+        return (x, z) -> opening.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
     }
 
     /**
@@ -2822,7 +2862,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public void load(JsonArray array) throws IOException {
         vents.clear();
         craterHolds.clear();
-        launchedKg = depositedKg = underwaterKg = splashedKg = raftedKg = 0;
+        launchedKg = depositedKg = underwaterKg = splashedKg = raftedKg = drainedBackKg = 0;
         for (JsonElement e : array) {
             if (!e.isJsonObject()) throw new IOException("a bomb vent is not an object");
             JsonObject o = e.getAsJsonObject();

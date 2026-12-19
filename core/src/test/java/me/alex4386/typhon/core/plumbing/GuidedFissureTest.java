@@ -278,8 +278,10 @@ class GuidedFissureTest {
         double[] spread = spreads(run, c, length, "Mauna Ulu");
         double[] pond = run.rig.plumbing.environment(c, run.rig.domain).slotPondDepthM();
         System.out.printf("Mauna Ulu pond over the slots (m): %s; %.3g kg/s of pond lava taken in; lava field %.3g m3 erupted, %d cells;"
-                + " %.3g kg thrown, %.3g deposited, %.3g coalesced%n", java.util.Arrays.toString(pond), c.lastOutput.pondKgPerS,
-                run.lava.stats().eruptedM3(), run.lava.stats().cells(), run.bombs.launchedKg, run.bombs.depositedKg, run.bombs.splashedKg);
+                + " %.3g kg thrown, %.3g deposited, %.3g coalesced, %.3g of it drained back; %.3g kg/s thrown again at the end; fountain %.0f m%n",
+                java.util.Arrays.toString(pond), c.lastOutput.pondKgPerS, run.lava.stats().eruptedM3(), run.lava.stats().cells(),
+                run.bombs.launchedKg, run.bombs.depositedKg, run.bombs.splashedKg, run.bombs.drainedBackKg, c.lastOutput.recycledKgPerS,
+                c.lastOutput.fountainHeightM);
         double ratio = MAUNA_ULU_ALONG_M / MAUNA_ULU_ACROSS_M;
         assertTrue(spread[0] > ratio * spread[1], "elongate along the strike, at least Mauna Ulu's " + ratio + ": " + spread[0] + " against " + spread[1]);
     }

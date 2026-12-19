@@ -18,7 +18,8 @@ public final class VentOutput {
      */
     public double bombKgPerS, bombsPerS, bombDiameterM, bombSpeedMPerS;
     /**
-     * The fountain (kg/s): the clasts too coarse for the jet, falling back around the vent; part of {@link #bombKgPerS}.
+     * The fountain (kg/s): the clasts too coarse for the jet, falling back around the vent; part of {@link #bombKgPerS}, with
+     * the lava drained back into the opening that it throws again ({@link #recycledKgPerS}), which is not.
      * {@link #fountainHotShare} of it is estimated to land at magmatic temperature (the core of its cloud, and clots
      * that do not cool through in flight), {@link #fallHotShare} of the column's fall-back. Both shares only name and
      * forecast ({@link #hotFallKgPerS}); the launcher works out each clot's landing itself.
@@ -63,6 +64,12 @@ public final class VentOutput {
      * carried up and falling back on the pond. Not erupted, not in the books.
      */
     public double pondKgPerS;
+    /**
+     * Degassed lava that fell back into the opening and mixed into the top of the column, thrown again with the fountain (kg/s;
+     * Greenland, Okamura &amp; Stokes 1988). Part of {@link #fountainKgPerS}, not of {@link #bombKgPerS}: not erupted again, not
+     * in the books.
+     */
+    public double recycledKgPerS;
     /** Where the umbrella spreads, H_b above the vent (m; 0 without a buoyant column). */
     public double neutralHeightM;
     /** Pyroclastic density currents: column collapse and dome collapse (kg/s). */
@@ -227,6 +234,7 @@ public final class VentOutput {
         columnGlassKgPerS *= factor;
         columnHairKgPerS *= factor;
         pondKgPerS *= factor;
+        recycledKgPerS *= factor;
         pdcKgPerS *= factor;
         domeCollapseKgPerS *= factor;
         columnKgPerS *= factor;
@@ -311,6 +319,7 @@ public final class VentOutput {
         columnGlassKgPerS += weight * o.columnGlassKgPerS;
         columnHairKgPerS += weight * o.columnHairKgPerS;
         pondKgPerS += weight * o.pondKgPerS;
+        recycledKgPerS += weight * o.recycledKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
         domeCollapseKgPerS += weight * o.domeCollapseKgPerS;
         columnKgPerS += weight * o.columnKgPerS;

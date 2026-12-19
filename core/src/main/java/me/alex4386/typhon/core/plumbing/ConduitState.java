@@ -599,6 +599,39 @@ public final class ConduitState implements MagmaFeed {
         return out;
     }
 
+    /**
+     * The sum of a column value over each segment's block columns, as {@link #sources} finds them, in the segments' order; a
+     * column two segments touch is split between them. Null for a pipe.
+     */
+    double[] perSegmentSum(double metresPerBlock, PlumbingWorld.StandingLava at) {
+        int n = segments.size();
+        if (n == 0) return null;
+        double cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
+        List<LinkedHashSet<Long>> columns = new ArrayList<>(n);
+        java.util.HashMap<Long, Integer> touching = new java.util.HashMap<>();
+        for (Segment s : segments) {
+            LinkedHashSet<Long> own = new LinkedHashSet<>();
+            double half = s.lengthM / 2 / metresPerBlock;
+            int steps = Math.max(1, (int) Math.ceil(4 * half));
+            for (int k = 0; k < steps; k++) {
+                double a = -half + 2 * half * (k + 0.5) / steps;
+                own.add((long) (int) Math.floor(s.x + a * cos) << 32 | (int) Math.floor(s.z + a * sin) & 0xffffffffL);
+            }
+            for (long c : own) touching.merge(c, 1, Integer::sum);
+            columns.add(own);
+        }
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            double sum = 0;
+            for (long c : columns.get(i)) {
+                double v = at.depthM((int) (c >> 32), (int) c);
+                if (v != 0) sum += v / touching.get(c);
+            }
+            out[i] = sum;
+        }
+        return out;
+    }
+
     /** Heat the flowing conduit gives its walls over {@code eruptingS} of flow (J): per segment for a fissure, the whole pipe else. */
     double wallHeatJ(Segment s, double eruptingS) {
         if (s != null) return planeWallLossWPerM2(s) * 2 * s.lengthM * lengthM * eruptingS;

@@ -16,6 +16,12 @@ public final class Conduit {
      * fragments finer than this are the glass ({@link VentOutput#glassKgPerS}); a fixed cut (flagged).
      */
     public static final double GLASS_MAX_M = 300e-6;
+    /**
+     * The drainback's mix and the fragmentation level it sets are repeated to this relative change of 1 + f, at most this many
+     * times (numerics, not physics).
+     */
+    static final double DRAINBACK_TOLERANCE = 1e-3;
+    static final int DRAINBACK_PASSES = 12;
 
     /**
      * The conduit's flow and what it turns into at the surface, the eruption column included
@@ -65,7 +71,8 @@ public final class Conduit {
         // with the ground's samples the inflow is worked out at the flow's own pressure (NaN: not yet)
         double aquifer = env.aquifer() != null ? Double.NaN : Math.max(0, env.aquiferInflowKgPerS());
         if (!in.slotted())
-            return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM(), withWater, profile);
+            return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM(), env.drainbackKgPerS(), withWater,
+                    profile);
         return slots(in, m, overpressurePa, env, aquifer, withWater, profile);
     }
 
@@ -118,13 +125,14 @@ public final class Conduit {
             same[i] = i;
             for (int j = 0; j < i; j++) {
                 if (same[j] == j && f.lengthsM()[j] == f.lengthsM()[i] && widths[j] == widths[i] && f.fluidity()[j] == f.fluidity()[i]
-                        && env.pondDepthM(j, n) == env.pondDepthM(i, n)) {
+                        && env.pondDepthM(j, n) == env.pondDepthM(i, n) && env.drainbackKgPerS(j, n) == env.drainbackKgPerS(i, n)) {
                     same[i] = j;
                     break;
                 }
             }
             parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater, wanted && i == widest ? pressures[i] : null);
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), env.drainbackKgPerS(i, n), withWater,
+                    wanted && i == widest ? pressures[i] : null);
             if (same[i] < i) pressures[i] = pressures[same[i]];
         }
         // the groundwater flows in at the widest slot's pressure, into the fissure's equivalent pipe as Hvorslev's
@@ -145,7 +153,8 @@ public final class Conduit {
             for (int i = 0; i < n; i++) {
                 if (!(erupted > 0) || !(parts[i].massRateKgPerS > 0)) continue;
                 parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), true, null);
+                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n),
+                        env.drainbackKgPerS(i, n), true, null);
             }
         }
         VentOutput o = merge(parts, widest);
@@ -173,7 +182,7 @@ public final class Conduit {
             o.add(p, 1);
             jet[i] = p.jetSpeedMPerS;
             double w = Math.max(0, p.massRateKgPerS), j = Math.max(0, p.fountainKgPerS) + Math.max(0, p.columnKgPerS);
-            thrown[i] = Math.max(0, p.bombKgPerS) + Math.max(0, p.columnKgPerS);
+            thrown[i] = Math.max(0, p.bombKgPerS) + Math.max(0, p.recycledKgPerS) + Math.max(0, p.columnKgPerS);
             sum += thrown[i];
             if (w > 0) {
                 mass += w;
@@ -284,11 +293,13 @@ public final class Conduit {
      * @param cloudLengthM the length of the fissure whose fountain's cloud this one's clots fly in (m), 0 for a pipe
      * @param cloudScale the fissure's length over this slot's: its fountain over the whole fissure at its own rate per metre
      * @param pondDepthM lava standing over this cross-section (m), which its jet goes through
+     * @param drainbackKgPerS degassed lava falling back into this cross-section's opening (kg/s), mixed into the top of its column
      * @param withWater whether what external water does at the vent is worked out (false: the drain alone, {@link #drain})
      * @param profile where given, takes the magma's pressure down the conduit
      */
     private static VentOutput through(ConduitInput in, Shape shape, Magma m, double overpressurePa, VentEnvironment env, double aquifer,
-                                      double cloudLengthM, double cloudScale, double pondDepthM, boolean withWater, ConduitPressure[] profile) {
+                                      double cloudLengthM, double cloudScale, double pondDepthM, double drainbackKgPerS, boolean withWater,
+                                      ConduitPressure[] profile) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
@@ -314,26 +325,44 @@ public final class Conduit {
         double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient));
         double darcySpeed = c.permeabilityM2 / c.gasViscosityPaS * rho * g;
         double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * Math.exp(-darcySpeed / speed);
-        double fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber);
-        boolean fragmented = fragmentationPressure > ambient;
-        double fragmentationDepth = 0;
-        if (fragmented) {
-            // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
-            fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
-            double viscousLength = length - fragmentationDepth;
-            drive = overpressurePa + (crust - rho) * g * viscousLength
-                    + (crust - light) * g * fragmentationDepth;
-            speed = speed(c, shape, eta, rho, drive / viscousLength);
-            if (speed <= 0) {
-                if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
-                return o;
-            }
-        }
         // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
         // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
         double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
         double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
-        double segregated = bubbleRise / (bubbleRise + speed) / (1 + eta / c.coalescenceViscosityPaS);
+        // Degassed lava falling back into the opening mixes into the top of the column (Greenland, Okamura & Stokes 1988, eqs.
+        // 8-9, read in full): f kg of it a kg of new magma dilutes the gas the mix holds by 1 + f, so the mix reaches the
+        // fragmentation porosity at a lower pressure, nearer the vent, and the jet has less gas to drive it. f is the drainback over
+        // what the new magma erupts, which the fragmentation level sets in turn: solved by repeating the two to a fixed point
+        // (flags: mixed completely, as their eqs. 8-9; the drained lava holds no gas; the extra flux's friction left out).
+        double coherentSpeed = speed, dilution = 1, fragmentationPressure = 0, fragmentationDepth = 0;
+        boolean fragmented = false;
+        for (int pass = 0; ; pass++) {
+            fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber, dilution);
+            fragmented = fragmentationPressure > ambient;
+            fragmentationDepth = 0;
+            drive = overpressurePa + (crust - rho) * g * length;
+            speed = coherentSpeed;
+            if (fragmented) {
+                // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
+                fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
+                double viscousLength = length - fragmentationDepth;
+                drive = overpressurePa + (crust - rho) * g * viscousLength
+                        + (crust - light) * g * fragmentationDepth;
+                speed = speed(c, shape, eta, rho, drive / viscousLength);
+                if (speed <= 0) {
+                    if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
+                    return o;
+                }
+            }
+            if (!(drainbackKgPerS > 0) || !fragmented || pass >= DRAINBACK_PASSES) break;
+            double erupting = rho * area * speed * (1 - bubbleRise / (bubbleRise + speed) * coalesced);
+            double next = 1 + drainbackKgPerS / Math.max(erupting, 1e-9);
+            if (Math.abs(next - dilution) <= DRAINBACK_TOLERANCE * next) break;
+            dilution = next;
+        }
+        // a mix that no longer fragments is the dense plug they describe: no fountain, and the drained lava stays in the conduit
+        if (!fragmented) dilution = 1;
+        double segregated = bubbleRise / (bubbleRise + speed) * coalesced;
         // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
         // pressure over its length; its gas is all the water exsolved, moving through the melt by drift flux
         // read only by the caller's profile, the groundwater's inflow and the water's conditions at the vent (below): a drain
@@ -351,6 +380,8 @@ public final class Conduit {
         double burst = Math.min(rising * segregated, slugGas * c.slugEjectaMassRatio);
         double main = rising * (1 - segregated);
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
+        // all the drained lava is thrown again (the fixed point's last f is within its tolerance of it)
+        double recycled = dilution > 1 ? drainbackKgPerS : 0;
 
         double lava = 0, dome = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM, glass = 0;
         o.grainMedianM = c.fluidClastMedianM;
@@ -375,8 +406,10 @@ public final class Conduit {
             o.porosity = c.fragmentationPorosity;
             double meltViscosity = m.meltViscosity(o.residualWaterWt);
             o.exitViscosityPaS = m.viscosity(o.residualWaterWt);
-            double exitSpeed = speed / (1 - c.fragmentationPorosity);
-            jetSpeed = Math.sqrt(exitSpeed * exitSpeed + 2 * carriedGas * rt * Math.log(fragmentationPressure / ambient));
+            // the mix leaves the fragmentation level with its gas shared with the drained lava, which fell in at rest and takes a
+            // share of the new magma's momentum (as Wilson, Parfitt & Head's eq. 7 shares the jet's; flag)
+            double exitSpeed = speed / (1 - c.fragmentationPorosity) / dilution, jetGas = carriedGas / dilution;
+            jetSpeed = Math.sqrt(exitSpeed * exitSpeed + 2 * jetGas * rt * Math.log(fragmentationPressure / ambient));
             // Papale (1999): melt strained faster than it can relax breaks into ash; fluid melt tears into clots.
             double brittleness = meltViscosity * jetSpeed / r / c.brittleStressPa;
             double brittle = brittleness / (1 + brittleness);
@@ -386,8 +419,8 @@ public final class Conduit {
             // FountainPond). The clasts' sizes are set above, at fragmentation; what the jet carries and throws, below. The
             // pond lava it takes in falls back on the pond: it is not moved (flag).
             double surfaceJet = jetSpeed;
-            jetSpeed = FountainPond.speedMPerS(jetSpeed, main, carriedGas, rt, rho, ambient, pondDepthM, shape.slotLengthM());
-            o.pondKgPerS = FountainPond.entrainedKgPerS(main, surfaceJet, jetSpeed);
+            jetSpeed = FountainPond.speedMPerS(jetSpeed, main + recycled, jetGas, rt, rho, ambient, pondDepthM, shape.slotLengthM());
+            o.pondKgPerS = FountainPond.entrainedKgPerS(main + recycled, surfaceJet, jetSpeed);
             // The jet carries clasts whose terminal velocity is below its speed; the rest fall back.
             double carriedSize = Math.min(c.bombSizeM, 3 * c.clastDragCoefficient * (ambient / rt) * jetSpeed * jetSpeed
                     / (4 * c.clastDensityKgPerM3 * g));
@@ -414,7 +447,7 @@ public final class Conduit {
             double thrown = 1 - carried;
             double alone = thrown > 1e-12 ? (1 - finerThan(c, Math.max(frozen, carriedSize), median)) / thrown : 0;
             double range = FountainShield.rangeM(jetSpeed);
-            double core = FountainShield.coreShare(FountainShield.obscuringDepthM(fountain * cloudScale, cloudLengthM, bombSize,
+            double core = FountainShield.coreShare(FountainShield.obscuringDepthM((fountain + recycled) * cloudScale, cloudLengthM, bombSize,
                     c.clastDensityKgPerM3, range), range, cloudLengthM);
             o.fountainHotShare = core + (1 - core) * alone;
             o.fallHotShare = alone;
@@ -545,7 +578,9 @@ public final class Conduit {
         o.lavaKgPerS = lava;
         o.domeKgPerS = dome;
         o.bombKgPerS = bombs;
-        o.fountainKgPerS = fountain;
+        // the drained lava is thrown again with the fountain, all of it as clots (flag: none of it goes up the column)
+        o.fountainKgPerS = fountain + recycled;
+        o.recycledKgPerS = recycled;
         o.burstKgPerS = burst;
         o.bombDiameterM = bombSize;
         o.bombsPerS = bombs / (c.clastDensityKgPerM3 * Math.PI / 6 * bombSize * bombSize * bombSize);
@@ -841,20 +876,24 @@ public final class Conduit {
 
     /** Pressure at which the rising foam reaches the fragmentation porosity; {@code ambient} if it never does. */
     private static double fragmentationPressure(
-            ConduitConfig c, double waterWt, double density, double rt, double ambient, double chamber) {
+            ConduitConfig c, double waterWt, double density, double rt, double ambient, double chamber, double dilution) {
         double lo = ambient, hi = chamber;
-        if (foam(c, waterWt, density, rt, lo) <= 0) return ambient;
-        if (foam(c, waterWt, density, rt, hi) >= 0) return chamber;
+        if (foam(c, waterWt, density, rt, lo, dilution) <= 0) return ambient;
+        if (foam(c, waterWt, density, rt, hi, dilution) >= 0) return chamber;
         for (int i = 0; i < 40; i++) {
             double mid = 0.5 * (lo + hi);
-            if (foam(c, waterWt, density, rt, mid) > 0) lo = mid;
+            if (foam(c, waterWt, density, rt, mid, dilution) > 0) lo = mid;
             else hi = mid;
         }
         return 0.5 * (lo + hi);
     }
 
-    private static double foam(ConduitConfig c, double waterWt, double density, double rt, double pressure) {
-        double gas = Math.max(0, waterWt - Magma.waterSolubilityWt(pressure)) / 100;
+    /**
+     * The foam's porosity over the fragmentation porosity. {@code dilution} is 1 + f, f the degassed melt mixed into a kg of
+     * the magma: its gas is shared with the mix (Greenland, Okamura &amp; Stokes 1988 eq. 8).
+     */
+    private static double foam(ConduitConfig c, double waterWt, double density, double rt, double pressure, double dilution) {
+        double gas = Math.max(0, waterWt - Magma.waterSolubilityWt(pressure)) / 100 / dilution;
         return porosity(gas, density, rt, pressure) - c.fragmentationPorosity;
     }
 
