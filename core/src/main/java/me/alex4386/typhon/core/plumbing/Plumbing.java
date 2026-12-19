@@ -571,7 +571,7 @@ public final class Plumbing {
 
     /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
     private void solveManual(ConduitState c, VentEnvironment env) {
-        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env);
+        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env, c.heldAgeS());
         if (!c.manual.supply) holdBody(c.feedId, c.manual.pressurePa);
     }
 
@@ -667,7 +667,7 @@ public final class Plumbing {
                 });
             }
         }
-        m.begin(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env);
+        m.begin(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env, c.heldAgeS());
         return true;
     }
 

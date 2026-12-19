@@ -37,7 +37,9 @@ public final class ManualHold {
     double inflowM3PerS;
 
     double pressurePa = DEFAULT_OVERPRESSURE_PA, effectiveFluxM3PerS;
-    private boolean matched, selfSustaining;
+    private boolean matched;
+    /** How long from the solve until a natural conduit at this flux would freeze (s); infinite where it would not. */
+    private double freezesInS = Double.POSITIVE_INFINITY;
     /** Erupted since the influx was last booked (m³). */
     double pendingM3;
     /** The magma the pressure was last solved for; null: solve again. */
@@ -48,8 +50,8 @@ public final class ManualHold {
      * pressure the body is held at. Without a flux it is {@link #DEFAULT_OVERPRESSURE_PA}; where
      * no pressure up to {@link #MAX_OVERPRESSURE_PA} is enough, the conduit carries what it can there.
      */
-    void solve(ConduitInput in, Magma magma, VentEnvironment env) {
-        begin(in, magma, env);
+    void solve(ConduitInput in, Magma magma, VentEnvironment env, double ageS) {
+        begin(in, magma, env, ageS);
         step(() -> false);
     }
 
@@ -57,12 +59,17 @@ public final class ManualHold {
     private ConduitInput solvingIn;
     private Magma solvingMagma;
     private VentEnvironment solvingEnv;
-    private double lo, hi;
+    private double lo, hi, solvingAgeS;
     private int bisections;
 
-    /** Begins {@link #solve}; {@link #step} goes on with it. */
-    void begin(ConduitInput in, Magma magma, VentEnvironment env) {
+    /**
+     * Begins {@link #solve}; {@link #step} goes on with it.
+     *
+     * @param ageS how long the conduit has held magma (s), as its integrator counts it ({@link MagmaFeed#ageS})
+     */
+    void begin(ConduitInput in, Magma magma, VentEnvironment env, double ageS) {
         solvingIn = in;
+        solvingAgeS = ageS;
         solvingMagma = magma;
         solvingEnv = env;
         bisections = -1;
@@ -90,7 +97,7 @@ public final class ManualHold {
                 VentOutput o = Conduit.drain(in, magma, pressurePa, env);
                 effectiveFluxM3PerS = o.drainM3PerS;
                 matched = o.drainM3PerS > 0;
-                selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
+                freezesInS = freezesIn(in, o, solvingAgeS);
                 solvingIn = null;
                 return true;
             }
@@ -110,9 +117,20 @@ public final class ManualHold {
         pressurePa = hi;
         VentOutput o = Conduit.drain(in, magma, pressurePa, env);
         effectiveFluxM3PerS = matched ? fluxM3PerS : o.drainM3PerS;
-        selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
+        freezesInS = freezesIn(in, o, solvingAgeS);
         solvingIn = null;
         return true;
+    }
+
+    /**
+     * When a natural conduit of that age with this flow would freeze (s from now), as the integrator freezes one: once the
+     * rise is slower than the freezing speed of the age it then has ({@link ConduitInput#freezingSpeedMPerS(double)}). A
+     * young conduit's magma is as hot as it came; it freezes once it has had the time to cool, if at all. 0 for no flow.
+     */
+    private static double freezesIn(ConduitInput in, VentOutput o, double ageS) {
+        if (!(o.drainM3PerS > 0)) return 0;
+        if (o.ascentSpeedMPerS >= in.freezingSpeedMPerS()) return Double.POSITIVE_INFINITY;
+        return Math.max(0, in.freezingAgeS() - ageS);
     }
 
     /** Halvings of the bracket of overpressure: 3e8 Pa to below a micropascal. */
@@ -146,8 +164,16 @@ public final class ManualHold {
         return matched;
     }
 
-    /** Whether the flux would keep a natural conduit molten; false is a warning only ("not self-sustaining"). */
+    /** Whether the flux would keep a natural conduit molten for good; false is a warning only ("not self-sustaining"). */
     public boolean selfSustaining() {
-        return selfSustaining;
+        return matched && Double.isInfinite(freezesInS);
+    }
+
+    /**
+     * How long from when the pressure was solved a natural conduit at this flux would stay molten (s), at the conduit's age
+     * then, as the integrator counts it; infinite where it would not freeze. A warning only: the conduit is held open.
+     */
+    public double freezesInS() {
+        return freezesInS;
     }
 }

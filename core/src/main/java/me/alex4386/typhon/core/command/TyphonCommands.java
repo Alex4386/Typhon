@@ -831,7 +831,9 @@ public final class TyphonCommands {
                     b.line("As much of the site's supply comes in from below as erupts (booked as manual); stop ends it and the body keeps its state.");
                     if (!hold.matched()) b.line("Warning: no pressure makes this conduit carry lava.supply; it erupts what it can carry.");
                 }
-                if (hold.matched() && !hold.selfSustaining()) b.line("Note: at this flux a natural conduit would freeze; it is held open until you stop it.");
+                if (hold.matched() && !hold.selfSustaining())
+                    b.line("Note: at this flux a natural conduit would freeze %s; it is held open until you stop it.", hold.freezesInS() > 0
+                            ? "once its magma has cooled, in about " + Durations.text(hold.freezesInS()) : "now");
             } else {
                 ConduitState c = v.openReservoir(vent);
                 String why = c == null ? v.whyNotOpen(vent, Plumbing.FeedChoice.RESERVOIR) : null;
