@@ -391,6 +391,40 @@ class PlumbingBombsTest {
         assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "the books close");
     }
 
+    /**
+     * The sunk clots are kept in few records and merged within the budget: at a column, those of a launch merging within
+     * {@code BombField.SUNK_JOIN} of their reheating time of each other are one record, and a step merges the due ones only
+     * while its budget lasts, the earliest first.
+     */
+    @Test
+    void sunkClotsAreFewRecordsMergedWithinTheBudget() throws java.io.IOException {
+        Run run = new Run(rig -> rig.settings.set(Settings.CLAST_DENSITY, 3000.0));
+        run.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        BombField b = run.bombs;
+        int[] records = b.sunkRecords(PlumbingRig.UID, "main");
+        double sunk = b.sunkKg(PlumbingRig.UID, "main"), splashed = b.splashedKg;
+        System.out.printf("%d sunk records at %d columns, %.3g kg%n", records[0], records[1], sunk);
+        assertTrue(records[0] > 0, "dense clots sank");
+        // over half an hour the clots of a launch at a column span at most one reheating time: about 1 / SUNK_JOIN records
+        assertTrue(records[0] <= records[1] * BombField.LAUNCHES * (1 / 0.02 + 2), records[0] + " records at " + records[1] + " columns");
+        // saved and reopened, the records are the same
+        Run reopened = new Run(rig -> rig.settings.set(Settings.CLAST_DENSITY, 3000.0));
+        com.google.gson.JsonArray saved = b.toJson();
+        reopened.bombs.load(saved);
+        assertEquals(saved, reopened.bombs.toJson(), "the reopened field saves its sunk clots the same again");
+        assertEquals(sunk, reopened.bombs.sunkKg(PlumbingRig.UID, "main"), 1e-9 * sunk);
+        // three days on all are due; a step of a few units does not merge them all, the rest wait for the next steps
+        run.clock += 3 * 86400;
+        assertTrue(records[0] > 4, "more records than the small step's units");
+        b.step(run.clock, StepBudget.ofUnits(4));
+        int left = b.sunkRecords(PlumbingRig.UID, "main")[0];
+        assertTrue(left > 0, left + " of " + records[0] + " records left after a small step");
+        for (int i = 0; i < 10_000 && b.sunkRecords(PlumbingRig.UID, "main")[0] > 0; i++) b.step(run.clock, StepBudget.ofUnits(64));
+        assertEquals(0, b.sunkKg(PlumbingRig.UID, "main"), "all merged in the end");
+        assertTrue(b.splashedKg - splashed >= sunk * (1 - 1e-9), "and merged with the lava");
+        assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "the books close");
+    }
+
     @Test
     void looseBombsBuildAConeNoSteeperThanItsAngleOfRepose() {
         // a Plinian eruption's bombs are stiff silicic clasts: brittle on impact, they land loose and roll down

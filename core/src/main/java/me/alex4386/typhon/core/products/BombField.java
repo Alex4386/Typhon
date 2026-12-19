@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
@@ -31,6 +32,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 /**
  * The bombs' mass tier (products plan P3): the ballistic clasts of every erupting vent land where drag
@@ -163,6 +165,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     static final double ROUNDING = 1e-9;
     /** Most cells a loose deposit rolls over before it stays (bounds the work; flag). */
     static final int MAX_HOPS = 32;
+    /**
+     * Clots sinking at a column join the clots of the same launch sunk there before them where they merge within this share of
+     * their own reheating time of each other, all at the later time (numerical, not physics: it bounds a column's sunk records to about its
+     * inverse over one reheating time, and none merges before it is heated through).
+     */
+    static final double SUNK_JOIN = 0.02;
     /**
      * Most cells a loose deposit of an eruption of a sprint rolls over (bounds the work; flag): an edifice's cone is
      * hundreds of cells wide, and a deposit stopped short of its rest would stand far steeper than its angle of repose.
@@ -1042,8 +1050,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         boolean liquid, drains, pours;
         /** The world's clock at the vent's last step, and that step's length (s): a vent not stepped for two of them stopped. */
         double fedClockS = Double.NaN, fedDtS;
-        /** Cooled dense clots that sank into liquid at the vent, waiting to be reheated through before they merge ({@link Sunk}). */
-        final ArrayDeque<Sunk> sunk = new ArrayDeque<>();
+        /**
+         * Cooled dense clots that sank into liquid at the vent, waiting to be reheated through before they merge ({@link Sunk}):
+         * by the time they merge, the latest of each launch at each column, their mass, and the next record's number.
+         */
+        final TreeSet<Sunk> sunk = new TreeSet<>(Sunk.ORDER);
+        final Long2ObjectOpenHashMap<Sunk[]> sunkAt = new Long2ObjectOpenHashMap<>();
+        double sunkKg;
+        long sunkSeq;
         /** Molten clots falling back into its opening at its last step, by column (kg/s): what drains into its column. */
         final Long2DoubleOpenHashMap opening = new Long2DoubleOpenHashMap();
 
@@ -2058,35 +2072,91 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         if (magma == null) return false;
         double kappa = pass.pattern.key.kappa;
         double dueS = clockS + (kappa > 0 && sizeM > 0 ? sizeM * sizeM / (4 * kappa) : 0);
-        v.sunk.addLast(new Sunk(x, z, kg, dueS, tempC, silica, magma));
+        addSunk(v, pass.pattern.key.launch(), x, z, kg, dueS, tempC, silica, magma, SUNK_JOIN * (dueS - clockS));
         return true;
     }
 
-    /** Cooled dense clots that sank into liquid at a column, merging at {@code dueS}. */
-    record Sunk(int x, int z, double kg, double dueS, double tempC, double silica, Magma magma) {}
+    /**
+     * Books clots of a launch sunk at a column, merging at {@code dueS}: joined to the latest of that launch sunk there where
+     * that merges within {@code joinS} of it ({@link #SUNK_JOIN}), the two then merging at the later time, at their mean
+     * temperature and silica by mass, as the newer clots' magma (flag).
+     */
+    private static void addSunk(Vent v, int launch, int x, int z, double kg, double dueS, double tempC, double silica, Magma magma,
+                                double joinS) {
+        long col = me.alex4386.typhon.core.platform.Keys.column(x, z);
+        Sunk[] at = v.sunkAt.get(col);
+        if (at == null) v.sunkAt.put(col, at = new Sunk[LAUNCHES]);
+        Sunk last = at[launch];
+        v.sunkKg += kg;
+        if (last != null && Math.abs(dueS - last.dueS) <= joinS) {
+            v.sunk.remove(last);
+            double total = last.kg + kg;
+            if (total > 0) {
+                last.tempC = (last.tempC * last.kg + tempC * kg) / total;
+                last.silica = (last.silica * last.kg + silica * kg) / total;
+            }
+            last.kg = total;
+            last.dueS = Math.max(last.dueS, dueS);
+            if (magma != null) last.magma = magma;
+            v.sunk.add(last);
+            return;
+        }
+        Sunk s = new Sunk(launch, x, z, kg, dueS, tempC, silica, magma, v.sunkSeq++);
+        v.sunk.add(s);
+        if (last == null || dueS >= last.dueS) at[launch] = s;
+    }
+
+    /** Cooled dense clots that sank into liquid at a column, merging at {@code dueS}; {@code seq} orders those due together. */
+    static final class Sunk {
+        static final java.util.Comparator<Sunk> ORDER = (a, b) -> a.dueS != b.dueS ? Double.compare(a.dueS, b.dueS) : Long.compare(a.seq, b.seq);
+        final int launch, x, z;
+        final long seq;
+        double kg, dueS, tempC, silica;
+        Magma magma;
+
+        Sunk(int launch, int x, int z, double kg, double dueS, double tempC, double silica, Magma magma, long seq) {
+            this.launch = launch;
+            this.x = x;
+            this.z = z;
+            this.kg = kg;
+            this.dueS = dueS;
+            this.tempC = tempC;
+            this.silica = silica;
+            this.magma = magma;
+            this.seq = seq;
+        }
+    }
 
     /** Mass of the sunk clots still being reheated (kg). */
     private static double sunkKg(Vent v) {
-        double kg = 0;
-        for (Sunk s : v.sunk) kg += s.kg;
-        return kg;
+        return v.sunk.isEmpty() ? 0 : v.sunkKg;
     }
 
     /**
-     * Merges the sunk clots heated through by now: poured at their column. Where the vent's field takes none (it has none)
-     * they stay where they sank, a loose deposit.
+     * Merges the sunk clots heated through by now, the earliest first, while the budget lasts: poured at their column. Where
+     * the vent's field takes none (it has none) they stay where they sank, a loose deposit. Those not yet due are not read.
      */
     private void reheat(Vent v, double clockS, StepBudget budget) {
-        if (v.sunk.isEmpty()) return;
+        if (v.sunk.isEmpty() || v.sunk.first().dueS > clockS) return;
         forgetHeights();
-        for (Iterator<Sunk> it = v.sunk.iterator(); it.hasNext(); ) {
-            Sunk s = it.next();
-            if (s.dueS > clockS) continue;
-            it.remove();
+        while (!v.sunk.isEmpty() && !budget.spent()) {
+            Sunk s = v.sunk.first();
+            if (s.dueS > clockS) break;
+            v.sunk.pollFirst();
+            long col = me.alex4386.typhon.core.platform.Keys.column(s.x, s.z);
+            Sunk[] at = v.sunkAt.get(col);
+            if (at != null && at[s.launch] == s) {
+                at[s.launch] = null;
+                boolean none = true;
+                for (Sunk o : at) none &= o == null;
+                if (none) v.sunkAt.remove(col);
+            }
+            v.sunkKg -= s.kg;
             if (s.magma != null && world.splash(v.uid, v.name, s.x, s.z, s.kg / s.magma.density(), s.magma)) splashedKg += s.kg;
             else deposit(v, s.x, s.z, s.kg, s.tempC, s.silica, s.dueS, true, budget);
             budget.work(1);
         }
+        if (v.sunk.isEmpty()) v.sunkKg = 0;
     }
 
     /**
@@ -2980,9 +3050,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             JsonArray sunk = new JsonArray();
             for (Sunk k : v.sunk) {
                 JsonArray row = new JsonArray();
-                row.add(k.x());
-                row.add(k.z());
-                for (double d : new double[] {k.kg(), k.dueS(), k.tempC(), k.silica()}) row.add(number(d));
+                row.add(k.launch);
+                row.add(k.x);
+                row.add(k.z);
+                for (double d : new double[] {k.kg, k.dueS, k.tempC, k.silica}) row.add(number(d));
                 sunk.add(row);
             }
             o.add("sunk", sunk);
@@ -3101,12 +3172,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 v.rolls.addLast(roll);
             }
             for (JsonElement r : Json.array(o, "sunk")) {
-                if (!r.isJsonArray() || r.getAsJsonArray().size() != 6) throw new IOException("a sunk clot is not six values");
+                if (!r.isJsonArray() || r.getAsJsonArray().size() != 7) throw new IOException("a sunk clot is not seven values");
                 JsonArray row = r.getAsJsonArray();
-                Sunk k = new Sunk(row.get(0).getAsInt(), row.get(1).getAsInt(), value(row.get(2)), value(row.get(3)), value(row.get(4)),
-                        value(row.get(5)), v.magma);
-                if (!(k.kg() >= 0)) throw new IOException("a sunk clot's mass is out of range");
-                v.sunk.addLast(k);
+                int launch = row.get(0).getAsInt();
+                double kg = value(row.get(3));
+                if (launch < 0 || launch >= LAUNCHES) throw new IOException("a sunk clot's launch is out of range");
+                if (!(kg >= 0)) throw new IOException("a sunk clot's mass is out of range");
+                // saved records are kept apart, as they were
+                addSunk(v, launch, row.get(1).getAsInt(), row.get(2).getAsInt(), kg, value(row.get(4)), value(row.get(5)), value(row.get(6)),
+                        v.magma, -1);
             }
             vents.put(id, v);
             if (id.startsWith("blast/")) {
@@ -3269,6 +3343,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public double sunkKg(long uid, String vent) {
         Vent v = vents.get(uid + "/" + vent);
         return v == null ? 0 : sunkKg(v);
+    }
+
+    /** How many records a vent keeps of its sunk clots, and at how many columns; for tests. */
+    public int[] sunkRecords(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        return v == null ? new int[2] : new int[] {v.sunk.size(), v.sunkAt.size()};
     }
 
     /** Mass a submerged vent waits to lay on the floor or is laying (kg); for tests. */
