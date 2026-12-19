@@ -7422,6 +7422,25 @@ Step reopen-reads (2026-12-20): the region reads after a world opens are taken w
 - `:core:test`: 1076 tests, the same 7 fail as after step fountain-duration. The long tests and
   the game tests were not run.
 
+Step bomb-time-budget (2026-12-20): the rampart test gives the bombs time, not work units.
+
+- Owner decision: `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun` budgets the
+  bombs in wall time, as the runtime does, so a faster booking takes more in the same budget.
+  Its checks are unchanged.
+- Changed (test rig only):
+  - `PlumbingBombsTest.Run` has `bombNanosPerTick` and `bombTicksPerStep` in place of
+    `unitsPerStep`. Each 30 s step calls the bomb field once per tick with a time budget, reset
+    each tick as `EngineSet` resets an engine's.
+  - The test gives 250 µs a tick over 8 ticks a step: the same quarter millisecond and 8 ticks
+    of 3.6 s its work units stood for (estimate, of the test).
+- Results, four runs: 2.5e5 of 1.25e8 kg still in the air (0.2 %, 5 % allowed); before, 2.4e7.
+  Deposited and splashed move a few percent between runs (5.2e7 to 5.8e7 kg deposited), as a
+  time budget does.
+- The run is no longer the same on every machine: a much slower machine books less in the time.
+- `PlumbingBombsTest` and `GuidedFissureTest` (`:core:test` part): 23 tests, the 2 known fail
+  (the loose-bomb cone, and `aVentInItsCrustingTailDrainsNothingBack` from step
+  fountain-duration).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
