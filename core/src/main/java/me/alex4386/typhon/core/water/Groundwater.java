@@ -1160,6 +1160,19 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return Math.max(0, floorM(domain, x, z) - headM(x, z));
     }
 
+    /**
+     * Water the ground of a column can take before its table reaches the ground (kg): the drained pores
+     * between the two. Infinite in a cell held at a water level, and where no patch holds the column
+     * yet (nothing is known to bound it).
+     */
+    public double roomKg(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || !p.allocated()) return Double.POSITIVE_INFINITY;
+        int c = p.cell(x, z);
+        if (p.fix[c] != FREE) return Double.POSITIVE_INFINITY;
+        return WATER_DENSITY * p.yield[c] * p.areaM2 * Math.max(0, p.surfM[c] - p.head[c]);
+    }
+
     /** Liquid saturation of the ground at a block: 1 well below the table, 0 well above, a ramp of {@code geo.reservoirDepth} either side of it. */
     public double saturation(int x, int y, int z) {
         ScaleDomain domain = domainOf(x, z);

@@ -29,6 +29,12 @@ final class GeoRig implements AutoCloseable {
     static final int MIN = -48, MAX = 96;
     /** One call of {@link #hours} is 1000 ticks: an hour of the world's clock at the default time scale. */
     static final int HOUR_TICKS = 1000;
+    /**
+     * The hour is ticked in calls of 100 ticks (360 s): an engine gives up the time it is behind past its
+     * {@code maxLagS} (600 s), and a call an hour long would put every section that steps faster than
+     * every 450 s that far behind at once.
+     */
+    static final int CALL_TICKS = 100;
     /** Surface of the lake at the foot of the slope. */
     static final int LAKE_Y = 58;
 
@@ -116,8 +122,10 @@ final class GeoRig implements AutoCloseable {
     /** Hours of the world's clock, served after every one, with a player standing over the body. */
     void hours(int hours) {
         for (int i = 0; i < hours; i++) {
-            runtime.tick(HOUR_TICKS, NO_LIMIT);
-            runtime.serveAll();
+            for (int t = 0; t < HOUR_TICKS; t += CALL_TICKS) {
+                runtime.tick(CALL_TICKS, NO_LIMIT);
+                runtime.serveAll();
+            }
             if (watching && (i & 7) == 0) runtime.viewers(1, viewerX, viewerY, viewerZ);
             drain();
         }

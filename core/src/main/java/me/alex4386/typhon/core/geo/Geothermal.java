@@ -740,7 +740,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 tableDepth > 0, headM >= elevation || springKg > 0, surface.wet(x, z), Shallow.saturation(reservoir, tableDepth), boilSurface,
                 boilReservoir, WATER_DENSITY * water.conductivity(x, z, reservoir),
                 f.crust != null || displayM > 0 && gas.sulfurKgPerM2(x, z) / SULFUR_DENSITY >= displayM);
-        if (kind == FeatureKind.HOT_SPRING && springKg > 0 && dt > 0 && t == t) discharge(p, x, top, z, springKg * p.areaM2 * dt, t, airC);
+        // the water that seeps out carries its heat whatever the column is named: a name that took the heat would undo itself
+        if (springKg > 0 && dt > 0 && t == t) discharge(p, x, top, z, springKg * p.areaM2 * dt, t, airC);
         if (f.assumed) kind = f.kind;
         if (kind != f.kind) {
             f.kind = kind;
@@ -907,8 +908,9 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
 
     /**
      * A pool that is no longer fed loses its water: it seeps back into the ground where the water
-     * table lies under it (unit gradient), and it leaves with the steam where the ground under it
-     * boils. Its blocks go as its water does.
+     * table lies under it (unit gradient, and no more than the drained pores between the table and
+     * the ground hold), and it leaves with the steam where the ground under it boils. Its blocks go
+     * as its water does.
      */
     private boolean drain(Feature f) {
         GeoPatch p = f.patch;
@@ -916,8 +918,9 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         double dt = clockS - f.drainS;
         f.drainS = clockS;
         if (f.storedWaterKg > 0 && dt > 0) {
+            // no more than the ground has room for: what would lift the table past the ground comes back out as a spring
             double seep = water.tableDepthM(f.ax, f.az) > 0
-                    ? Math.min(f.storedWaterKg, WATER_DENSITY * water.conductivity(f.ax, f.az, 0) * p.blockAreaM2 * dt) : 0;
+                    ? Math.min(Math.min(f.storedWaterKg, WATER_DENSITY * water.conductivity(f.ax, f.az, 0) * p.blockAreaM2 * dt), water.roomKg(f.ax, f.az)) : 0;
             if (seep > 0) {
                 f.storedWaterKg -= seep;
                 water.returnKg(f.ax, f.az, seep);
