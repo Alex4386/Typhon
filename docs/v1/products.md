@@ -3039,7 +3039,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     1988 (USGS PP 1463 ch. 5, open) now read in full: the pond's drainback and the rise rate set
     the fountain's height and vigour at Pu'u 'O'o, and the main flows during high fountaining
     are clots coalescing in the crater, not effusion. Their drainback model is a dense,
-    degassed layer mixed into the top of the column, not WPH's entrainment; not built.
+    degassed layer mixed into the top of the column, not WPH's entrainment; built in step
+    "drainback" below.
   - The rig (`PlumbingBombsTest.Run.withLava`, a test helper): a lava field on flat ground at the
     vent's level. The coalescing clots (the launcher's splash) and the effused lava go to it, as
     in a world's runtime and as the tick guard's fissure feeds it. The plumbing reads the lava
@@ -3290,7 +3291,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       they land and held by the lava field's yield strength until thick enough. That undoes owner
       decision 1 of 2026-12-16 (poured at once at the vent's columns) and its test.
     - Drainback while the fountain only wanes. Wilson, Parfitt & Head's entrainment takes pond
-      lava into the jet, but the field does not lose it.
+      lava into the jet, but the field does not lose it. (Step "drainback" below drains what falls
+      into the opening while the fountain plays; the pond itself still drains only once it stops.)
     - The drained lava goes back to the field's books only, not to the plumbing's magma.
   - Tests:
     - `PlumbingBombsTest.aStoppedFountainsPondDrainsBackIntoItsVent`.
@@ -3319,6 +3321,54 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       commit before this step: one tick over (7.3 ms, products 6.6 ms), also no pass. The booking
       costs the same, about 10.3-11.0 µs a column in both. Not looked into further.
     - Fabric `runGameTest` on a fresh world: all 41 pass. `runGameTestVanillaCompat` was not run.
+
+- Drainback (owner decision 5 of 2026-12-19, step "drainback"). Molten clots falling back into the
+  liquid opening mix into the top of the column, as Greenland, Okamura & Stokes describe.
+  - Paper: Greenland, Okamura & Stokes 1988 (USGS PP 1463 ch. 5), read again in full. The text
+    layer drops eqs. 8 and 9; they were read off the page image.
+    - Eq. 8: ρ = 2.8 (1 + f) / (V + 1 + f), f the degassed melt per volume of new magma.
+    - So the gas is shared over 1 + f, and the mix reaches 75 % gas at a lower pressure.
+    - They assume complete mixing, and say a dense unmixed layer is more realistic. Only the
+      mixed form is built.
+  - What drains back:
+    - The molten share of each launch landing on the vent's own columns, where its opening is
+      liquid. The pile-up table works it out per column (`Pile.openShare`).
+    - It is not poured into the lava field. `BombField.drainback` hands it to the plumbing as kg/s
+      per column; `Plumbing.environment` gives a pipe its vent column's, each slot its own columns'
+      (`VentEnvironment.drainbackKgPerS`).
+    - WPH 1995 count drainback the same way: what lands on the hole (Kilauea 1974, Pu'u 'O'o).
+    - It counts in `splashedKg` (clots that met liquid), and apart in `drainedBackKg`.
+  - What the conduit does with it (`Conduit.through`):
+    - f is the drainback over the new magma erupted. f and the flow are repeated to a fixed point.
+    - The foam's gas is divided by 1 + f, so fragmentation is shallower.
+    - The jet's gas is n / (1 + f). The drained lava fell in at rest and shares the new magma's
+      momentum, so the exit speed is divided by 1 + f too.
+    - The fountain throws the drained lava again (`VentOutput.recycledKgPerS`, part of
+      `fountainKgPerS`, not of `bombKgPerS`). WPH's pond entrainment then acts on the whole jet.
+    - A mix that no longer fragments is their plug: no fountain, and the drained lava stays in the
+      conduit.
+  - Flags are in the thresholds table (subsurface-design 2.12): complete mixing; the opening is
+    the vent's source columns (a pipe's one column); one step's lag; all the recycled lava as clots.
+  - Tests: `DrainbackTest` (none changes nothing; f about 1 fragments at 93 m instead of 144 m
+    and still fountains, as their f = 1 case does; drainback and a pond together lower more than
+    either; a fissure's slots take their own).
+  - Results:
+    - `:core:test`: 1047 tests, the same 2 fail as before the step (18.9° cone; 4.07e7 of
+      1.12e8 kg in the air). The pipe Hawaiian's coalesced share is 0.218 (0.211 before).
+    - Mauna Ulu (`:core:longTest`): still fails, 21.5 along against 5.1 across (21.6 against 5.2
+      before); 3.7e6 of 1.9e7 kg thrown drained back. The coalescing check: 150 m, as before.
+    - Why it does not help: the eruption does not last the hour. A diagnostic print (not
+      committed) gives the erupted rate:
+      - 1.06e5 kg/s at the start, 8.4e4 at 150 s, 3.6e4 at 240 s, 4e3 at 360 s; it stops before
+        25 minutes. Without the drainback in the conduit the decline is the same.
+      - At `ece54a97`, before this series, the rate also falls: 3.1e4 kg/s at ten minutes, under
+        1e3 after 40 minutes. The lava field rig makes it fall faster. Not looked into further:
+        the guided start does not hold 1.08e5 kg/s for the hour.
+      - While it runs, the fountain is 274 m for two minutes. Then the pond forms and WPH's
+        entrainment takes 2–3e5 kg/s in: 22 m at 150 s, 9 m at 210 s. The drainback (4–25e3 kg/s)
+        lowers it a little more and lifts fragmentation from 58 to 10–40 m as the rate falls.
+      - So most of the ramparts come from the first two minutes' high fountain, before any pond.
+    - The tick guard, the other long tests and the game tests were not run.
 
 ### P11: PDC dense layer
 
