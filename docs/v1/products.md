@@ -3397,6 +3397,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - Hawaiian: the fountain is 3–580 m high (`HAWAIIAN_FOUNTAIN_M`). Low end: a 3–5 m fissure
       fountain feeding a channel on Kilauea's east rift (Flynn 1992). High end: 1,900 ft at Kilauea
       Iki 1959 (Richter et al. 1970). Flag: higher fountains elsewhere (Izu-Oshima 1986) not read.
+      Mauna Ulu nearly reached the top: 300 m or more in six 1969 episodes, 540 m at most
+      (Swanson et al. 1979). Parcheta's 13–32 m is its first episode's western zone only.
     - Plinian: part of the column stays buoyant and spreads (`Column.Result.buoyant`).
     - The traits bound the search; the classifier's margin still ranks the points inside them. The
       reported margin is the smaller of the two.

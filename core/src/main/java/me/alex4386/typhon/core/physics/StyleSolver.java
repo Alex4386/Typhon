@@ -363,8 +363,10 @@ public final class StyleSolver {
     /**
      * Fountain heights observed in Hawaiian eruptions (m), low and high: a fissure fountaining 3-5 m and feeding a channel on
      * Kilauea's east rift during Pu'u 'O'o-Kupaianaha (Flynn 1992, pp. 147-149), to 1,900 ft, about 580 m, in the 15th
-     * phase at Kilauea Iki in 1959 (Richter et al. 1970, USGS PP 537-E). Mauna Ulu's 13-32 m (Parcheta 2013), Holuhraun's up to 133 m (Witt et al. 2018)
-     * and Pu'u 'O'o's up to 470 m (Heliker et al. 2003) lie between. Flag: higher fountains are reported elsewhere
+     * phase at Kilauea Iki in 1959 (Richter et al. 1970, USGS PP 537-E). Mauna Ulu's first fissure episode, 13-32 m in its
+     * western zone (Parcheta 2013), Holuhraun's up to 133 m (Witt et al. 2018), Pu'u 'O'o's up to 470 m (Heliker et al. 2003)
+     * and Mauna Ulu's later episodes, 300 m or more in six of them and 540 m at most (Swanson et al. 1979, USGS PP 1056,
+     * pp. 1 and 4), lie between. Flag: higher fountains are reported elsewhere
      * (Izu-Oshima 1986, about 1.6 km), not read.
      */
     public static final double[] HAWAIIAN_FOUNTAIN_M = {3, 580};
