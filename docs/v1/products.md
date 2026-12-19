@@ -6400,6 +6400,23 @@ hour. Three causes; the test's checks are unchanged.
     under it at once, which drops the table 5.3 m. A pool fed by its spring's discharge would
     not. That changes how pools fill, so it is left for a step of its own.
 
+Fix round 1 after the build (2026-12-19), against `15af11e5`: no code change.
+
+- `DikeFeaturesTest` passes in the build.
+- Failing as at `f3159be3`, left as before:
+  - `GuidedFissureTest`'s Mauna Ulu case: 17.5 along against 0.8 across (step pipe-end).
+  - `GuidedFissureTest.aFissureCoalesces...`: the limit is 129 against the case's 100
+    kg s⁻¹ m⁻¹ (step cooling-limit). Left to the owner.
+  - `MaarLandformTest` and the tick guard's "maar": no explosions. The guard stops there.
+- `:fabric:runGameTestVanillaCompat` failed once in the build, in
+  `volcanoIsCreatedEruptsIsSentAndSaved` ("the eruption starts" within 200 periods). Three
+  runs again on fresh worlds:
+  - one took 4.3 min instead of 24–32 s and failed `aFissureFeedsLavaAtEachSegment`
+    instead (its 240 s wall-clock wait ran out);
+  - two passed, all 41 tests.
+  - Both checks wait on work done within a budget, so a slow machine fails them. Not
+    reproduced, and not traced to a step.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
