@@ -68,6 +68,19 @@ import java.util.function.Consumer;
  * GSI, c about 1.5–4 MPa for the hard rocks), so first ruptures drop the 1–10 MPa of Kanamori &amp;
  * Anderson (1975) a few km down.
  *
+ * <h2>Loose ground slips without quakes</h2>
+ *
+ * <p>Earthquakes are a stick–slip instability, and only ground whose friction is velocity weakening
+ * can be unstable. Unconsolidated sediment and gouge are velocity strengthening: their slip is stable,
+ * no quake nucleates in them, and a rupture that runs into them meets a negative stress drop and stops
+ * (Scholz 1998, box 2; Marone &amp; Scholz 1988; Marone 1998). Where the crust's material is velocity
+ * strengthening ({@link CrustColumn#velocityStrengtheningAt}), a cell past failure therefore slips
+ * stably: its stress relaxes to its sliding friction μ σ_n' (not the residual a quake overshoots to),
+ * an opening cell's tension to zero. It is no rupture, nobody is told of it, and it sheds nothing to the
+ * cells next to it: the stress it relaxes goes to {@link #notPassed}, as afterslip spreads it slowly
+ * (flagged; the next load change tests the neighbours anyway). A cell of rock next to it still breaks
+ * and sheds as before; what it sheds into loose ground creeps there and goes no further.
+ *
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
  * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
  * bounded by the engine's {@link StepBudget} and go on in the next step (so a slow server tests some
@@ -226,8 +239,11 @@ public final class Seismicity {
     private final StressTensor scratch = new StressTensor(), effective = new StressTensor(), drop = new StressTensor();
     private final double[] values = new double[3], vectors = new double[9];
 
-    /** Cells tested, failures, and walks, since this was made. */
-    public long tests, failures, walks;
+    /**
+     * Cells tested, failures (the quakes), walks, and stable slips since this was made. A stable slip is a
+     * failure of velocity-strengthening ground ({@link CrustColumn#velocityStrengtheningAt}): no quake.
+     */
+    public long tests, failures, walks, slips;
     /**
      * Stress a failure took off its cell and no tracked cell received (Pa, summed over failures): what the
      * elastic medium carries away beyond the neighbours, and what reached the air, the bottom of the
@@ -1164,6 +1180,8 @@ public final class Seismicity {
         t.pore = pore;
         effective.set(sample.stress).addIsotropic(pore);
         boolean broken = cell != null && cell.damage > 0;
+        // loose ground (velocity strengthening) slips stably: it creeps to its strength, with no quake and no rupture front
+        boolean creeps = crust.velocityStrengtheningAt(elevation);
         double[] n = new double[3];
         Failure.Mode mode;
         double margin, strike, dip;
@@ -1200,7 +1218,8 @@ public final class Seismicity {
         } else {
             Failure.Result result = Failure.test(sample.stress, pore, tensilePa(xc, zc, elevation), cohesionPa(xc, zc, elevation), friction,
                     sample.awayE, sample.awayN);
-            if (result.mode() == Failure.Mode.SHEAR && result.fails()) result = slipping(x, y, z, xc, zc, elevation, result);
+            // the conjugate is picked by the rupture front a slip sheds to; a creeping cell sheds nothing, so it slips on the first
+            if (!creeps && result.mode() == Failure.Mode.SHEAR && result.fails()) result = slipping(x, y, z, xc, zc, elevation, result);
             margin = result.marginPa();
             mode = result.mode();
             strike = result.strikeRad();
@@ -1208,7 +1227,8 @@ public final class Seismicity {
             normal(strike, dip, n);
         }
         // a failed cell slips again once its load passes its friction by the least change that triggers (a stick-slip
-        // floor: without it a plane held at its residual by a rising load fails on every change, however small)
+        // floor: without it a plane held at its residual by a rising load fails on every change, however small). A creeping
+        // cell keeps the same floor: the least change followed, so a rising load does not re-test it on every change
         if (!(margin < (broken ? -TRIGGER_FLOOR_PA : 0))) {
             t.marginLeft = margin;
             t.base = charged;
@@ -1222,7 +1242,8 @@ public final class Seismicity {
         double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
         if (mode == Failure.Mode.SHEAR) {
             double[] along = new double[3];
-            stressDrop = shearDrop(effective, n, drop, along);
+            // a quake overshoots to the residual friction; stable sliding stays at the sliding friction itself
+            stressDrop = shearDrop(effective, n, drop, along, creeps ? friction : residual);
             if (!(stressDrop > 0)) {
                 t.marginLeft = 0;
                 t.base = charged;
@@ -1255,7 +1276,8 @@ public final class Seismicity {
             moment = Math.PI * r * r * slip * Math.sqrt((l2 * l2 + 2 * lambda * lambda) / 2);
             rake = Double.NaN;
         }
-        failures++;
+        if (creeps) slips++;
+        else failures++;
         if (cell == null) cell = cells.make(x, y, z);
         cell.damage = Math.min(255, cell.damage + 1);
         cell.plane(strike, dip, rake);
@@ -1264,8 +1286,13 @@ public final class Seismicity {
         cell.open = mode == Failure.Mode.TENSILE;
         cell.addOffset(drop, 1);
         cells.changed(x, y, z);
-        shed(x, y, z, xc, zc, elevation, n, strike);
-        out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
+        if (creeps) {
+            // stable slip: the stress it relaxes is not passed on as a rupture front, and no quake is told; the medium carries it
+            notPassed.add(drop);
+        } else {
+            shed(x, y, z, xc, zc, elevation, n, strike);
+            out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
+        }
         // what is left on its own plane, by friction alone
         effective.add(drop);
         // the next change re-tests it if this is still below zero (another plane, say): one failure per test
@@ -1435,11 +1462,16 @@ public final class Seismicity {
      * direction of the shear traction into {@code along}.
      */
     private double shearDrop(StressTensor eff, double[] n, StressTensor drop, double[] along) {
+        return shearDrop(eff, n, drop, along, residual);
+    }
+
+    /** As {@link #shearDrop(StressTensor, double[], StressTensor, double[])}, down to the friction {@code mu}: τ − μ σ_n'. */
+    private double shearDrop(StressTensor eff, double[] n, StressTensor drop, double[] along, double mu) {
         double[] t3 = new double[3];
         eff.traction(n, t3);
         double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
         double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2], tau = Math.sqrt(se * se + sn * sn + su * su);
-        double stressDrop = tau - residual * Math.max(0, -sigma);
+        double stressDrop = tau - mu * Math.max(0, -sigma);
         if (!(stressDrop > 0) || tau == 0) return 0;
         se /= tau;
         sn /= tau;

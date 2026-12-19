@@ -205,6 +205,35 @@ class SeismicityTest {
         assertTrue(atSurface < deeper - 100, "the ring narrows upward: " + atSurface + " m at the surface, " + deeper + " m at 460 m down");
     }
 
+    /**
+     * The same withdrawing body under 200 m of wet gravel over rock: the rock still breaks in quakes, the
+     * gravel (velocity strengthening, unconsolidated) slips stably, with no quake in it. Under rock alone the
+     * same top 200 m do break in quakes: the material decides, not the depth (Marone &amp; Scholz 1988).
+     */
+    @Test
+    void wetGravelSlipsQuietlyWhileRockStillMakesQuakes() {
+        double cover = 200;
+        CrustColumn gravelOverRock = new CrustColumn(new double[] {0, -cover}, new BlockKind[] {BlockKind.GRAVEL, BlockKind.ROCK});
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        Seismicity covered = seismicity(new StressCells(null), GRID, gravelOverRock);
+        covered.field.pore((x, elevation, z) -> elevation < 0 ? 1000 * 9.81 * -elevation : 0);
+        List<Seismicity.Rupture> quakes = update(covered, body);
+        int inGravel = 0;
+        for (Seismicity.Rupture r : quakes) if (gravelOverRock.velocityStrengtheningAt(r.elevationM())) inGravel++;
+        assertTrue(quakes.size() > 0, "the rock still breaks in quakes");
+        assertEquals(0, inGravel, "no quake in the gravel; " + quakes.size() + " in the rock");
+        assertTrue(covered.slips > 0, "the gravel slipped stably: " + covered.slips);
+        assertEquals(quakes.size(), covered.failures);
+
+        CrustColumn rock = CrustColumn.uniform(0, BlockKind.ROCK);
+        Seismicity bare = seismicity(new StressCells(null), GRID, rock);
+        bare.field.pore((x, elevation, z) -> elevation < 0 ? 1000 * 9.81 * -elevation : 0);
+        int shallow = 0;
+        for (Seismicity.Rupture r : update(bare, body)) if (r.elevationM() > -cover) shallow++;
+        assertTrue(shallow > 0, "rock in the top " + cover + " m does break in quakes");
+        assertEquals(0, bare.slips, "rock never slips stably");
+    }
+
     @Test
     void theNextCellTakesSneddonsShareOfTheDrop() {
         // (2/π)[q/√(1 − q²) − arcsin q] at q = 1/2

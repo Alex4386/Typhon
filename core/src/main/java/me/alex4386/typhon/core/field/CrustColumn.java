@@ -98,6 +98,11 @@ public final class CrustColumn {
         return RockTable.cohesionPa(kindAt(elevationM));
     }
 
+    /** Whether the ground at an elevation slips stably, without quakes: {@link RockTable#velocityStrengthening}. */
+    public boolean velocityStrengtheningAt(double elevationM) {
+        return RockTable.velocityStrengthening(kindAt(elevationM));
+    }
+
     /** Lithostatic pressure at an elevation (Pa), 0 at and above the surface. */
     public double pressurePa(double elevationM) {
         if (elevationM >= topM[0]) return 0;

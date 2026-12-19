@@ -5354,6 +5354,43 @@ As built, maar-level (2026-12-19): the magma's level in the conduit.
   not repeat", 0 explosions, the table at the vent 40 m. No overrun reported before it.
 - Thresholds: the row marked "maar-level" in `docs/ai/subsurface-design.md` 2.12.
 
+As built, aseismic-sediment (2026-12-19): loose ground slips without quakes.
+
+- Owner decision: in the maar runs a shallow cascade of 25–33 thousand failures ran about 5 km
+  through cohesionless wet gravel. Unconsolidated sediment is velocity strengthening and slips
+  without earthquakes. Let it fail aseismically, by its material, not by a depth switch.
+- Papers (D39), all read in full, open copies:
+  - Scholz 1998 (Nature 391): velocity strengthening (a − b > 0) is intrinsically stable. No
+    quake nucleates there; a rupture that runs into it has a negative stress drop and stops.
+    Poorly consolidated granular material is velocity strengthening.
+  - Marone & Scholz 1988 (GRL 15): thick quartz gouge, a − b +0.002 to +0.006. The upper
+    cutoff of seismicity follows unconsolidated sediment; faults without gouge have quakes up
+    to the surface, so it is the material, not low normal stress.
+  - Marone 1998 (Annu. Rev. 26): dilation makes granular gouge velocity strengthening;
+    unconsolidated sediment strengthening, lithified rock weakening.
+- The law:
+  - `RockTable.velocityStrengthening`: the loose kinds, the ones without a rock mass's GSI
+    (scoria, pumice, ash, debris, gravel, sand, soil, clay, argillic, sulfur crust). The
+    rocks, sediment rock and tuff included, are velocity weakening.
+  - `Seismicity.test`: a cell of such ground past failure slips stably. Its shear stress
+    relaxes to its sliding friction μ σ_n′ (a quake's overshoots to μ_r); an opening cell's
+    tension goes to zero. The cell is marked broken, as before.
+  - No rupture is told, nothing is shed to the cells next to it: the stress goes to
+    `notPassed`. Counted in `Seismicity.slips`, not in `failures`.
+  - A broken creeping cell slips again past the same 0.01 MPa floor as a broken fault (the
+    least change followed).
+  - Rock next to it still breaks and sheds. What it sheds into loose ground creeps there and
+    goes no further: the rupture stops at the loose ground.
+- Tests:
+  - `SeismicityTest.wetGravelSlipsQuietlyWhileRockStillMakesQuakes`: a withdrawing body under
+    200 m of wet gravel over rock. The rock breaks in quakes, the gravel has none and slips
+    stably. Under rock alone the same top 200 m do break in quakes.
+  - `SeismicityGrowthTest` passes: the cone over wet gravel, 16 615 cells tracked, 0 failures.
+- Flags (thresholds row "aseismic-sediment" in `docs/ai/subsurface-design.md` 2.12): clay
+  and argillic follow the loose kinds; localisation that turns gouge velocity weakening, the
+  conditionally stable field and hot rock above about 300 °C are not modelled; the relaxed
+  stress is not passed on.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.

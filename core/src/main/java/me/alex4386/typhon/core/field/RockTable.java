@@ -325,6 +325,21 @@ public final class RockTable {
     }
 
     /**
+     * Whether the kind's friction is velocity strengthening (a − b &gt; 0 in the rate- and state-dependent
+     * friction law): its slip is stable and makes no earthquake (Scholz 1998, box 2). That is the loose and
+     * soil-like kinds, the ones without a rock mass's GSI: unconsolidated sediment and gouge shear as a
+     * dilating aggregate, and dilation is what makes them velocity strengthening, a − b about +0.002 to
+     * +0.006 for thick quartz gouge (Marone &amp; Scholz 1988, fig. 1; Marone 1998, "unconsolidated fault
+     * gouge or sediments ... velocity-strengthening", lithified rock velocity weakening). The rocks are
+     * velocity weakening at the temperatures of the shallow crust (granite below about 300 °C, Scholz 1998
+     * fig. 1). Flagged: clay and the argillic rows follow the loose kinds, not read for clay; a hot rock's
+     * turn to velocity strengthening above about 300 °C is not modelled.
+     */
+    public static boolean velocityStrengthening(BlockKind kind) {
+        return !VOID[kind.ordinal()] && Double.isNaN(GSI[kind.ordinal()]);
+    }
+
+    /**
      * Tensile strength (Pa) of intact rock, as a laboratory sample: for what breaks over a block or two,
      * smaller than the spacing of the joints (a septum of a few blocks between a magma pocket and the air).
      */
