@@ -2997,7 +2997,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     cooling limit. The whole `:core:test` and the game tests were not run.
 
 - Pipe cooling over time (owner decision of 2026-12-17, step "pipe-cooling"): tried, not applied.
-  Nothing in the code changed. Left to the owner, with the numbers below.
+  Nothing in the code changed. Left to the owner, with the numbers below. (Applied in step
+  "pipe-end", below, with a physical end for the trickle.)
   - The plan: give pipes the fissure's age-limited cooling, the same physics. That means the
     contact time min(L / u, age) in `ConduitState.balance`, and `MagmaFeed.slotAgeS` as the
     conduit's age for pipes too. `Decline`, `Forecast` and `ManualHold` would use the freezing
@@ -3147,6 +3148,65 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - the ledger's booking, about 1.8 µs each, of it 0.9 µs the hot list's sorted set.
     - Booking gets a third to a half of the bombs' slice; the plan and the tables take the
       rest (450–530 ms of the 1200 ticks).
+
+- Pipe end (owner decision of 2026-12-19, step "pipe-end"). A waning conduit now ends where its
+  free surface at the vent crusts over. Pipes get the fissure's age-limited cooling, and the
+  guided sizing and the forecast follow the runtime to that end.
+  - Papers. Read in full before (notes in typhon-papers): Keszthelyi 1994 (radiation from a
+    lava surface, eq. 4.1, ε 0.95, h 40 W/m²/K), Flynn 1992 (Kupaianaha lake: crusted surface
+    3–6 kW/m², whole lake 5–8 kW/m², fountains about 25 kW/m²), Harris et al. 1998 (convection).
+    Not open, in REQUESTS.md: Harris et al. 1999 (lava lake mass fluxes), Hon et al. 1994
+    (crust growth and inflation), Lev et al. 2019 (lake dynamics). Patrick et al. 2014 (read)
+    has no absolute lake temperatures.
+  - The trickle, found again: below about 1.2 kPa over P₀ = −(ρ_crust − ρ) g L the magma no
+    longer fragments, and the flow drops from 0.4 to 0.002 m³/s. Below that the coherent magma
+    flows linearly in P − P₀ (1.9e-6 m³/s per Pa for `GuidedModeTest`'s pipe), so the pressure
+    only approaches P₀ and the flow decays exponentially, with no end.
+  - The free surface (`physics/VentSurface`):
+    - The top of the column over the conduit's opening loses ε σ (T⁴ − T_a⁴) + h (T − T_a),
+      the uncrusted surface at the magma's temperature, with `LavaConfig`'s ε 0.95 and h 50.
+    - The rising magma brings ρ Q ΔH, ΔH its heat above the solidus of the melt degassed at the
+      vent.
+    - Where the flow brings less, a crust starts to grow (as `LavaField` grows one), and at a
+      waning flow's small excess pressure any crust stands as a roof. So the flow ends below
+      A q / (ρ ΔH): 4.8e-4 m³/s for the test's pipe (3.5e5 W/m², 0.91 m radius).
+    - Flags (thresholds table): the open surface, not a lake's measured crusted loss (which
+      would end flows about 30 times smaller); no exchange flow; nothing under water or under
+      standing lava; the conduit's area, not a crater's.
+  - The integrator (`MagmaSystem.untilEnd`), so that the end does not depend on the tick:
+    - a sub-step ends where the line the flow is taken on reaches the surface's freezing flux,
+      the freezing speed, or the age a² / (κ Gz_c);
+    - it follows that line for at most a tenth of the flow. Before, a 120 s step crossed the
+      fragmentation step and landed far down the trickle;
+    - it never carries the pressure past P₀ (half way there, then solves again).
+  - Pipes cool by age as fissures do (`MagmaFeed.ageS`, was `slotAgeS`): the Graetz stop of
+    `ConduitInput.freezingSpeedMPerS(age)` and the contact time in `ConduitState.balance`.
+  - Sizing and forecast:
+    - `Decline` ends by the same criteria at a given age. Its samples are even in ln(P − P₀),
+      so the trickle, where most of the time goes, is resolved.
+    - Guided starts, re-solves, extends and radius replans pass the age the conduit has when
+      the time asked for is up. The style solver takes that age for pipes too.
+    - `Decline.followed` gives the forecast the runtime's end for a running conduit: the
+      steady end if it is reached once the conduit has cooled, else the surface's, else the
+      pressure at the cooling age. The forecast no longer counts the source's supply twice.
+  - A repeating pipe keeps the steady speed (flag): planned on its young end, the Vulcanian
+    of `anIndefiniteTransientStyleRepeats` was sized with its recharge just under the end flux.
+    The conduit then narrowed, the recharge held the flow above it, and it trickled 19 h.
+  - Results, `GuidedModeTest`'s guided Hawaiian pipe (end time, 30 s and 120 s ticks):
+    - 2 h asked: 7200 s and 7190 s. The fountain stops at 3300–3480 s; the rest is the trickle.
+    - 12 h asked: 43,041 s and 43,140 s. The fountain stops at about 19,200 s.
+    - So a guided "Hawaiian" is now a fountain for under half the time asked and a waning
+      ooze of 2 to 0.5 L/s after. Left to the owner: whether the time asked should count the
+      fountain only.
+  - Tests: the whole `:core:test` passes (154 classes, 1030 tests), `GuidedModeTest` and
+    `ForecastTest` unchanged. `ForecastTest.anEruptionEndsInsideItsRange`'s dike now ends at
+    160 s by its free surface (it trickles 80 s after its Plinian phase).
+  - `:core:longTest GuidedFissureTest`: Baugur passes (37.9 along against 1.2 across). Mauna
+    Ulu still fails, 17.5 against 0.8; its solved fountain is 0 m now and 4.4e7 kg is thrown
+    (1.8e8 before). The coalescing case still fails on its premise (129 against 100 kg s⁻¹ m⁻¹).
+    The young fissure's closure (C = Q T / (P − P_drain)) is no longer reached by these cases:
+    the free surface gives their decline an end. The tick guard, the other long tests and the
+    game tests were not run.
 
 ### P11: PDC dense layer
 
