@@ -44,14 +44,32 @@ public final class VentSurface {
     }
 
     /**
-     * The dense-rock flux below which the free surface freezes over (m³/s): A q / (ρ ΔH), A the conduit's opening. 0 where no
-     * surface is modelled (under water); infinite for magma at or below its solidus at the vent.
+     * The dense-rock flux below which the free surface freezes over (m³/s): A q / (ρ ΔH), A the part of the conduit's
+     * opening open to the air. 0 where no surface is modelled (under water, or all of it under standing lava); infinite for
+     * magma at or below its solidus at the vent.
      */
     public static double freezingFluxM3PerS(ConduitInput in, Magma m, VentEnvironment env) {
+        double area = openAreaM2(in, env);
+        if (!(area > 0)) return 0;
         double loss = lossWPerM2(m, env, in.config());
         if (!(loss > 0)) return 0;
         double heat = heatAboveSolidusJPerKg(m, env);
         if (!(heat > 0)) return Double.POSITIVE_INFINITY;
-        return in.openingAreaM2() * loss / (m.density() * heat);
+        return area * loss / (m.density() * heat);
+    }
+
+    /**
+     * The opening with a free surface to the air (m²): a pipe's whole opening, or none under lava standing over its vent; a
+     * fissure's slots with no lava standing over them. Under standing lava the surface is the lava field's, not the
+     * conduit's (not counted, thresholds table).
+     */
+    public static double openAreaM2(ConduitInput in, VentEnvironment env) {
+        if (!in.slotted()) return env.pondDepthM() > 0 ? 0 : in.openingAreaM2();
+        Fissure f = in.fissure();
+        int n = f.size();
+        double[] w = f.widthsAt(in.radiusM()), l = f.lengthsM();
+        double sum = 0;
+        for (int i = 0; i < n; i++) if (!(env.pondDepthM(i, n) > 0)) sum += l[i] * w[i];
+        return sum;
     }
 }
