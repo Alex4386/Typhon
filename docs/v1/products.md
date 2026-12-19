@@ -5823,6 +5823,60 @@ As built, aseismic-sediment (2026-12-19): loose ground slips without quakes.
   and argillic follow the loose kinds; localisation that turns gouge velocity weakening, the
   conditionally stable field and hot rock above about 300 °C are not modelled; the relaxed
   stress is not passed on.
+- Changed by step quakes (below): the relaxed stress is passed on as afterslip, and hot rock
+  slips stably too.
+
+As built, quakes (2026-12-19): afterslip passes the stress on; hot rock slips without quakes.
+
+- Owner decisions 15 and 16 (2026-12-19):
+  - 15: loose ground that slips aseismically passes the stress it relaxes on to its neighbours,
+    as slow afterslip. The stress is conserved.
+  - 16: rock hotter than the brittle–ductile transition also fails aseismically, by its
+    temperature from the heat field.
+- Papers (D39), read in full before (aseismic-sediment):
+  - Scholz 1998 (Nature 391), fig. 1 and p. 39: granite's a − b turns positive above about
+    300 °C, the onset of crystal plasticity of quartz. Rock without quartz turns where feldspar,
+    its most ductile mineral, turns plastic: about 450 °C (the basalt of the oceanic plate).
+    p. 40: afterslip is aseismic slip in poorly consolidated sediment over a fault.
+  - Marone 1998 (Annu. Rev. 26): afterslip relaxes the stress a rupture left on the
+    velocity-strengthening ground; a fast start and a logarithmic decay, half the first year's
+    afterslip in the first fortnight.
+  - Boettcher et al. 2007 (olivine, 600 °C in nature): abstract only, the open copies are behind
+    bot checks. Not used; no olivine-rich kind exists.
+- The law:
+  - `RockTable.plasticOnsetC`: 300 °C for kinds with quartz (granite, microgranite, granodiorite,
+    rhyolite, dacite, quartzite, sediment, and the crust's own rock: ROCK, ore, built blocks,
+    hornfels, tuff, obsidian). 450 °C for kinds without (the basalts, andesite, the diorites,
+    dolerite, gabbro, hyaloclastite, DENSE_ROCK, massive ore).
+  - `Seismicity.heat`: the temperature of a cell. `Plumbing` gives it the heat field's
+    `temperatureC`. A cell at or past its kind's onset slips stably, as loose ground does.
+  - `Seismicity.afterslip`: a stable slip gives all the stress it relaxed to the next cell along its
+    plane, along strike and dip both ways, a quarter each, whether that cell broke before or not.
+    A way into the air, the bottom of the world or magma gives its quarter to `notPassed`.
+  - The cells it reached are tested once the ruptures under way have run out, in the same step
+    while the budget lasts. What they slip goes on the same way; rock it loads may break in quakes.
+  - `queuedCells` counts the cells afterslip reached and that are not tested yet.
+- Tests:
+  - `SeismicityTest.aseismicSlipPassesItsStressOnAsAfterslip`: the withdrawing body under wet
+    gravel alone. No quake; the afterslip ends; cells that never slipped hold stress only
+    afterslip can have given them; the cells' stress sums to `notPassed`.
+  - `SeismicityTest.hotRockSlipsWithoutQuakes`: the same body. Granite at 250 °C quakes; at
+    400 °C it makes no quake and slips stably. Basalt at 400 °C still quakes; at 500 °C it does not.
+  - `SeismicityGrowthTest` passes unchanged: 67 420 cells tracked (16 615 before), 0 failures, the
+    farthest 548 blocks from the cone, the load's reach 1513.
+- Flags (thresholds rows "aseismic-sediment" and "quakes" in `docs/ai/subsurface-design.md`
+  2.12):
+  - The afterslip's time course is not followed: the stress is on the cells at once, and they are
+    tested after the ruptures in the same step.
+  - The equal quarters along the plane: the slipping patch's load goes to its edges; the split is
+    chosen.
+  - The kinds are sorted by their usual mineralogy; a block keeps none, and `rock.crustSilica`
+    can make the crust mafic while ROCK stays on the quartz row. Obsidian (a glass) is on the
+    quartz row.
+  - The onsets are for faults at geological strain rates; a faster rate raises them.
+  - A dike tip still opens hot rock as a failure (`Seismicity.opened`).
+- Not run here: the tick guard and the long tests. The growth test tracks about four times the
+  cells it did; the cost in the volcano runs is not measured.
 
 As built, maar-confinement (2026-12-19): what confines the mix at the magma's level.
 
