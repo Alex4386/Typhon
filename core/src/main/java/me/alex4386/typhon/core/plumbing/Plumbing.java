@@ -977,12 +977,11 @@ public final class Plumbing {
         probe.lengthM = length;
         VentEnvironment env = environment(probe, domain);
         // the solve may run on a worker: it gets its own copy of the conduit settings, which the step reads again. A new
-        // fissure's slots are as old as the eruption when it ends: the solver holds them to the freezing speed of that age,
-        // as the runtime does (ConduitState.slotAgeS); a pipe to the steady one
+        // conduit, pipe or fissure, is as old as the eruption when it ends: the solver holds it to the freezing speed of that
+        // age, as the runtime does (ConduitState.ageS)
         me.alex4386.typhon.core.physics.Fissure shape = shapeOf(vent, null, domain);
         StyleSolver.Conditions conditions = new StyleSolver.Conditions(length, crust, config.copy(),
-                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null || keepMagma, shape,
-                shape != null ? target : Double.POSITIVE_INFINITY);
+                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null || keepMagma, shape, target);
         return new GuidedPlan(vent, x, y, z, style, cause, intensityKgPerS, target, length, crust, surfaceM, under, env, conditions,
                 under != null ? under.magma : magma);
     }
@@ -992,7 +991,8 @@ public final class Plumbing {
         StyleSolver.Result result = StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.solveMagma);
         if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null, null, Double.NaN);
         ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config(), plan.conditions.fissure());
-        Decline decline = new Decline(in, solution.magma(), plan.env, solution.overpressurePa());
+        // the decline ends as the runtime ends it when the eruption asked for ends, at the age the conduit then has
+        Decline decline = new Decline(in, solution.magma(), plan.env, solution.overpressurePa(), plan.conditions.ageS());
         double drainEnd = decline.endPa() >= decline.startPa() && in.slotted()
                 ? Decline.drainEndPa(in, solution.magma(), plan.env, solution.overpressurePa()) : Double.NaN;
         return new GuidedSolve(result, decline, StyleSolver.holds(plan.style, plan.cause, in, solution.magma(), solution.overpressurePa(), plan.env),
@@ -1148,7 +1148,8 @@ public final class Plumbing {
         Magma m = c.feed.magma();
         ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
         double now = c.feed.overpressurePa();
-        Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now)));
+        double age = c.heldAgeS() + durationS; // the conduit's age when the time asked for is up (infinite for an indefinite one)
+        Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now, age)), age);
         if (c.feed instanceof GuidedFeed gf) {
             gf.plannedRadiusM = c.radiusM; // sized again below at the radius of now
             gf.replan = null;
@@ -1243,7 +1244,8 @@ public final class Plumbing {
             if (Math.abs(c.radiusM - feed.plannedRadiusM) <= RADIUS_DRIFT * feed.plannedRadiusM) return;
             ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
             double now = feed.overpressurePa;
-            feed.replan = new Decline.Build(in, feed.magma, env, now);
+            // ended as the runtime ends it, at the age the conduit has when the time asked for is up
+            feed.replan = new Decline.Build(in, feed.magma, env, now, c.ageS() + Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS));
             feed.replanRadiusM = c.radiusM;
         }
         if (!feed.replan.step(stop)) return;
@@ -1274,14 +1276,14 @@ public final class Plumbing {
             double intensity = c.guidedIntensityKgPerS;
             ConduitConfig copy = config.copy();
             StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false, c.fissure(),
-                    c.slotAgeS() + (c.guidedTargetS - c.system.eruptionElapsedS));
+                    c.ageS() + (c.guidedTargetS - c.system.eruptionElapsedS));
             Magma magma = feed.magma;
             double length = c.lengthM, crust = c.crustDensityKgPerM3;
             resolveLater(c, env, () -> {
                 StyleSolver.Result r = StyleSolver.solve(style, null, intensity, env, conditions, magma);
                 if (!(r instanceof StyleSolver.StyleSolution s)) return new Resolved(r, null, null);
                 ConduitInput in = new ConduitInput(length, s.radiusM(), crust, copy, conditions.fissure());
-                return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa()),
+                return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa(), conditions.ageS()),
                         StyleSolver.holds(style, null, in, s.magma(), s.overpressurePa(), env));
             });
             return;

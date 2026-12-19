@@ -35,7 +35,7 @@ public final class StyleSolver {
      *                their conductance, and the conduit solves the slots ({@link ConduitInput})
      * @param ageS how long the conduit will have held magma when the eruption solved for ends (s): the radius has to stay
      *             open that long, on the freezing speed of that age ({@link ConduitInput#freezingSpeedMPerS(double)}), as the
-     *             runtime stops it. Infinite for a pipe, or an eruption with no end in view: the steady freezing speed
+     *             runtime stops it, pipe or fissure. Infinite for an eruption with no end in view: the steady freezing speed
      */
     public record Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa,
                              boolean fixedMagma, Fissure fissure, double ageS) {

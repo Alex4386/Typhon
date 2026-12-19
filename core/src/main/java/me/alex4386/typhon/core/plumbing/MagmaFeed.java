@@ -46,11 +46,11 @@ public interface MagmaFeed {
     }
 
     /**
-     * How long the fissure's slots have held magma (s, on the flow clock its transit is on): its magma cools only over the time it has met the walls
-     * ({@link me.alex4386.typhon.core.physics.ConduitInput#freezingSpeedMPerS(double)}). Infinite for a pipe, whose
-     * freezing is the steady one.
+     * How long the conduit has held magma (s, on the flow clock its transit is on), pipe or fissure: its magma cools only
+     * over the time it has met the walls ({@link me.alex4386.typhon.core.physics.ConduitInput#freezingSpeedMPerS(double)}).
+     * Infinite for a feed with no conduit of its own: its freezing is the steady one.
      */
-    default double slotAgeS() {
+    default double ageS() {
         return Double.POSITIVE_INFINITY;
     }
 

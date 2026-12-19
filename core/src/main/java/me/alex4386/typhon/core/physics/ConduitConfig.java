@@ -33,6 +33,12 @@ public final class ConduitConfig implements Cloneable {
     public double thermalDiffusivityM2PerS = 1e-6;
     /** Graetz number u r²/(κ L) below which the rising magma freezes in the conduit. */
     public double criticalGraetz = 10;
+    /**
+     * Emissivity of the magma's free surface at the vent and its convective transfer to the air (W/m²/K), what
+     * {@link VentSurface} loses: the values {@code LavaConfig} cools a lava surface with (0.95, Keszthelyi 1994; 50, an
+     * order of magnitude for wind over lava, Keszthelyi's model takes 40).
+     */
+    public double surfaceEmissivity = 0.95, surfaceConvectionWPerM2K = 50;
 
     // --- vent ---
     public double atmosphericPressurePa = ATMOSPHERIC_PA, airDensityKgPerM3 = AIR_DENSITY_KG_PER_M3;

@@ -47,7 +47,7 @@ public final class ConduitState implements MagmaFeed {
     public double hotS, earlierHotS, restS;
     /**
      * How long the conduit has held magma (s, on the flow clock, the one its transit L / u is on): every flow and rest
-     * since it opened. It only grows. See {@link #aged} and {@link #ageS}.
+     * since it opened. It only grows. See {@link #aged} and {@link #heldAgeS}.
      */
     public double heldS;
     public double crustDensityKgPerM3;
@@ -266,8 +266,19 @@ public final class ConduitState implements MagmaFeed {
      * Not the walls' clock: their history runs on the conduction clock, which {@code speed.heatConduction} and
      * {@code speed.plumbing} scale, and a lumped history drops time.
      */
-    double ageS() {
+    double heldAgeS() {
         return heldS;
+    }
+
+    /**
+     * The age its integrator freezes it on ({@link MagmaFeed#ageS}): {@link #heldAgeS}, but infinite for a pipe that repeats
+     * behind a plug, which keeps the steady freezing speed (flag, thresholds table): planned on it, its first eruption would
+     * otherwise trickle on its recharge until its magma has cooled, and the plug would not be met again within the interval
+     * it was sized for.
+     */
+    @Override
+    public double ageS() {
+        return repeats() && segments.isEmpty() ? Double.POSITIVE_INFINITY : heldS;
     }
 
     /** Heat conducted into the wall per area (W/m²) after the walls' heating history ({@link #wallFactor}). */
@@ -285,14 +296,16 @@ public final class ConduitState implements MagmaFeed {
     /**
      * The wall heat balance over {@code dtS} of flow at a mean speed (Bruce & Huppert 1989):
      * dr/dt = (q_adv − q_cond) / (ρ (L + c ΔT)). Advection by the thermal-entry solution,
-     * Nu = max(3.66, 1.615 Gz^(1/3)). Flow that out-supplies the wall loss melts the wall back;
-     * weaker flow lets the conduit narrow.
+     * Nu = max(3.66, 1.615 Gz^(1/3)), Gz = (2r)² / (κ τ) on the time the magma at the top has met the walls,
+     * τ = min(L / u, the conduit's age) ({@link #heldAgeS}): a pipe fills with magma as hot as it came, as a fissure does
+     * ({@link #flow}). Flow that out-supplies the wall loss melts the wall back; weaker flow lets the conduit narrow.
      */
     void balance(double dtS, double speedMPerS) {
         Magma m = feed.magma();
         if (m == null || !(radiusM > 0) || !(dtS > 0)) return;
         double superheat = Math.max(0, m.temperatureC() - PhaseModel.solidusC(m.silicaWt(), m.waterWt()));
-        double graetz = speedMPerS * 4 * radiusM * radiusM / (KAPPA * Math.max(1, lengthM));
+        double contact = speedMPerS > 0 ? Math.max(1, Math.min(Math.max(1, lengthM) / speedMPerS, heldAgeS())) : 0;
+        double graetz = contact > 0 ? 4 * radiusM * radiusM / (KAPPA * contact) : 0;
         double nusselt = speedMPerS > 0 ? Math.max(3.66, 1.615 * Math.cbrt(graetz)) : 0;
         double advected = nusselt * CONDUCTIVITY * superheat / (2 * radiusM);
         double conducted = wallLossWPerM2();
@@ -431,7 +444,7 @@ public final class ConduitState implements MagmaFeed {
         if (m == null || segments.isEmpty() || !(dtS > 0)) return false;
         int before = segments.size(), n = segments.size();
         double rho = m.density();
-        double[] top = split(m, fluxM3PerS, ageS());
+        double[] top = split(m, fluxM3PerS, heldAgeS());
         double[] rate = new double[n];
         for (int i = 0; i < n; i++) {
             Segment s = segments.get(i);
@@ -503,7 +516,7 @@ public final class ConduitState implements MagmaFeed {
             return;
         }
         for (int pass = 0; pass < SIZE_PASSES; pass++) {
-            split(m, fluxM3PerS, ageS());
+            split(m, fluxM3PerS, heldAgeS());
             size(r);
         }
     }
@@ -590,11 +603,6 @@ public final class ConduitState implements MagmaFeed {
     double wallHeatJ(Segment s, double eruptingS) {
         if (s != null) return planeWallLossWPerM2(s) * 2 * s.lengthM * lengthM * eruptingS;
         return wallLossWPerM2() * 2 * Math.PI * radiusM * lengthM * eruptingS;
-    }
-
-    @Override
-    public double slotAgeS() {
-        return segments.isEmpty() ? Double.POSITIVE_INFINITY : ageS();
     }
 
     @Override

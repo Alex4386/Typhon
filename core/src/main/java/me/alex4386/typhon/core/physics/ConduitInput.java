@@ -27,6 +27,15 @@ public record ConduitInput(double lengthM, double radiusM, double crustDensityKg
         return slotted() ? fissure.lengthM() : 0;
     }
 
+    /** The conduit's opening at the vent (m²): a pipe's π r², a fissure's slots' Σ l w at that radius. */
+    public double openingAreaM2() {
+        if (!slotted()) return Math.PI * radiusM * radiusM;
+        double[] w = fissure.widthsAt(radiusM), l = fissure.lengthsM();
+        double sum = 0;
+        for (int i = 0; i < w.length; i++) sum += l[i] * w[i];
+        return sum;
+    }
+
     /**
      * Slowest ascent that still keeps the conduit molten (m/s): Graetz number u a²/(κ L) at its critical value, a the
      * distance heat crosses. A pipe's radius; a fissure's widest slot's half width (Wilson &amp; Head 1981 eqs. 21–24
@@ -40,8 +49,9 @@ public record ConduitInput(double lengthM, double radiusM, double crustDensityKg
     /**
      * As {@link #freezingSpeedMPerS()}, for magma that has met the walls for at most {@code ageS}: the Graetz number on
      * the time of contact, a² / (κ min(L / u, age)). Until the age reaches a² / (κ Gz_c) no rise speed freezes it (0),
-     * after that the steady speed does. A fissure fills with magma as hot as it came, so it freezes only once that
-     * magma has had the time to cool.
+     * after that the steady speed does. A conduit, pipe or fissure, fills with magma as hot as it came, so it freezes
+     * only once that magma has had the time to cool. Until then a waning flow ends at its free surface
+     * ({@link VentSurface#freezingFluxM3PerS}).
      */
     public double freezingSpeedMPerS(double ageS) {
         double a = freezingHalfWidthM();

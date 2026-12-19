@@ -7,7 +7,8 @@ import me.alex4386.typhon.core.plumbing.MagmaFeed;
 /**
  * The integrator of one conduit, stepped on the physical clock: while its feed has a conduit open to
  * the surface and enough pressure to keep magma rising faster than it freezes, it erupts and drains
- * the feed; the eruption ends when the flow becomes too slow to keep the conduit molten. Where the
+ * the feed; the eruption ends when the flow becomes too slow to keep the conduit molten, or to keep its
+ * free surface at the vent from crusting over ({@link VentSurface}). Where the
  * magma comes from, how it got its pressure and how the conduit opened are the feed's business
  * ({@code core.plumbing}); nothing here cools, crystallises or recharges anything.
  */
@@ -136,7 +137,12 @@ public final class MagmaSystem {
                 continue;
             }
             double plug = feed.plugPa();
-            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < in.freezingSpeedMPerS(feed.slotAgeS()) && !feed.heldOpen()
+            // the conduit's age at this sub-step: the feed's is advanced once the step is done
+            double age = feed.ageS() + (dtS - r.left);
+            boolean free = !feed.heldOpen();
+            double freezing = free ? in.freezingSpeedMPerS(age) : 0;
+            double surface = free ? VentSurface.freezingFluxM3PerS(in, feed.magma(), env) : 0;
+            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < freezing || now.drainM3PerS < surface
                     || !erupting && plug == plug && feed.overpressurePa() < plug) {
                 if (erupting) {
                     erupting = false;
@@ -157,6 +163,7 @@ public final class MagmaSystem {
             double gap = Math.abs(now.drainM3PerS - supply) / conductance, relaxationS = capacity / conductance;
             double allowed = MAX_CHANGE_PER_SUBSTEP * now.drivingPressurePa;
             dt = gap > allowed ? Math.min(r.left, -relaxationS * Math.log(1 - allowed / gap)) : r.left;
+            dt = Math.min(dt, untilEnd(in, feed, now, supply, conductance, relaxationS, age, free, surface));
             double change = (now.drainM3PerS - supply) / conductance * Math.expm1(-dt / relaxationS);
             double erupted = supply * dt - capacity * change;
             now.scaleRates(erupted / (now.drainM3PerS * dt));
@@ -173,6 +180,67 @@ public final class MagmaSystem {
         double tremor = c.seismicEfficiency * vent.drainM3PerS * vent.drivingPressurePa;
         // quakes (stress.Seismicity), uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
         return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), r.started, r.ended, r.eruptingS);
+    }
+
+    /**
+     * Numerical tolerance, not physics: how far past a criterion a sub-step cut at its crossing goes (as a share), so that
+     * the next sub-step finds it crossed whatever the rounding.
+     */
+    static final double CROSSING_MARGIN = 1e-6;
+
+    /**
+     * Numerical tolerance, not physics: the largest fall of the flow (as a share of it) the line it is taken on is followed
+     * for in one sub-step. Where the magma stops fragmenting the flow drops by two orders within a kilopascal, and the
+     * line on the branch above would carry the pressure far down the coherent flow below: the waning flow then started
+     * from a pressure the step size chose, and its end with it.
+     */
+    static final double MAX_FLOW_FALL_PER_SUBSTEP = 0.1;
+
+    /**
+     * How long the sub-step may run (s) on the relaxation C dp/dt = S − Q(p), Q linear at p, before the flow crosses one of
+     * its ends, so that the next sub-step solves the conduit there and the eruption ends when physics ends it, not at the
+     * end of the step it falls in:
+     * <ul>
+     * <li>a tenth of the flow ({@link #MAX_FLOW_FALL_PER_SUBSTEP});</li>
+     * <li>the free surface's freezing flux ({@link VentSurface}): Q(t) = S + (Q₀ − S) e^(−t/τ) falls to it;</li>
+     * <li>the freezing speed, taken as proportional to the flow;</li>
+     * <li>the age from which the freezing speed is the steady one ({@link ConduitInput#freezingAgeS}), where the
+     * flow is slower than that already;</li>
+     * <li>the pressure at which the coherent magma no longer rises at all, P_end = −(ρ_crust − ρ) g L: below it nothing
+     * drains, whatever the conduit. Where the line Q is taken on would carry the pressure past it (the flow falls off a
+     * steep branch, as where the magma stops fragmenting), the sub-step goes half way there and the conduit is solved
+     * again (where the free surface ends the flow, which it then reaches in a few). A step past it would end the eruption
+     * at a time the step size sets.</li>
+     * </ul>
+     */
+    private static double untilEnd(ConduitInput in, MagmaFeed feed, VentOutput now, double supply, double conductance, double relaxationS,
+                                   double age, boolean free, double surface) {
+        double q = now.drainM3PerS, until = Double.POSITIVE_INFINITY;
+        if (!(q > supply)) return until; // the flow rises or holds: none of the ends comes nearer
+        // the line Q is taken on holds for a small fall only: where the flow falls off a steep branch, it lands within that
+        // share of where the branch ends, not as far below as the line would carry it
+        double fall = MAX_FLOW_FALL_PER_SUBSTEP * q;
+        if (fall < q - supply) until = -relaxationS * Math.log(1 - fall / (q - supply));
+        until = Math.min(until, falls(q, supply, surface, relaxationS));
+        double steady = in.freezingSpeedMPerS();
+        if (free && now.ascentSpeedMPerS > 0) {
+            double speed = in.freezingSpeedMPerS(age);
+            if (speed > 0) until = Math.min(until, falls(q, supply, q * speed / now.ascentSpeedMPerS, relaxationS));
+            else if (now.ascentSpeedMPerS < steady) until = Math.min(until, Math.max(0, in.freezingAgeS() - age) * (1 + CROSSING_MARGIN) + CROSSING_MARGIN);
+        }
+        Magma m = feed.magma();
+        double gap = (q - supply) / conductance, floor = -(in.crustDensityKgPerM3() - m.density()) * Magma.GRAVITY * in.lengthM();
+        double over = feed.overpressurePa() - floor;
+        // only where the free surface ends the flow: the halving then reaches its freezing flux in a few sub-steps
+        if (surface > 0 && over > 0 && gap > over) until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
+        return until;
+    }
+
+    /** When Q(t) = S + (Q₀ − S) e^(−t/τ) falls a margin below {@code to} (s); infinite where it never does. */
+    private static double falls(double q, double supply, double to, double relaxationS) {
+        double target = to * (1 - CROSSING_MARGIN);
+        if (!(target > supply) || !(target < q)) return Double.POSITIVE_INFINITY;
+        return relaxationS * Math.log((q - supply) / (target - supply));
     }
 
     /**
