@@ -6417,6 +6417,21 @@ Fix round 1 after the build (2026-12-19), against `15af11e5`: no code change.
   - Both checks wait on work done within a budget, so a slow machine fails them. Not
     reproduced, and not traced to a step.
 
+Fix round 2 after the build (2026-12-19), against `1ac54ccd`: no code change.
+
+- `:fabric:runGameTestVanillaCompat` on fresh worlds. For these runs only, the message of the
+  failing check was made longer:
+  - at `1ac54ccd`: 2 of 4 runs failed, one at each of the two checks above;
+  - at `f3159be3`: all 4 runs failed, 2 at each check. So the failure is older than the steps
+    after `f3159be3`.
+- What the runs show:
+  - "the eruption starts": the eruption has started and the main vent erupts, but the tick
+    polled gives a mass rate of 0 (3.6 s into the eruption, overpressure 10 MPa, radius
+    10 m). It fails within a second of wall time, so the budget is not the cause.
+  - `aFissureFeedsLavaAtEachSegment`: after 5,500–6,000 s the field holds 1.4–1.6 × 10¹⁰ m³
+    and has placed no block. Neither segment shows lava before the 240 s wait runs out.
+- Left for a step of its own. The other failures are as in round 1.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
