@@ -155,9 +155,14 @@ public final class VentOutput {
         return magmaDensityKgPerM3 > 0 ? lavaKgPerS / magmaDensityKgPerM3 : 0;
     }
 
-    /** The part of the bombs estimated to land hot and coalesce into lava (kg/s): for naming and forecasts, not for the books. */
+    /**
+     * The part of the bombs estimated to land hot and coalesce into lava (kg/s): for naming and forecasts, not for the books. The
+     * drained lava the fountain throws again ({@link #recycledKgPerS}) is left out: it was erupted once already and is not in
+     * {@link #bombKgPerS} or {@link #massRateKgPerS}.
+     */
     public double hotFallKgPerS() {
-        return Math.max(0, fountainKgPerS) * fountainHotShare + Math.max(0, columnFallKgPerS) * fallHotShare;
+        double erupted = Math.max(0, Math.max(0, fountainKgPerS) - Math.max(0, recycledKgPerS));
+        return erupted * fountainHotShare + Math.max(0, columnFallKgPerS) * fallHotShare;
     }
 
     /** Lava as a forecast or a name counts it (m³/s): the effused lava and the fall-back estimated to land hot. */

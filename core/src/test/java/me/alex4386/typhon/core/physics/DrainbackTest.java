@@ -46,6 +46,19 @@ class DrainbackTest {
         assertTrue(mixed.massRateKgPerS <= dry.massRateKgPerS, "the heavier column erupts no faster");
     }
 
+    /**
+     * The re-thrown lava was erupted once already: what the fountain is estimated to land hot, for the names and forecasts, is
+     * of the bombs alone, so it never passes them and the share landing cold never goes below zero.
+     */
+    @Test
+    void theRethrownLavaIsNotCountedAsNewHotFall() {
+        VentOutput dry = Conduit.solve(HAWAIIAN, BASALT, 1e5, VentEnvironment.DRY);
+        VentOutput mixed = Conduit.solve(HAWAIIAN, BASALT, 1e5, VentEnvironment.DRY.withDrainback(2 * dry.massRateKgPerS, null));
+        assertTrue(mixed.recycledKgPerS > mixed.bombKgPerS, "more is thrown again than erupted");
+        assertTrue(mixed.hotFallKgPerS() <= mixed.bombKgPerS * (1 + 1e-12), mixed.hotFallKgPerS() + " kg/s hot of " + mixed.bombKgPerS);
+        assertTrue(mixed.explosivity() >= 0, "explosivity " + mixed.explosivity());
+    }
+
     /** Greenland et al.'s drainback and Wilson, Parfitt &amp; Head's pond together lower the fountain more than either alone. */
     @Test
     void drainbackAndAPondTogetherLowerItMoreThanEither() {
