@@ -7084,6 +7084,67 @@ Fix round 2 after the build (2026-12-20), against `02946a72`. No code changed.
     allowed count). No commit after `ece54a97` touches the deposits or the store, so it is
     left as before.
 
+Step hot-rock-relax (2026-12-20): hot rock creeps in place; afterslip follows its time course.
+
+- Owner decision (2026-12-20), after fix round 1:
+  - Rock past its plastic onset deforms by creep; it does not break. Its stress relaxes in place
+    over time and is not passed on as afterslip. Afterslip stays for cold loose ground.
+  - Afterslip follows its logarithmic time course, and its pending stress is kept across saves.
+  - The plastic onset follows `rock.crustSilica`.
+- Papers (D39), read in full:
+  - Marone 1998 again: fig. 16b, u_p = α ln(βt/α + 1); half the first year's afterslip in the
+    first fortnight (p. 679).
+  - Jellinek & DePaolo 2003 (Bull. Volcanol. 65, open copy): the Maxwell time t = η/E (eq. 12);
+    power-law creep of wet Westerly granite (eq. 19, Hansen & Carter 1983: A = 2e-4 MPa^-1.9 s^-1,
+    G = 141 kJ/mol, n = 1.9, measured at 546–740 °C); η = σ/(3 dε/dt), 1e17–1e22 Pa s at
+    300–600 °C.
+  - Pallister et al. 1996 again: the Pinatubo dacite (64.5 wt% SiO2) has quartz phenocrysts; its
+    59–60 wt% andesite has quartz only as grains from the dacite.
+  - Le Bas et al. 1986 (TAS, andesite–dacite at 63 wt%): no open copy, in `REQUESTS.md`.
+- The law:
+  - A cell past failure in loose ground or hot rock keeps the stress it is to give up as pending
+    (`StressCells.Cell.pending`, saved with the cell). `Seismicity.relax` gives it up by the
+    world's clock, cell by cell within the budget.
+  - Loose ground (afterslip): marked broken as before. The share given up by an age t since the
+    slip is ln(1 + t/t_c) / ln(1 + Y/t_c). t_c = f²/(Y − 2f), about 0.58 days, puts half of the
+    year's share (Y) in the first fortnight (f). The cell gives it up and passes it on along its
+    plane as before.
+  - Hot rock (creep): not marked broken, no plane, no slip. The pending stress decays as
+    exp(−t/τ), τ = η/E of the granite law at the cell's temperature and differential stress,
+    E = 2G(1 + ν). What it gives up goes to `notPassed`.
+  - A re-test past failure replaces the pending stress with what is left plus the new load. For
+    afterslip under way it is no new slip: no damage or slip count, the plane and the clock of the
+    first slip stay, and only the share of the drop that is new load is added to the slip. A
+    re-test below strength clears the pending stress. A quake in the cell clears it.
+  - An update without the clock (the stress tests) gives everything up at once: the quasi-static
+    limit, as before for loose ground.
+  - Onset: `RockTable.plasticOnsetC(kind, silica)`. 300 °C at or above 64.5 wt% SiO2, else
+    450 °C. The crust's own rock follows `rock.crustSilica`, the lower crust
+    `rock.deepCrustSilica` (`Seismicity.silica`, from the heat field). Massive ore stays at 450 °C.
+  - The stress cells' layer is version 4.
+- Tests added to `SeismicityTest`: hot rock creeps in place and breaks nothing; half the year's
+  afterslip in the first fortnight; afterslip passed on over a day, not at once; pending afterslip
+  outlives a save; hotter rock relaxes faster; the onset follows the crust's silica.
+- Flags (thresholds rows "quakes" and "hot rock creeps" in `docs/ai/subsurface-design.md` 2.12):
+  - t_c from the fortnight observation, not from a − b, stiffness and slip rate; afterslip taken
+    to end at one year.
+  - The granite law for every rock and below 546 °C; the flow stress as last tested; creep down
+    to the sliding friction, not to zero.
+  - The quartz boundary at 64.5 wt% (between 60 and 64.5 in the source).
+  - Pending stress resumes after a reload once its cell is tested again.
+- Found: `Plumbing.WALL_VISCOSITY_PA_S` (1e19 Pa s at 700 °C, 300 kJ/mol) is cited to Jellinek &
+  DePaolo 2003, but the paper gives no such pair. Not changed here.
+- Runs:
+  - `PlumbingChamberTest` (long) passes unchanged: 14 bodies, the largest 3523 cells (fix round
+    1: 61 bodies, the largest 264).
+  - `SeismicityTest` (11 before, 17 now), `SeismicityGrowthTest`, the other stress tests,
+    `DikePathTest`, `PlumbingEventsTest` and `PermeabilityTest` pass.
+  - With the clock, the withdrawing body under wet gravel (a diagnostic run of the save test,
+    stepped a day at a time) had up to about 150 000 cells relaxing within its first year: the
+    afterslip goes on spreading as each cell it loads slips in turn. Each cell is relaxed and
+    tested within the budget; the cost in the volcano runs is not measured.
+  - The tick guard, the rest of the long tests and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
