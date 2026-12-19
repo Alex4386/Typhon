@@ -612,12 +612,12 @@ public final class ConduitState implements MagmaFeed {
 
     @Override
     public double overpressurePa() {
-        return manual != null ? manual.pressurePa : feed.overpressurePa();
+        return holdsPressure() ? manual.pressurePa : feed.overpressurePa();
     }
 
     @Override
     public void overpressurePa(double pa) {
-        if (manual == null) feed.overpressurePa(pa); // a manual eruption holds the pressure
+        if (!holdsPressure()) feed.overpressurePa(pa); // a manual eruption's pressure hold keeps it
     }
 
     @Override
@@ -627,7 +627,8 @@ public final class ConduitState implements MagmaFeed {
 
     @Override
     public double inflowM3PerS() {
-        return feed.inflowM3PerS();
+        // a supply hold on a reservoir: the supply comes in through the conduit's step (the source takes it as its own supply)
+        return feed.inflowM3PerS() + (manual != null ? manual.inflowM3PerS : 0);
     }
 
     @Override
@@ -653,7 +654,7 @@ public final class ConduitState implements MagmaFeed {
     @Override
     public void withdraw(double m3, VentOutput out) {
         eruptedM3 += m3;
-        if (manual != null) manual.pendingM3 += m3; // replaced from below and booked by the plumbing
+        if (holdsPressure()) manual.pendingM3 += m3; // replaced from below and booked by the plumbing
         else feed.withdraw(m3, out);
     }
 
@@ -684,7 +685,12 @@ public final class ConduitState implements MagmaFeed {
 
     @Override
     public double imposedFluxM3PerS() {
-        return manual != null ? manual.effectiveFluxM3PerS : Double.NaN;
+        return holdsPressure() ? manual.effectiveFluxM3PerS : Double.NaN;
+    }
+
+    /** Whether a manual eruption holds its body's pressure (under a supply hold the body's own pressure drives the conduit). */
+    boolean holdsPressure() {
+        return manual != null && !manual.supply;
     }
 
     JsonObject toJson() {
@@ -716,6 +722,8 @@ public final class ConduitState implements MagmaFeed {
             f.addProperty("overpressurePa", manual.pressurePa);
             f.addProperty("requested", manual.requested == null ? "" : manual.requested.name());
             f.addProperty("keepStyle", manual.keepStyle);
+            f.addProperty("supply", manual.supply);
+            f.addProperty("fluxNowM3PerS", manual.effectiveFluxM3PerS);
         }
         o.add("manual", f); // empty unless a manual eruption holds it
         JsonObject g = new JsonObject();
@@ -787,7 +795,7 @@ public final class ConduitState implements MagmaFeed {
         }
         JsonObject m = Json.object(o, "manual");
         if (m.size() > 0) {
-            Json.keys(m, "manual", "fluxM3PerS", "overpressurePa", "requested", "keepStyle");
+            Json.keys(m, "manual", "fluxM3PerS", "overpressurePa", "requested", "keepStyle", "supply", "fluxNowM3PerS");
             manual = new ManualHold();
             manual.fluxM3PerS = Json.number(m, "fluxM3PerS");
             manual.pressurePa = Json.number(m, "overpressurePa");
@@ -798,6 +806,8 @@ public final class ConduitState implements MagmaFeed {
                 throw new IOException("a style this version does not know: " + requested);
             }
             manual.keepStyle = Json.bool(m, "keepStyle");
+            manual.supply = Json.bool(m, "supply");
+            manual.effectiveFluxM3PerS = Json.number(m, "fluxNowM3PerS");
         }
         JsonObject g = Json.object(o, "guided");
         if (g.size() == 0) return;

@@ -30,11 +30,16 @@ public final class MeltSource extends ElasticFeed implements Body {
         return Math.cbrt(3 * volumeM3 / (4 * Math.PI));
     }
 
-    /** Supply for {@code dtS}: the volume is stored and booked. */
+    /** Supply for {@code dtS}: the volume is stored and booked as supplied. */
     public void supply(double dtS) {
+        supply(dtS, MagmaBudget.SUPPLIED);
+    }
+
+    /** Supply for {@code dtS}: the volume is stored and booked under {@code booked} (a {@link MagmaBudget} source). */
+    public void supply(double dtS, int booked) {
         if (!(dtS > 0 && supplyM3PerS > 0)) return;
         storedM3 += supplyM3PerS * dtS;
-        budget.add(MagmaBudget.SUPPLIED, supplyM3PerS * dtS, site.supply);
+        budget.add(booked, supplyM3PerS * dtS, site.supply);
     }
 
     @Override

@@ -8,10 +8,17 @@ import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
 
 /**
- * A manual eruption: a steady state a user holds on a real body. The body the conduit draws on (the
- * reservoir under the vent, else the deep source) is held at the overpressure at which the conduit
- * carries the asked flux, and every step as much magma comes in from below as the conduit erupted.
- * So the eruption cannot end by itself; {@code stop} ends it, and the body keeps the state it has.
+ * A manual eruption: a steady state a user holds on a real body (the reservoir under the vent, else
+ * the deep source). It holds one of two boundaries ({@code manual.hold}):
+ * <ul>
+ * <li>pressure: the body is held at the overpressure at which the conduit carries the asked flux, and
+ * every step as much magma comes in from below as the conduit erupted. The vent erupts the flux at once.</li>
+ * <li>supply: the asked flux comes in from below and the body is not held. Its pressure, the conduit's
+ * flow and the level of its magma follow physics: the flow relaxes towards the supply, a body under the
+ * pressure that lifts the column to the vent erupts nothing, and its magma stands under the vent.</li>
+ * </ul>
+ * Either way the conduit is held open: the eruption cannot end by freezing; {@code stop} ends it, and the
+ * body keeps the state it has. The pressure solved ({@link #overpressurePa}) is the steady state of both.
  */
 public final class ManualHold {
     /** The overpressure whose natural flux is erupted when the user set no flux and asked for no style (Pa). Chosen: half of a typical rupture limit. */
@@ -24,6 +31,10 @@ public final class ManualHold {
     public EruptionClassifier.Style requested;
     /** Whether the solver runs again when the vent's surroundings change the observed style. */
     public boolean keepStyle = true;
+    /** Whether it holds the supply (the body's pressure free) rather than the pressure; set from {@code manual.hold} by the plumbing. */
+    boolean supply;
+    /** Under a supply hold on a reservoir, what comes in from below this step (m³/s): the conduit's inflow; 0 else. */
+    double inflowM3PerS;
 
     double pressurePa = DEFAULT_OVERPRESSURE_PA, effectiveFluxM3PerS;
     private boolean matched, selfSustaining;
@@ -107,14 +118,27 @@ public final class ManualHold {
     /** Halvings of the bracket of overpressure: 3e8 Pa to below a micropascal. */
     private static final int BISECTIONS = 60;
 
-    /** The overpressure the body is held at (Pa). */
+    /** The overpressure the body is held at (Pa); under a supply hold, the one its flow settles at. */
     public double overpressurePa() {
         return pressurePa;
     }
 
-    /** The flux the conduit erupts, and the influx from below that replaces it (m³/s). */
+    /** The flux the conduit erupts, and the influx from below that replaces it (m³/s); under a supply hold, the flux it settles at. */
     public double fluxNowM3PerS() {
         return effectiveFluxM3PerS;
+    }
+
+    /** Whether it holds the supply, not the pressure. */
+    public boolean holdsSupply() {
+        return supply;
+    }
+
+    /**
+     * What comes in from below under a supply hold (m³/s): the asked flux, else (none asked) the flux the
+     * pressure hold would erupt, the conduit's own at {@link #DEFAULT_OVERPRESSURE_PA}.
+     */
+    public double supplyM3PerS() {
+        return fluxM3PerS > 0 ? fluxM3PerS : effectiveFluxM3PerS;
     }
 
     /** Whether a pressure exists at which this conduit carries the asked flux. */

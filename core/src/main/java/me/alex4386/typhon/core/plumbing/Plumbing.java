@@ -214,6 +214,8 @@ public final class Plumbing {
     /** The failure count each vent saw at its last poll. */
     private final java.util.HashMap<String, Long> polledFailures = new java.util.HashMap<>();
     private boolean everHeld, sourceBlocked;
+    /** Whether this step's supply of the deep source is a manual eruption's supply hold (booked as manual). */
+    private boolean manualSourceSupply;
     // sprint
     private boolean sprinting, sprintThrough, sprintExact;
     /** The reduced model while a coarse sprint runs; made on the step after the sprint is asked for (again after a load). */
@@ -498,6 +500,7 @@ public final class Plumbing {
         if (choice == FeedChoice.MANUAL) {
             c.manual = new ManualHold();
             c.manual.fluxM3PerS = manualFluxM3PerS;
+            c.manual.supply = holdsSupply();
             c.solvedFor = environment(c, domain);
             solveManual(c, c.solvedFor);
         }
@@ -569,7 +572,44 @@ public final class Plumbing {
     /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
     private void solveManual(ConduitState c, VentEnvironment env) {
         c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env);
-        holdBody(c.feedId, c.manual.pressurePa);
+        if (!c.manual.supply) holdBody(c.feedId, c.manual.pressurePa);
+    }
+
+    /** Whether {@code manual.hold} says a manual eruption holds the supply, not the pressure. */
+    private boolean holdsSupply() {
+        return settings.get(Settings.MANUAL_HOLD) == Settings.MANUAL_HOLD.choiceIndex("supply");
+    }
+
+    /**
+     * Follows {@code manual.hold} (a live setting) at a step's start. To a supply hold: the body is let go at the
+     * pressure it was held at (booked as held), and goes on from there. To a pressure hold: it is solved and held again.
+     */
+    private void holdMode(ConduitState c) {
+        boolean supply = holdsSupply();
+        if (supply == c.manual.supply) return;
+        c.manual.supply = supply;
+        if (supply) holdBody(c.feedId, Double.NaN);
+        else c.manual.solvedFor = null;
+    }
+
+    /**
+     * A supply hold's influx at a step's start. Into the deep source it is the source's supply ({@link #manualSourceSupply});
+     * into a reservoir it is the conduit's inflow ({@link ManualHold#inflowM3PerS}), which the conduit's step relaxes the
+     * pressure with and {@link #influx} books. A body at its rupture limit takes none, as the deep source takes no supply
+     * there: the back-pressure stops it.
+     */
+    private void supplyManual(ConduitState c) {
+        double s = c.manual.supplyM3PerS();
+        c.manual.inflowM3PerS = 0;
+        if (!(s > 0)) return;
+        if (c.feedId == ConduitState.SOURCE) {
+            if (!sourceBlocked) {
+                source.supplyM3PerS += s;
+                manualSourceSupply = true;
+            }
+        } else if (c.feed instanceof Reservoir r && r.overpressurePa() < r.ruptureLimitPa) {
+            c.manual.inflowM3PerS = s;
+        }
     }
 
     /**
@@ -584,7 +624,7 @@ public final class Plumbing {
         ManualHold m = c.manual;
         if (!m.solving() && !beginHold(c, env)) return true;
         if (!m.step(stop)) return false;
-        holdBody(c.feedId, m.pressurePa);
+        if (!m.supply) holdBody(c.feedId, m.pressurePa);
         return true;
     }
 
@@ -662,10 +702,20 @@ public final class Plumbing {
     }
 
     /**
-     * A manual eruption's step after its conduit was stepped: what erupted was the body's own magma,
-     * and the same volume of the site's supply came in from below in its place (booked as manualIn).
+     * A manual eruption's step after its conduit was stepped ({@code dtS} long, {@code eruptingS} of it flowing). Under a
+     * pressure hold what erupted was the body's own magma, and the same volume of the site's supply came in from below in
+     * its place (booked as manualIn). Under a supply hold on a reservoir the supply came in (booked as manualIn): while the
+     * conduit flowed its volume is in the pressure the conduit's step relaxed, and it mixes in as what replaces magma that
+     * left; the rest is recharge.
      */
-    private void influx(ConduitState c) {
+    private void influx(ConduitState c, double dtS, double eruptingS) {
+        double in = c.manual.inflowM3PerS;
+        if (in > 0 && c.feed instanceof Reservoir r) {
+            double flowing = in * Math.min(eruptingS, dtS), rest = in * dtS - flowing;
+            world.finder.replace(r, flowing, site.supply);
+            world.finder.recharge(r, rest, site.supply);
+            budget.add(MagmaBudget.MANUAL_IN, in * dtS, site.supply);
+        }
         double v = c.manual.pendingM3;
         c.manual.pendingM3 = 0;
         if (!(v > 0)) return;
@@ -1489,9 +1539,13 @@ public final class Plumbing {
         if (holdDikes) list.add("dikes");
         for (ConduitState c : conduits) {
             if (c.held) list.add("conduit " + c.vent);
-            if (c.manual != null)
-                list.add(String.format(java.util.Locale.ROOT, "manual %s on %s at %.3g MPa, %.3g m3/s in and out, until stop", c.vent,
-                        c.feedId == ConduitState.SOURCE ? "the deep source" : "reservoir #" + c.feedId, c.manual.pressurePa / 1e6, c.manual.fluxNowM3PerS()));
+            if (c.manual != null) {
+                String body = c.feedId == ConduitState.SOURCE ? "the deep source" : "reservoir #" + c.feedId;
+                list.add(c.manual.supply
+                        ? String.format(java.util.Locale.ROOT, "manual %s on %s, %.3g m3/s in from below, until stop", c.vent, body, c.manual.supplyM3PerS())
+                        : String.format(java.util.Locale.ROOT, "manual %s on %s at %.3g MPa, %.3g m3/s in and out, until stop", c.vent, body,
+                                c.manual.pressurePa / 1e6, c.manual.fluxNowM3PerS()));
+            }
             if (c.guidedStyle == null) continue;
             String target = Double.isInfinite(c.guidedTargetS) ? (c.repeats() ? "repeating" : "indefinite")
                     : c.guidedTargetS == c.guidedTargetS ? "for " + Durations.text(c.guidedTargetS) : "no duration";
@@ -2295,6 +2349,14 @@ public final class Plumbing {
         sourceBlocked = dikesHeld() && source.overpressurePa() >= source.ruptureLimitPa;
         // a held source keeps its pressure: the supply does not enter it either
         if (sourceBlocked || source.held()) source.supplyM3PerS = 0;
+        manualSourceSupply = false;
+        for (int i = 0; i < conduits.size(); i++) {
+            ConduitState c = conduits.get(i);
+            if (c.manual == null) continue;
+            holdMode(c);
+            if (c.manual.supply) supplyManual(c);
+            else c.manual.inflowM3PerS = 0;
+        }
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid || r.cells() == 0 || !(r.heldSupplyM3PerS > 0) || r.holdPressurePa == r.holdPressurePa) continue;
             // a guided eruption's held recharge, on the eruption's clock
@@ -2314,9 +2376,11 @@ public final class Plumbing {
         conduitsDone.clear();
         double slow = step.slow, fast = step.fast, conduction = step.conduction, sourceEruptingS = step.onSource, delivered = 0;
         if (source.supplyM3PerS > 0) {
-            source.supply(fast - sourceEruptingS);
+            // a manual eruption's supply hold is the source's only supply: in manual mode the site supplies none
+            int booked = manualSourceSupply ? MagmaBudget.MANUAL_IN : MagmaBudget.SUPPLIED;
+            source.supply(fast - sourceEruptingS, booked);
             // what came in while a conduit drew on the source went straight out through it
-            budget.add(MagmaBudget.SUPPLIED, source.supplyM3PerS * sourceEruptingS, site.supply);
+            budget.add(booked, source.supplyM3PerS * sourceEruptingS, site.supply);
             everHeld = true;
         }
         if (source.storedM3 > 0 && source.overpressurePa() >= source.ruptureLimitPa) nucleate(source, domain);
@@ -3003,7 +3067,7 @@ public final class Plumbing {
             if (progressed && overTime(work)) return false;
             switch (step.after) {
                 case 0 -> {
-                    if (c.manual != null) influx(c);
+                    if (c.manual != null) influx(c, dtS, erupting);
                     c.lastOutput = r.vent();
                     if (r.started()) {
                         c.pollStarted = true;

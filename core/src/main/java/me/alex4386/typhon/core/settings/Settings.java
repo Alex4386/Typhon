@@ -228,6 +228,14 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 1, 1e12, 1e7, "Pa·m^0.5",
             "Fracture toughness of the crust: what a dike or sill tip has to overcome"));
 
+    /**
+     * What a manual eruption holds on its body ({@code ManualHold}): the overpressure that gives its flux
+     * (index 0), or the supply that comes in from below (index 1), the pressure then following physics.
+     */
+    public static final Setting MANUAL_HOLD = register(Setting.choice("manual.hold", Apply.LIVE, Scope.VOLCANO,
+            List.of("pressure", "supply"), "pressure",
+            "What a manual eruption holds: the body's pressure that gives the flux, or the supply that comes in from below"));
+
     /** Performance cap; when it is hit the coldest dike that waits is handed to the cells as it is, and the hits are reported. */
     public static final Setting PLUMBING_MAX_MOLTEN_DIKES = register(Setting.number("plumbing.maxMoltenDikes",
             Apply.LIVE, Scope.VOLCANO, 0, 1024, 8, "dikes",

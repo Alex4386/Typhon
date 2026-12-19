@@ -818,11 +818,20 @@ public final class TyphonCommands {
                 }
                 var hold = c.manual;
                 String body = c.feedId == ConduitState.SOURCE ? "the deep source (no reservoir under the vent)" : "reservoir #" + c.feedId;
-                b = Reply.of().line("Opened vent %s on %s, held at %.1f MPa: it erupts the body's own magma (%s) at %s until you stop it.", vent, body,
-                        hold.overpressurePa() / 1e6, Reports.magmaText(c.feed().magma()), hold.fluxNowM3PerS() > 0 ? f("%.3g m3/s", hold.fluxNowM3PerS()) : "no flux");
-                b.line("As much of the site's supply comes in from below as erupts (booked as manual); stop ends it and the body keeps its state.");
-                if (!hold.matched()) b.line("Warning: no pressure makes this conduit carry lava.supply; it erupts what it can carry.");
-                else if (!hold.selfSustaining()) b.line("Note: at this flux a natural conduit would freeze; it is held open until you stop it.");
+                if (hold.holdsSupply()) {
+                    b = Reply.of().line("Opened vent %s on %s at %.1f MPa: %.3g m3/s of the site's supply comes in from below (booked as manual) until you stop it.",
+                            vent, body, c.feed().overpressurePa() / 1e6, hold.supplyM3PerS());
+                    b.line("The body is not held (manual.hold supply): its pressure follows what comes in and what erupts. It erupts its own magma (%s)"
+                            + " and settles at %.1f MPa, where the conduit carries the supply; stop ends it and the body keeps its state.",
+                            Reports.magmaText(c.feed().magma()), hold.overpressurePa() / 1e6);
+                    if (!hold.matched()) b.line("Warning: no pressure makes this conduit carry lava.supply; the body fills until its wall's limit stops the supply.");
+                } else {
+                    b = Reply.of().line("Opened vent %s on %s, held at %.1f MPa: it erupts the body's own magma (%s) at %s until you stop it.", vent, body,
+                            hold.overpressurePa() / 1e6, Reports.magmaText(c.feed().magma()), hold.fluxNowM3PerS() > 0 ? f("%.3g m3/s", hold.fluxNowM3PerS()) : "no flux");
+                    b.line("As much of the site's supply comes in from below as erupts (booked as manual); stop ends it and the body keeps its state.");
+                    if (!hold.matched()) b.line("Warning: no pressure makes this conduit carry lava.supply; it erupts what it can carry.");
+                }
+                if (hold.matched() && !hold.selfSustaining()) b.line("Note: at this flux a natural conduit would freeze; it is held open until you stop it.");
             } else {
                 ConduitState c = v.openReservoir(vent);
                 String why = c == null ? v.whyNotOpen(vent, Plumbing.FeedChoice.RESERVOIR) : null;

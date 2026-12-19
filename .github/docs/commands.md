@@ -27,7 +27,8 @@ supply when it is full.
 A manual start draws on the reservoir under the vent, or on the deep source where there is none.
 That body is held at the pressure that gives `lava.supply`, and as much of the site's magma comes
 in from below as erupts. What erupts is the body's own magma. `stop` ends it at once; the body
-keeps its state.
+keeps its state. With the setting `manual.hold` at `supply`, `lava.supply` comes in from below
+instead and the body's pressure follows physics (see [settings](settings.md)).
 
 A guided start without `kg/s` stays inside the range of mass rates observed for that style, as
 close as the conduit allows.

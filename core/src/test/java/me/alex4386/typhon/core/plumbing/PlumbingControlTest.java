@@ -151,6 +151,80 @@ class PlumbingControlTest {
         assertFalse(p.poll("main").tick().ended());
     }
 
+    /**
+     * manual.hold supply on the deep source: the asked flux comes in from below and the source is not held. A source
+     * under the pressure that lifts its column to the vent erupts nothing at first: its magma stands under the vent, as
+     * deep as the head it lacks. The supply fills it until the column reaches the vent, in the time V β ΔP / S; then the
+     * flow relaxes to the supply, at the pressure a pressure hold would have held it at.
+     */
+    @Test
+    void aSupplyHoldFillsTheSourceFromBelowAndItsMagmaLevelFollows() {
+        PlumbingRig rig = new PlumbingRig().step(-2800).observe(40);
+        Plumbing p = rig.plumbing;
+        rig.settings.set(Settings.PLUMBING_SOURCE_VOLUME, 1e7);
+        rig.settings.set(Settings.MANUAL_HOLD, Settings.MANUAL_HOLD.choiceIndex("supply"));
+        double supply = 5;
+        p.manualFluxM3PerS = supply;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertNotNull(c);
+        assertTrue(c.manual.holdsSupply());
+        assertEquals(supply, c.manual.supplyM3PerS());
+        assertFalse(p.source().held(), "the source is not held");
+        assertTrue(p.holds().contains(String.format(java.util.Locale.ROOT, "manual main on the deep source, %.3g m3/s in from below, until stop", supply)),
+                p.holds().toString());
+
+        // the magma is denser than the sediment over it: at its own pressure the source cannot lift the column to the vent
+        Magma m = p.source().magma();
+        double g = Magma.GRAVITY, start = p.source().overpressurePa();
+        double floor = (m.density() - c.crustDensityKgPerM3) * g * c.lengthM;
+        assertTrue(start < floor && floor > 1e6, start + " Pa against " + floor + " Pa to reach the vent");
+        me.alex4386.typhon.core.physics.ConduitInput in = new me.alex4386.typhon.core.physics.ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, rig.config);
+        double level = me.alex4386.typhon.core.physics.Conduit.pressure(in, m, start, me.alex4386.typhon.core.physics.VentEnvironment.DRY).levelM();
+        assertEquals((floor - start) / (m.density() * g), level, 0.02 * level, "the magma stands under the vent by the head it lacks");
+
+        // the supply lifts it: the eruption starts once V β ΔP has come in from below
+        double fillS = (floor - start) * p.source().capacityM3PerPa() / supply, firstInS = Double.NaN, startedS = Double.NaN;
+        double manualBefore = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME);
+        for (int i = 0; i < 2000 && startedS != startedS; i++) {
+            rig.tick(60);
+            // the first steps read the stress field; the supply comes in from the first step the plumbing runs
+            if (firstInS != firstInS && p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) > manualBefore) firstInS = rig.clockS - 60;
+            if (c.system.erupting) startedS = rig.clockS;
+            else {
+                // while it does not erupt its magma stands under the vent, and rises towards it (the step the column reaches the vent, it flows from the next)
+                double now = me.alex4386.typhon.core.physics.Conduit.pressure(in, m, p.source().overpressurePa(), me.alex4386.typhon.core.physics.VentEnvironment.DRY).levelM();
+                assertTrue(now <= level, now + " m under the vent after " + level + " m");
+                assertTrue(now > 0 || p.source().overpressurePa() >= floor);
+                level = now;
+            }
+        }
+        // to a step: the column reaches the vent within one, the conduit flows from the next, and is seen flowing at its end
+        assertEquals(fillS, startedS - firstInS, 0.01 * fillS + 120, "it erupts once the supply has lifted the column to the vent");
+        assertEquals(0, rig.volumeGap(), 1e-6 * supply * fillS);
+
+        // then the flow relaxes to the supply, at the pressure a pressure hold would have held the source at
+        double windowBefore = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME), eruptedBefore = erupted(p);
+        for (int i = 0; i < 1000; i++) {
+            rig.tick(60);
+            assertTrue(c.system.erupting, "held open, it does not stop by itself");
+        }
+        assertEquals(supply, c.lastOutput.drainM3PerS, 1e-6 * supply, "the flow has relaxed to the supply");
+        assertEquals(c.manual.overpressurePa(), p.source().overpressurePa(), 1e-6 * c.manual.overpressurePa(), "at the pressure a pressure hold holds");
+        double came = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) - windowBefore;
+        assertEquals(supply * 1000 * 60, came, 1e-9 * came, "the supply came in, booked as manual");
+        assertEquals(came, erupted(p) - eruptedBefore, 1e-6 * came, "and as much erupted");
+        assertEquals(0, p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the site supplies nothing in manual mode");
+        assertEquals(0, rig.volumeGap(), 1e-6 * came);
+
+        // stop: nothing more comes in or erupts
+        p.close("main");
+        double total = erupted(p), books = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME);
+        rig.run(20, 60);
+        assertEquals(total, erupted(p));
+        assertEquals(books, p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME));
+        assertEquals(0, rig.volumeGap(), 1e-6 * came);
+    }
+
     /** A sill a user intruded, grown into a reservoir of cells: of a wetter magma than the site's supply. */
     private static Reservoir reservoir(PlumbingRig rig, Magma magma) {
         Plumbing p = rig.plumbing;
@@ -317,6 +391,63 @@ class PlumbingControlTest {
         }
         assertTrue(p.dikes().stream().allMatch(d -> before.contains(d.id)) && p.sills().stream().allMatch(sill -> before.contains(sill.id)),
                 "the eruption is the held body's only way out");
+    }
+
+    /**
+     * manual.hold is live, and the pressure hold is the default. Switched to supply, the reservoir is let go at the
+     * pressure it was held at and the asked flux comes in from below as the site's magma: its pressure and the flow then
+     * follow physics (this young sill's own changes drive it more than the supply does), and the books close. The mode is
+     * saved with the eruption. Switched back, the reservoir is held again at the pressure that gives the flux.
+     */
+    @Test
+    void theManualHoldFollowsItsSettingOnAReservoir() throws IOException {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        p.manualFluxM3PerS = 5;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertFalse(c.manual.holdsSupply(), "the pressure hold is the default");
+        double held = c.manual.overpressurePa();
+        assertEquals(held, r.holdPressurePa);
+        rig.run(10, 60);
+
+        rig.settings.set(Settings.MANUAL_HOLD, Settings.MANUAL_HOLD.choiceIndex("supply"));
+        double inBefore = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME), eruptedBefore = erupted(p);
+        rig.tick(60);
+        int supplied = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) > inBefore ? 1 : 0;
+        assertTrue(c.manual.holdsSupply());
+        assertTrue(Double.isNaN(r.holdPressurePa), "the reservoir is let go");
+        assertTrue(p.holds().contains(String.format(java.util.Locale.ROOT, "manual main on reservoir #%d, %.3g m3/s in from below, until stop", r.id, 5.0)),
+                p.holds().toString());
+        for (int i = 0; i < 19; i++) {
+            double was = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME);
+            rig.tick(60);
+            // a step the live model waits in (the cells being frozen or handed over) steps no conduit, and takes no supply
+            double in = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) - was;
+            if (in > 0) supplied++;
+            assertTrue(in == 0 || Math.abs(in - 5 * 60) < 1e-6, in + " m³ in a step of 60 s");
+        }
+        double came = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) - inBefore;
+        assertTrue(supplied > 10, supplied + " steps of 20 took the supply");
+        assertEquals(5 * 60 * supplied, came, 1e-9 * came, "the supply came in, booked as manual");
+        assertTrue(Double.isNaN(r.holdPressurePa) && erupted(p) > eruptedBefore, "it erupts on the reservoir's own pressure");
+        assertEquals(0, rig.volumeGap(), 1e-5 * 1.5e7, "what came in and erupted is in the books");
+
+        String saved = p.toJson().toString();
+        p.load(JsonParser.parseString(saved).getAsJsonObject());
+        assertEquals(saved, p.toJson().toString(), "loading what was saved changes nothing");
+        c = p.conduit("main");
+        assertTrue(c.manual.holdsSupply(), "the mode is saved with the eruption");
+        r = rig.world.reservoir(r.id);
+        assertTrue(Double.isNaN(r.holdPressurePa));
+
+        rig.settings.set(Settings.MANUAL_HOLD, Settings.MANUAL_HOLD.choiceIndex("pressure"));
+        rig.tick(60);
+        assertFalse(c.manual.holdsSupply());
+        assertEquals(c.manual.overpressurePa(), r.holdPressurePa, "held again at the pressure that gives the flux");
+        rig.run(10, 60);
+        assertEquals(5, c.lastOutput.drainM3PerS, 1e-6);
+        assertEquals(0, rig.volumeGap(), 1e-5 * 1.5e7);
     }
 
     /** A manual eruption saved part way goes on after loading where it was. */

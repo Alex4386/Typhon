@@ -21,7 +21,8 @@ Who starts an eruption depends on the volcano's mode (`/volcano <v> mode [dynami
   `/volcano <v> vent <vent> extend <duration|indefinite>` changes that, counted from now.
 - **manual**: `/volcano <v> start [vent]` holds the reservoir under the vent (or the deep source)
   at the pressure that gives the vent's [`lava.supply`](./config_nodes.md), and erupts its magma
-  until you stop it. A manual start works only in manual mode; leaving manual mode stops it.
+  until you stop it. With the setting [`manual.hold`](../settings.md) at `supply` the body is fed
+  `lava.supply` from below instead, and its pressure follows physics. A manual start works only in manual mode; leaving manual mode stops it.
 
 `/volcano <v> stop [vent]` plugs the conduit in every mode. `pause` and `resume` halt and continue
 all of the volcano's physics.
