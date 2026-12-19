@@ -53,6 +53,8 @@ class PlumbingBombsTest {
         TerrainWorld ground;
         /** Columns the vent's effused lava was fed at last step. */
         private final java.util.Set<Long> fed = new java.util.HashSet<>();
+        /** Called after each step of {@link #erupt}, or null. */
+        Consumer<Run> perStep;
         /** The conduit as the guided start opened it, before the run's walls changed it ({@link #erupt}). */
         me.alex4386.typhon.core.physics.ConduitInput opened;
 
@@ -137,6 +139,7 @@ class PlumbingBombsTest {
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
                 double coalescing = trackReach ? bombs.coalescingReachM(PlumbingRig.UID, "main", BombField.JET) : Double.NaN;
                 if (coalescing == coalescing) coalescingReachM = Math.max(coalescingReachM, coalescing);
+                if (perStep != null) perStep.accept(this);
             }
             splashedWhileErupting = bombs.splashedKg;
             // the last passes land what is still owed (a budgeted run is read as it stands)
@@ -328,6 +331,33 @@ class PlumbingBombsTest {
         assertEquals(s.eruptedM3(), s.pendingM3() + s.fieldM3() + s.solidifiedM3() + s.droppedM3(), 1e-6 * (s.eruptedM3() + s.drainedM3()),
                 "erupted = pending + field + solidified + dropped, what drained taken off");
         assertTrue(!run.bombs.busy(), "nothing waits once the pond is gone");
+    }
+
+    /**
+     * A vent that fountained and now only effuses through its free surface, in its waning flow's crusting tail too (its opening
+     * no longer kept molten, the conduit still erupting until the aged crust freezes it over), has not stopped: nothing of its
+     * own lava drains back while it still erupts. The conduit is not shown the pond here (flag, of the test), so its surface
+     * is free and crusts as it wanes.
+     */
+    @Test
+    void aVentInItsCrustingTailDrainsNothingBack() {
+        Run run = new Run(rig -> {}).withLava();
+        run.rig.world.standingLava((x, z) -> 0);
+        // the crusting tail's length (s), what drained while the conduit erupted (m3), what had drained at the last step (m3)
+        double[] tail = {0, 0, 0};
+        run.perStep = r -> {
+            ConduitState c = r.rig.plumbing.conduit("main");
+            double drained = r.bombs.drainedM3 - tail[2];
+            tail[2] = r.bombs.drainedM3;
+            if (c == null || !c.system.erupting) return;
+            tail[1] += drained;
+            if (c.system.crustAgeS > 0) tail[0] += 30;
+        };
+        run.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        System.out.printf("%.0f s of crusting tail; drained %.3g m3 while erupting, %.3g m3 erupted%n", tail[0], tail[1],
+                run.lava.stats().eruptedM3());
+        assertTrue(tail[0] > 0, "the flow waned through a crusting tail");
+        assertEquals(0, tail[1], "the vent kept its lava while it erupted");
     }
 
     /**

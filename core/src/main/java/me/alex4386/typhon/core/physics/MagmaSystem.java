@@ -34,6 +34,12 @@ public final class MagmaSystem {
      * what keeps it molten ({@link VentSurface}); 0 while it keeps it molten. The crust loses less as it ages.
      */
     public double crustAgeS;
+    /**
+     * Whether the eruption's last sub-step flowed out through a free surface that it keeps molten or that is crusting
+     * ({@link #crustAgeS}), not frozen over: false where the conduit is held open, its flux imposed, or lava stands over the
+     * vent. Not saved: each step sets it again.
+     */
+    public boolean freeSurface;
     /** Estimates the style of the current (or last) eruption from what it did. */
     public final EruptionClassifier classifier = new EruptionClassifier();
 
@@ -121,6 +127,7 @@ public final class MagmaSystem {
                 if (columns.missed()) return null;
             }
             if (isImposed) {
+                freeSurface = false;
                 // an imposed-flux boundary: the conduit carries what the user set until the user closes it
                 if (now == null || !(imposed > 0)) {
                     if (erupting) r.ended = true;
@@ -151,6 +158,7 @@ public final class MagmaSystem {
             // hot as the magma)
             Magma magma = feed.magma();
             double surface = free ? VentSurface.freezingFluxM3PerS(in, magma, env) : 0;
+            freeSurface = surface > 0;
             double crust = free && erupting && surface > 0 && crustAgeS > VentSurface.skinAgeS(magma)
                     ? VentSurface.freezingFluxM3PerS(in, magma, env, crustAgeS) : 0;
             if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < freezing || now.drainM3PerS < (erupting ? crust : surface)

@@ -1035,8 +1035,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         /**
          * Magma stands at the vent's opening: at its last step it threw a fountain or effused lava ({@link Key#liquid}). While
          * it does, or lava it fed stands over its columns, it {@code drains}: once it stops, the lava over it runs back in.
+         * It {@code pours} while it is {@code liquid}, and while its conduit erupts lava through a free surface it has not frozen
+         * over ({@code MagmaSystem#freeSurface}), in a waning flow's crusting tail too: its opening no longer kept molten, its
+         * lava still coming out.
          */
-        boolean liquid, drains;
+        boolean liquid, drains, pours;
         /** The world's clock at the vent's last step, and that step's length (s): a vent not stepped for two of them stopped. */
         double fedClockS = Double.NaN, fedDtS;
         /** Cooled dense clots that sank into liquid at the vent, waiting to be reheated through before they merge ({@link Sunk}). */
@@ -1090,7 +1093,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         // magma stands at the opening where the vent throws a fountain, or effuses more than its open surface needs not to crust
         // over (VentSurface, as the conduit ends a waning flow): what falls back onto its columns falls into liquid (owner
         // decision 4 of 2026-12-19). A vent that only bursts (Strombolian) or blasts keeps a floor of debris
-        v.liquid = !sea && (jet > 0 || keepsOpen(c, out));
+        boolean open = keepsOpen(c, out);
+        v.liquid = !sea && (jet > 0 || open);
+        v.pours = jet > 0 || out.lavaKgPerS > 0 && (open || c.system.erupting && c.system.freeSurface);
         // a fountain's pond drains back into its vent once the fountain stops (Swanson et al. 1979)
         if (!sea && jet > 0) v.drains = true;
         int surfaceTop = v.topY;
@@ -2087,14 +2092,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /**
      * A pond drains back into its vent as the vent stops (owner decision 4 of 2026-12-19; Swanson et al. 1979: Mauna Ulu's
      * pools "drained back as the fountains stopped"; Marsh et al. 2024: Kilauea Iki's lake drained back after each episode).
-     * Once the vent no longer throws a fountain nor effuses, or was not stepped for two of its steps, the molten lava standing
+     * Once the vent no longer {@link Vent#pours} (throws a fountain, keeps its opening molten, or effuses in its crusting tail,
+     * which keeps its own lava), or was not stepped for two of its steps, the molten lava standing
      * on its columns runs back in, each step all of it there; the field's own flow brings the rest of the pond to it (flag:
      * the conduit takes all that reaches its opening, and the lava it takes back is not handed to the plumbing's magma).
      */
     private void drainBack(Vent v, StepBudget budget) {
         if (!v.drains || v.aged) return;
         double clockS = world.clockS();
-        boolean stopped = !v.liquid || !(clockS <= v.fedClockS + 2 * v.fedDtS);
+        boolean stopped = !v.pours || !(clockS <= v.fedClockS + 2 * v.fedDtS);
         double standing = 0;
         for (int i = 0; i < v.srcX.length; i++) {
             double m = world.pondM(v.uid, v.name, v.srcX[i], v.srcZ[i]);
@@ -2896,7 +2902,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             o.add("magma", v.magma == null ? JsonNull.INSTANCE : me.alex4386.typhon.core.plumbing.Plumbing.magma(v.magma));
             JsonArray numbers = new JsonArray();
             for (double d : new double[] {v.metresPerBlock, v.areaM2, v.bulkDensity, v.reposeTan, v.clastDensity, v.secondsPerTick, v.heatTransfer,
-                    v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg, v.liquid ? 1 : 0, v.drains ? 1 : 0, v.fedClockS, v.fedDtS})
+                    v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg, v.liquid ? 1 : 0, v.drains ? 1 : 0, v.fedClockS, v.fedDtS,
+                    v.pours ? 1 : 0})
                 numbers.add(number(d));
             o.add("numbers", numbers);
             o.addProperty("apparent", v.apparent);
@@ -3010,7 +3017,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.z = Json.int32(o, "z");
             v.kind = o.get("kind").isJsonNull() ? null : kind(o.get("kind"));
             v.magma = o.get("magma").isJsonNull() ? null : me.alex4386.typhon.core.plumbing.Plumbing.magma(Json.object(o, "magma"));
-            double[] n = numbers(Json.array(o, "numbers"), 15);
+            double[] n = numbers(Json.array(o, "numbers"), 16);
             v.metresPerBlock = n[0];
             v.areaM2 = n[1];
             v.bulkDensity = n[2];
@@ -3026,6 +3033,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.drains = n[12] != 0;
             v.fedClockS = n[13];
             v.fedDtS = n[14];
+            v.pours = n[15] != 0;
             if (!(v.metresPerBlock > 0) || !(v.areaM2 > 0) || !(v.bulkDensity > 0)) throw new IOException("a bomb vent's scale is out of range");
             v.apparent = Json.bool(o, "apparent");
             v.aged = Json.bool(o, "aged");
