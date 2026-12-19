@@ -3481,6 +3481,75 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked` timed out
       waiting for a worker under the full run's load. It passes alone; this step does not touch it.
 
+- Pipe end, second part (owner decisions 11-14 of 2026-12-19, step "pipe-end-2"). The vent's
+  crust now loses less as it ages, and the sprint and the manual hold take the conduit's age.
+  Decision 11 (the time asked counts the fountain only) is not built: it cannot pass
+  `GuidedModeTest` unchanged (below).
+  - Papers. Hon et al. 1994 is still not open (searched again; REQUESTS.md, verify). Its crust
+    line is used as Harris & Rowland 2001 give it, T = ln(t / 145.79 h) / −0.01644 °C (800, 550
+    and 300 °C at 1 s, 1 min and 1 h), checked against Harris et al. 1998 fig. 6 (to 50 h). Both
+    read in full before (notes in typhon-papers). Flynn 1992's lake crusts (80–350 °C under
+    30 min) are cooler than the line.
+  - The crust (decision 12, `VentSurface`, `MagmaSystem.crustAgeS`):
+    - The crust starts where the flow falls below what keeps the uncrusted surface molten, as
+      before. It no longer ends the eruption there.
+    - Its surface follows Hon's line from its start, no hotter than the magma and no colder than
+      the air, and loses ε σ (T_s⁴ − T_a⁴) + h (T_s − T_a).
+    - The vent freezes over once the flow brings less heat than the crust of its age loses.
+    - A crust counts from 1 s, where the line is first quoted (flag). Counted from its start, a
+      flow that stepped down at a tick (the conduit narrows between steps) ended the eruption a
+      millisecond after the crust began, at 60 s ticks but not at 30 s.
+    - A flow back above the uncrusted surface's flux carries the crust off (flag). A new
+      eruption still needs a flow that keeps the surface uncrusted.
+    - The crust's age is saved with the conduit (`crustAgeS`).
+  - The integrator: a sub-step is cut where the flow falls below the crust's freezing flux,
+    found by bisection. While the surface crusts, the onset is no longer cut for: the flow sits
+    just below it, and the cut took sub-steps of 1e-11 s without end (a guided Plinian in
+    `PlumbingTephraTest` hung there).
+  - `Decline`:
+    - Its samples now reach down to where the conduit ends with no free surface (`lowestPa`).
+      `endPa` and `endFlowM3PerS` are still the uncrusted surface's end.
+    - `end(capacity, recharge, crustAge)` walks the samples down with the clock. The crust
+      starts and ends between samples (interpolated). Where the crust ends the flow depends on
+      the capacity, so `capacityFor` bisects it.
+    - `followed` takes the conduit's crust age. Where the recharge holds a young conduit's flow
+      up, it is held until the conduit has cooled and then freezes, as the integrator does.
+      Before, that case was reported as endless.
+    - `extend` and the radius replans size from the crust's age now.
+  - Repeating pipes (decision 13): they keep the steady freezing speed, as built in step
+    pipe-end. The thresholds table row now names the owner's decision.
+  - The conduit's age (decision 14):
+    - `CoarseSprint`'s eruption ends as `Decline.followed` ends a new conduit (`Decline.Follow`,
+      spread over steps like the old end search). Flag: no recharge during the sprint's
+      eruption, which takes no time there.
+    - `ManualHold` gives the time until a natural conduit of its age at that flux would freeze
+      (`freezesInS`). The manual start's note says it ("once its magma has cooled, in about").
+  - Results:
+    - `GuidedModeTest`'s guided Hawaiian pipe (30 s ticks) still ends at about the time asked:
+      7194 s for 2 h, 43,078 s for 12 h. Its fountain stops at 1170 s and 5910 s, and the crust
+      starts at 2430 s and 12,210 s. So the fountain is now about a sixth of the time asked
+      (under half before); the rest is the ooze under the crust.
+    - `ForecastTest.anEruptionEndsInsideItsRange`: its dike is fed by the source's 3 m³/s, just
+      under the uncrusted surface's flux (3.7 m³/s). It now runs under its crust until the
+      conduit has cooled, 1.8e6 s (about 20 days; 160 s before). The forecast gives 1.3e6 to
+      5.0e6 s.
+  - Decision 11, left to the owner. Sizing the fountain to the time asked would make the whole
+    eruption about 6 times longer than asked (the fountain is a sixth of it).
+    `GuidedModeTest.aStartWithAStyleEndsByPhysicsAfterAboutTheTimeAskedFor` checks the whole
+    eruption within 15 % of the time asked, and `extendCountsFromNow` within 20 %. Both would
+    fail, and the step must not change them. To decide: whether those tests should measure the
+    fountain, or the time asked should stay the whole eruption.
+  - Tests: `VentSurfaceTest.aCrustLosesLessAsItAges` (the line's values, the cap at the magma and
+    the air, the freezing flux falling with age).
+    - `:core:test`: 1055 tests, 2 fail. The 18.9° cone (known), and
+      `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked`, which
+      timed out under the full run's load and passes alone. `GuidedModeTest` and `ForecastTest`
+      pass unchanged. `aFissuresRampartsTakeWhatItThrowsWithinTheRun` now passes.
+    - `:core:longTest GuidedFissureTest`: Baugur passes (41.8 along against 8.6 across), and so
+      does the coalescing case. Mauna Ulu still fails: 21.0 against 4.8 (21.5 against 5.1
+      before), and its clots coalesce out to 150 m.
+    - The tick guard, the other long tests and the game tests were not run.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
