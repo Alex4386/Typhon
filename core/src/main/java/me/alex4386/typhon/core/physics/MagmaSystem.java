@@ -29,6 +29,11 @@ public final class MagmaSystem {
     public double eruptionElapsedS;
     /** Dense-rock volume of the current (or last) eruption (m³). */
     public double eruptedM3;
+    /**
+     * How long the vent's free surface has been crusting in the current eruption (s): the time since the flow fell below
+     * what keeps it molten ({@link VentSurface}); 0 while it keeps it molten. The crust loses less as it ages.
+     */
+    public double crustAgeS;
     /** Estimates the style of the current (or last) eruption from what it did. */
     public final EruptionClassifier classifier = new EruptionClassifier();
 
@@ -141,8 +146,14 @@ public final class MagmaSystem {
             double age = feed.ageS() + (dtS - r.left);
             boolean free = !feed.heldOpen();
             double freezing = free ? in.freezingSpeedMPerS(age) : 0;
-            double surface = free ? VentSurface.freezingFluxM3PerS(in, feed.magma(), env) : 0;
-            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < freezing || now.drainM3PerS < surface
+            // the free surface: a new eruption needs a flow that keeps it molten; a running one crusts below that flow, and
+            // freezes over once it brings less heat than the crust of its age loses (past the skin, whose surface is still as
+            // hot as the magma)
+            Magma magma = feed.magma();
+            double surface = free ? VentSurface.freezingFluxM3PerS(in, magma, env) : 0;
+            double crust = free && erupting && surface > 0 && crustAgeS > VentSurface.skinAgeS(magma)
+                    ? VentSurface.freezingFluxM3PerS(in, magma, env, crustAgeS) : 0;
+            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < freezing || now.drainM3PerS < (erupting ? crust : surface)
                     || !erupting && plug == plug && feed.overpressurePa() < plug) {
                 if (erupting) {
                     erupting = false;
@@ -152,9 +163,10 @@ public final class MagmaSystem {
             }
             if (!erupting) {
                 erupting = r.started = true;
-                eruptionElapsedS = eruptedM3 = 0;
+                eruptionElapsedS = eruptedM3 = crustAgeS = 0;
                 classifier.reset();
             }
+            boolean crusting = surface > 0 && now.drainM3PerS < surface;
             // Exact relaxation of the pressure towards the balance with the inflow (stable for any dt), on the
             // drain's local slope: C dp/dt = S - Q(p) with Q linearised at p. Cut where the pressure has changed
             // enough for the conduit to flow differently.
@@ -163,7 +175,7 @@ public final class MagmaSystem {
             double gap = Math.abs(now.drainM3PerS - supply) / conductance, relaxationS = capacity / conductance;
             double allowed = MAX_CHANGE_PER_SUBSTEP * now.drivingPressurePa;
             dt = gap > allowed ? Math.min(r.left, -relaxationS * Math.log(1 - allowed / gap)) : r.left;
-            dt = Math.min(dt, untilEnd(in, feed, now, supply, conductance, relaxationS, age, free, surface));
+            dt = Math.min(dt, untilEnd(in, feed, env, now, supply, conductance, relaxationS, age, free, surface, crusting ? crustAgeS : -1));
             double change = (now.drainM3PerS - supply) / conductance * Math.expm1(-dt / relaxationS);
             double erupted = supply * dt - capacity * change;
             now.scaleRates(erupted / (now.drainM3PerS * dt));
@@ -171,6 +183,8 @@ public final class MagmaSystem {
             feed.withdraw(erupted, now);
             eruptedM3 += erupted;
             eruptionElapsedS += dt;
+            // a flow that keeps the surface molten carries any crust off (flag)
+            crustAgeS = crusting ? crustAgeS + dt : 0;
             r.eruptingS += dt;
             classifier.observe(now, dt);
             vent.add(now, dt / dtS);
@@ -203,6 +217,8 @@ public final class MagmaSystem {
      * <ul>
      * <li>a tenth of the flow ({@link #MAX_FLOW_FALL_PER_SUBSTEP});</li>
      * <li>the free surface's freezing flux ({@link VentSurface}): Q(t) = S + (Q₀ − S) e^(−t/τ) falls to it;</li>
+     * <li>while the surface crusts, the freezing flux of the crust of its age: Q(t) falls below A q(t₀ + t) / (ρ ΔH), found by
+     * bisection (the crust's loss falls too, more slowly than the flow once past its first minutes);</li>
      * <li>the freezing speed, taken as proportional to the flow;</li>
      * <li>the age from which the freezing speed is the steady one ({@link ConduitInput#freezingAgeS}), where the
      * flow is slower than that already;</li>
@@ -213,15 +229,16 @@ public final class MagmaSystem {
      * at a time the step size sets.</li>
      * </ul>
      */
-    private static double untilEnd(ConduitInput in, MagmaFeed feed, VentOutput now, double supply, double conductance, double relaxationS,
-                                   double age, boolean free, double surface) {
+    private static double untilEnd(ConduitInput in, MagmaFeed feed, VentEnvironment env, VentOutput now, double supply, double conductance,
+                                   double relaxationS, double age, boolean free, double surface, double crustAgeS) {
         double q = now.drainM3PerS, until = Double.POSITIVE_INFINITY;
         if (!(q > supply)) return until; // the flow rises or holds: none of the ends comes nearer
         // the line Q is taken on holds for a small fall only: where the flow falls off a steep branch, it lands within that
         // share of where the branch ends, not as far below as the line would carry it
         double fall = MAX_FLOW_FALL_PER_SUBSTEP * q;
         if (fall < q - supply) until = -relaxationS * Math.log(1 - fall / (q - supply));
-        until = Math.min(until, falls(q, supply, surface, relaxationS));
+        // the crust's onset, unless the surface crusts already (the flow then sits within the margin below it)
+        if (crustAgeS < 0) until = Math.min(until, falls(q, supply, surface, relaxationS));
         double steady = in.freezingSpeedMPerS();
         if (free && now.ascentSpeedMPerS > 0) {
             double speed = in.freezingSpeedMPerS(age);
@@ -229,6 +246,7 @@ public final class MagmaSystem {
             else if (now.ascentSpeedMPerS < steady) until = Math.min(until, Math.max(0, in.freezingAgeS() - age) * (1 + CROSSING_MARGIN) + CROSSING_MARGIN);
         }
         Magma m = feed.magma();
+        if (crustAgeS >= 0) until = Math.min(until, crustEnd(in, m, env, q, supply, relaxationS, crustAgeS, until));
         double gap = (q - supply) / conductance, floor = -(in.crustDensityKgPerM3() - m.density()) * Magma.GRAVITY * in.lengthM();
         double over = feed.overpressurePa() - floor;
         // only where the flow has an end above the floor to reach in a few halvings: the free surface's freezing flux, or, in a
@@ -236,6 +254,37 @@ public final class MagmaSystem {
         if ((surface > 0 || !free && supply > 0) && over > 0 && gap > over) until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
         return until;
     }
+
+    /**
+     * When the flow Q(t) = S + (Q₀ − S) e^(−t/τ) of a crusting surface falls below the freezing flux of its crust, then
+     * {@code crustAgeS + t} old (s), searched up to {@code until} (or many relaxation times where that is infinite); infinite
+     * where it does not within it. Not before the skin's age: the crust's surface is as hot as the magma until then.
+     */
+    private static double crustEnd(ConduitInput in, Magma m, VentEnvironment env, double q, double supply, double relaxationS, double crustAgeS,
+                                   double until) {
+        double from = Math.max(0, VentSurface.skinAgeS(m) - crustAgeS) * (1 + CROSSING_MARGIN);
+        double to = Double.isFinite(until) ? until : CRUST_SEARCH_RELAXATIONS * relaxationS;
+        if (!(to > from)) return Double.POSITIVE_INFINITY;
+        if (crustDeficit(in, m, env, q, supply, relaxationS, crustAgeS, from) > 0) return from + CROSSING_MARGIN;
+        if (!(crustDeficit(in, m, env, q, supply, relaxationS, crustAgeS, to) > 0)) return Double.POSITIVE_INFINITY;
+        double lo = from, hi = to;
+        for (int i = 0; i < CRUST_BISECTIONS; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (crustDeficit(in, m, env, q, supply, relaxationS, crustAgeS, mid) > 0) hi = mid;
+            else lo = mid;
+        }
+        return hi * (1 + CROSSING_MARGIN) + CROSSING_MARGIN;
+    }
+
+    /** How much the crust's freezing flux exceeds the flow {@code t} into the sub-step (m³/s); positive: it froze over. */
+    private static double crustDeficit(ConduitInput in, Magma m, VentEnvironment env, double q, double supply, double relaxationS, double crustAgeS,
+                                       double t) {
+        return VentSurface.freezingFluxM3PerS(in, m, env, crustAgeS + t) - (supply + (q - supply) * Math.exp(-t / relaxationS));
+    }
+
+    /** Numerical, not physics: the bisections of a crust's end within a sub-step, and how far it is searched where nothing else bounds the sub-step (relaxation times). */
+    static final int CRUST_BISECTIONS = 60;
+    static final double CRUST_SEARCH_RELAXATIONS = 50;
 
     /** When Q(t) = S + (Q₀ − S) e^(−t/τ) falls a margin below {@code to} (s); infinite where it never does. */
     private static double falls(double q, double supply, double to, double relaxationS) {

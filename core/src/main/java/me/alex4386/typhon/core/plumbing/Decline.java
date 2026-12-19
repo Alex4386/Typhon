@@ -12,9 +12,13 @@ import me.alex4386.typhon.core.physics.VentSurface;
  * conduit integrator runs it: from where it starts down to the pressure at which the conduit can no
  * longer stay open, by the same ends ({@code MagmaSystem}): the flow stops, rises too slowly to keep the
  * conduit molten at the age it has when the eruption ends ({@link ConduitInput#freezingSpeedMPerS(double)}),
- * or brings too little heat to keep its free surface at the vent from crusting over ({@link VentSurface}).
+ * or brings less heat than the crust over its free surface at the vent loses at the crust's age ({@link VentSurface}).
  * Used to size a guided eruption so that physics ends it after about the time asked for: its duration is
  * {@code C ∫ dP / (Q(P) − q)} over that range.
+ *
+ * <p>The crust starts where the flow falls below what keeps the surface molten, and its loss falls as it ages, so where the
+ * crust ends the flow depends on how fast the pressure falls, that is on the capacity and the recharge: {@link #end} walks
+ * the samples down with the clock. The samples reach down to where the conduit would end with no free surface.
  */
 public final class Decline {
     /**
@@ -28,7 +32,12 @@ public final class Decline {
     private final ConduitInput in;
     private final Magma magma;
     private final VentEnvironment env;
-    private final double startPa, endPa, startFlow, endFlow, ageS;
+    private final double startPa, endPa, lowestPa, startFlow, endFlow, ageS, surfaceM3PerS;
+    /**
+     * Where the recharge holds the flow up before an end: when the conduit, held there, freezes (s from the start), once it
+     * has cooled ({@link #followed}); NaN where it is held for good.
+     */
+    private final double heldEndS;
     private final double[] p = new double[SAMPLES], w = new double[SAMPLES], q = new double[SAMPLES];
 
     /**
@@ -56,27 +65,35 @@ public final class Decline {
         this.env = b.env;
         this.startPa = b.startPa;
         this.ageS = b.ageS;
-        this.endPa = b.hi;
+        this.surfaceM3PerS = b.surfaceM3PerS;
+        this.heldEndS = Double.NaN;
+        this.endPa = b.openEnd;
+        this.lowestPa = b.lowest;
         System.arraycopy(b.p, 0, p, 0, SAMPLES);
         System.arraycopy(b.w, 0, w, 0, SAMPLES);
         System.arraycopy(b.q, 0, q, 0, SAMPLES);
         this.startFlow = b.startFlow;
-        this.endFlow = Double.isFinite(b.least) ? b.least : 0;
+        double least = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < SAMPLES; i++) if (w[i] > 0 && p[i] >= endPa) least = Math.min(least, q[i]);
+        this.endFlow = Double.isFinite(least) ? least : 0;
     }
 
     /**
      * A decline worked out a flow at a time ({@link #step}), so that it can be spread over steps within a
-     * budget: the end pressure's bisection, then the samples, then the start's flow. The same numbers as
-     * the constructor's.
+     * budget: the lowest end's bisection (no free surface), the uncrusted surface's end's, then the samples, then the
+     * start's flow. The same numbers as the constructor's.
      */
     public static final class Build {
         private final ConduitInput in;
         private final Magma magma;
         private final VentEnvironment env;
         private final double startPa, ageS, surfaceM3PerS, floorPa;
-        private double lo, hi, x0, dx, least = Double.POSITIVE_INFINITY, startFlow;
+        private double lo, hi, lowest, openEnd, x0, dx, startFlow;
         private final double[] p = new double[SAMPLES], w = new double[SAMPLES], q = new double[SAMPLES];
-        /** -1: the lowest pressure not tried yet; 0..59 the bisection; then the samples; then the start's flow. */
+        /**
+         * -1: the lowest pressure not tried yet; 0..59 the bisection of the end with no free surface; 60: its lowest tried
+         * against the uncrusted surface; 61..120 that bisection; then the samples; then the start's flow.
+         */
         private int at = -1;
         private boolean grid;
         private Decline done;
@@ -107,7 +124,7 @@ public final class Decline {
         }
 
         private Build all() {
-            while (at <= BISECTIONS + SAMPLES) one();
+            while (done == null) one();
             return this;
         }
 
@@ -116,9 +133,11 @@ public final class Decline {
             return done;
         }
 
+        private static final int OPEN = BISECTIONS, SAMPLING = 2 * BISECTIONS + 1;
+
         private void one() {
             if (at == -1) {
-                if (flows(in, magma, env, lo, ageS, surfaceM3PerS)) {
+                if (flows(in, magma, env, lo, ageS, 0)) {
                     hi = lo;
                     at = BISECTIONS;
                 } else {
@@ -126,28 +145,49 @@ public final class Decline {
                 }
                 return;
             }
-            if (at < BISECTIONS) {
+            if (at < OPEN) {
+                double mid = 0.5 * (lo + hi);
+                if (flows(in, magma, env, mid, ageS, 0)) hi = mid;
+                else lo = mid;
+                at++;
+                return;
+            }
+            if (at == OPEN) {
+                // the uncrusted surface's end lies at or above the lowest
+                lowest = hi;
+                lo = lowest;
+                hi = startPa;
+                if (!(surfaceM3PerS > 0) || flows(in, magma, env, lo, ageS, surfaceM3PerS)) {
+                    hi = lo;
+                    at = SAMPLING;
+                } else {
+                    at++;
+                }
+                if (at == SAMPLING) openEnd = hi;
+                return;
+            }
+            if (at < SAMPLING) {
                 double mid = 0.5 * (lo + hi);
                 if (flows(in, magma, env, mid, ageS, surfaceM3PerS)) hi = mid;
                 else lo = mid;
                 at++;
+                if (at == SAMPLING) openEnd = hi;
                 return;
             }
             if (!grid) {
                 grid = true;
                 double top = startPa - floorPa;
-                if (top > 0 && startPa > hi) {
-                    x0 = Math.log(Math.max(hi - floorPa, 1e-12 * top));
+                if (top > 0 && startPa > lowest) {
+                    x0 = Math.log(Math.max(lowest - floorPa, 1e-12 * top));
                     dx = (Math.log(top) - x0) / SAMPLES;
                 }
             }
-            int i = at - BISECTIONS;
+            int i = at - SAMPLING;
             if (i < SAMPLES) {
                 double over = Math.exp(x0 + (i + 0.5) * dx);
                 p[i] = floorPa + over;
                 w[i] = over * dx;
-                q[i] = dx > 0 ? flow(in, magma, env, p[i], ageS, surfaceM3PerS) : 0;
-                if (dx > 0) least = Math.min(least, q[i]);
+                q[i] = dx > 0 ? flow(in, magma, env, p[i], ageS, 0) : 0;
                 at++;
                 return;
             }
@@ -175,12 +215,15 @@ public final class Decline {
         return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS(ageS) && o.drainM3PerS >= surfaceM3PerS;
     }
 
-    /** Dense-rock flux through the conduit at an overpressure (m³/s); 0 where it would not stay open. */
+    /** Dense-rock flux through the conduit at an overpressure (m³/s); 0 where it would not stay open with its surface uncrusted. */
     public double flowM3PerS(double overpressurePa) {
-        return flow(in, magma, env, overpressurePa, ageS, VentSurface.freezingFluxM3PerS(in, magma, env));
+        return flow(in, magma, env, overpressurePa, ageS, surfaceM3PerS);
     }
 
-    /** The decline's samples, from its end up: their overpressure (Pa), the span of pressure each stands for (Pa) and its flux (m³/s). */
+    /**
+     * The decline's samples, from its lowest end up: their overpressure (Pa), the span of pressure each stands for (Pa) and
+     * its flux (m³/s). They reach below {@link #endPa} where a crust can carry the flow further ({@link #end}).
+     */
     public double samplePa(int i) {
         return p[i];
     }
@@ -193,9 +236,14 @@ public final class Decline {
         return q[i];
     }
 
-    /** The overpressure at which the eruption ends (Pa). */
+    /** The overpressure at which the flow can no longer keep the surface uncrusted, or the conduit ends before that (Pa). */
     public double endPa() {
         return endPa;
+    }
+
+    /** The overpressure at which the conduit ends with no free surface (Pa): the samples' lowest edge. */
+    public double lowestPa() {
+        return lowestPa;
     }
 
     public double startPa() {
@@ -207,36 +255,122 @@ public final class Decline {
         return startFlow;
     }
 
-    /** The least flux on the way down (m³/s): a recharge at or above it never lets the eruption end. */
+    /**
+     * The least flux down to {@link #endPa} (m³/s): a recharge at or above it never lets the eruption end, as it holds the
+     * surface uncrusted.
+     */
     public double endFlowM3PerS() {
         return endFlow;
     }
 
     /**
-     * {@code ∫ dP / (Q(P) − q)} from the end pressure to the start (s/(m³/Pa), i.e. duration per
-     * capacity). Infinite when the recharge keeps up with the flow anywhere on the way.
+     * Where and when the decline ends for a capacity, a recharge and the age the vent's crust has at its start.
+     *
+     * @param durationS from the start (s); infinite where the recharge holds the flow up before an end
+     * @param endPa the overpressure it ends at (Pa); NaN where it does not end
+     * @param crusted whether the crust over the free surface ended it
+     * @param lowest the lowest sample reached, or −1 for none
      */
-    public double timePerCapacity(double rechargeM3PerS) {
-        double sum = 0;
-        for (int i = 0; i < SAMPLES; i++) {
+    public record End(double durationS, double endPa, boolean crusted, int lowest) {
+        public boolean endless() {
+            return Double.isInfinite(durationS);
+        }
+    }
+
+    /**
+     * Walks the samples down with the clock t = C ∫ dP / (Q − q). Where the flow falls below the uncrusted surface's
+     * freezing flux a crust starts (interpolated between samples); the decline ends where the flow falls below the freezing
+     * flux of the crust of its age ({@link VentSurface#freezingFluxM3PerS(ConduitInput, Magma, VentEnvironment, double)}),
+     * interpolated between the samples' midpoints, else at the lowest sample. A flow back above the uncrusted surface's flux
+     * carries the crust off, as the integrator does.
+     *
+     * @param crustAgeS the age of the crust at the start (s), 0 for an uncrusted surface
+     */
+    public End end(double capacityM3PerPa, double rechargeM3PerS, double crustAgeS) {
+        double floor = floorPa(in, magma), skin = VentSurface.skinAgeS(magma);
+        double t = 0, onset = crustAgeS > 0 ? -crustAgeS : Double.NaN;
+        boolean crusting = crustAgeS > 0;
+        double prevMid = Double.NaN, prevQ = Double.NaN, prevX = Double.NaN, prevG = Double.NaN;
+        int lowest = -1;
+        for (int i = SAMPLES - 1; i >= 0; i--) {
             if (!(w[i] > 0)) continue;
             double net = q[i] - rechargeM3PerS;
-            if (!(net > 0)) return Double.POSITIVE_INFINITY;
-            sum += w[i] / net;
+            if (!(net > 0)) return heldEndS == heldEndS ? new End(Math.max(t, heldEndS), p[i], false, i) : new End(Double.POSITIVE_INFINITY, Double.NaN, false, i);
+            double dt = capacityM3PerPa * w[i] / net, mid = t + 0.5 * dt, over = p[i] - floor, x = Math.log(over);
+            if (surfaceM3PerS > 0) {
+                if (q[i] >= surfaceM3PerS) {
+                    crusting = false;
+                    prevG = Double.NaN;
+                } else {
+                    if (!crusting) {
+                        crusting = true;
+                        onset = prevQ == prevQ ? prevMid + (prevQ - surfaceM3PerS) / (prevQ - q[i]) * (mid - prevMid) : 0;
+                    }
+                    double age = mid - onset;
+                    if (age > skin) {
+                        double g = VentSurface.freezingFluxM3PerS(in, magma, env, age) - q[i];
+                        if (g > 0) {
+                            if (prevG == prevG) {
+                                double f = -prevG / (g - prevG);
+                                return new End(prevMid + f * (mid - prevMid), floor + Math.exp(prevX + f * (x - prevX)), true, i);
+                            }
+                            // its upper edge: the samples are even in ln(P − P₀), each w = (P − P₀) dx wide
+                            return new End(t, floor + over * Math.exp(0.5 * w[i] / over), true, i);
+                        }
+                        prevG = g;
+                    }
+                }
+            }
+            prevMid = mid;
+            prevQ = q[i];
+            prevX = x;
+            t += dt;
+            lowest = i;
         }
-        return sum;
+        return new End(t, Math.min(startPa, lowestPa), false, lowest);
     }
 
-    /** Duration of the decline (s) for a capacity and a recharge. */
+    /** Duration of the decline (s) for a capacity and a recharge, from an uncrusted surface. */
     public double durationS(double capacityM3PerPa, double rechargeM3PerS) {
-        return capacityM3PerPa * timePerCapacity(rechargeM3PerS);
+        return durationS(capacityM3PerPa, rechargeM3PerS, 0);
     }
 
-    /** The capacity at which the decline lasts {@code durationS} with that recharge (m³/Pa). */
-    public double capacityFor(double durationS, double rechargeM3PerS) {
-        double t = timePerCapacity(rechargeM3PerS);
-        return Double.isFinite(t) && t > 0 ? durationS / t : Double.NaN;
+    /** Duration of the decline (s) for a capacity, a recharge and the age of the vent's crust at the start ({@link #end}). */
+    public double durationS(double capacityM3PerPa, double rechargeM3PerS, double crustAgeS) {
+        return end(capacityM3PerPa, rechargeM3PerS, crustAgeS).durationS();
     }
+
+    /** The capacity at which the decline lasts {@code durationS} with that recharge (m³/Pa), from an uncrusted surface. */
+    public double capacityFor(double durationS, double rechargeM3PerS) {
+        return capacityFor(durationS, rechargeM3PerS, 0);
+    }
+
+    /**
+     * The capacity at which the decline lasts {@code durationS} with that recharge and crust (m³/Pa); NaN where none does.
+     * The duration grows with the capacity (the pressure falls more slowly, and the crust is older where the flow meets
+     * it), so it is bisected: first a capacity that lasts longer, by doubling from the one of the decline with no crust.
+     */
+    public double capacityFor(double durationS, double rechargeM3PerS, double crustAgeS) {
+        if (!(durationS > 0)) return Double.NaN;
+        double unit = durationS(1, rechargeM3PerS, crustAgeS);
+        double hi = Double.isFinite(unit) && unit > 0 ? durationS / unit : 1;
+        int grow = 0;
+        while (durationS(hi, rechargeM3PerS, crustAgeS) < durationS) {
+            if (++grow > CAPACITY_DOUBLINGS) return Double.NaN;
+            hi *= 2;
+        }
+        double lo = 0;
+        for (int i = 0; i < CAPACITY_BISECTIONS; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (durationS(mid, rechargeM3PerS, crustAgeS) < durationS) lo = mid;
+            else hi = mid;
+        }
+        double c = 0.5 * (lo + hi);
+        return c > 0 ? c : Double.NaN;
+    }
+
+    /** Numerical, not physics: the doublings a capacity's bracket may take, and its bisections (to round-off). */
+    private static final int CAPACITY_DOUBLINGS = 200, CAPACITY_BISECTIONS = 64;
 
     /**
      * The recharge at which a feed of that capacity declines for {@code durationS} (m³/s): 0 if it
@@ -244,11 +378,16 @@ public final class Decline {
      * make it last that long (that cannot happen: the duration grows without bound towards it).
      */
     public double rechargeFor(double capacityM3PerPa, double durationS) {
-        if (durationS(capacityM3PerPa, 0) >= durationS) return 0;
+        return rechargeFor(capacityM3PerPa, durationS, 0);
+    }
+
+    /** As {@link #rechargeFor(double, double)}, with the vent's crust that old at the start. */
+    public double rechargeFor(double capacityM3PerPa, double durationS, double crustAgeS) {
+        if (durationS(capacityM3PerPa, 0, crustAgeS) >= durationS) return 0;
         double lo = 0, hi = endFlow;
         for (int i = 0; i < 80; i++) {
             double mid = 0.5 * (lo + hi);
-            if (durationS(capacityM3PerPa, mid) < durationS) lo = mid;
+            if (durationS(capacityM3PerPa, mid, crustAgeS) < durationS) lo = mid;
             else hi = mid;
         }
         return 0.5 * (lo + hi);
@@ -278,52 +417,141 @@ public final class Decline {
      * <li>else it runs on to the free surface's end, if it gets there before that age;</li>
      * <li>else it ends at that age, at the pressure it then has (to within a sample).</li>
      * </ul>
+     * Its {@link #end} is taken with the vent's crust as old as it is now ({@code crustAgeS}).
      */
     public static Decline followed(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageNowS, double capacityM3PerPa,
-                                   double rechargeM3PerS) {
-        double cools = in.freezingAgeS() - ageNowS;
-        Decline steady = new Decline(in, magma, env, startPa);
-        if (!(cools > 0) || steady.durationS(capacityM3PerPa, rechargeM3PerS) >= cools) return steady;
-        Decline young = new Decline(in, magma, env, startPa, ageNowS);
-        if (!(young.durationS(capacityM3PerPa, rechargeM3PerS) > cools)) return young;
+                                   double rechargeM3PerS, double crustAgeS) {
+        Follow f = new Follow(in, magma, env, startPa, ageNowS, capacityM3PerPa, rechargeM3PerS, crustAgeS);
+        while (!f.done()) f.step();
+        return f.decline();
+    }
+
+    /**
+     * {@link #followed} a conduit solve at a time, so that it can be spread over steps within a budget: the steady decline,
+     * then, where the conduit is still young when that one would end, the young one. The same numbers.
+     */
+    public static final class Follow {
+        private final ConduitInput in;
+        private final Magma magma;
+        private final VentEnvironment env;
+        private final double startPa, ageNowS, capacity, recharge, crustAgeS;
+        private final Build steady;
+        private Build young;
+        private Decline done;
+
+        public Follow(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageNowS, double capacityM3PerPa, double rechargeM3PerS,
+                      double crustAgeS) {
+            this.in = in;
+            this.magma = magma;
+            this.env = env;
+            this.startPa = startPa;
+            this.ageNowS = ageNowS;
+            this.capacity = capacityM3PerPa;
+            this.recharge = rechargeM3PerS;
+            this.crustAgeS = crustAgeS;
+            this.steady = new Build(in, magma, env, startPa);
+        }
+
+        /** One conduit solve, or the end's walk. */
+        public void step() {
+            if (done != null) return;
+            if (young == null) {
+                if (steady.done == null) {
+                    steady.one();
+                    return;
+                }
+                double cools = in.freezingAgeS() - ageNowS;
+                Decline s = steady.done;
+                if (!(cools > 0) || s.durationS(capacity, recharge, crustAgeS) >= cools) {
+                    done = s;
+                    return;
+                }
+                young = new Build(in, magma, env, startPa, ageNowS);
+                return;
+            }
+            if (young.done == null) {
+                young.one();
+                return;
+            }
+            done = cut(young.done, in.freezingAgeS() - ageNowS, capacity, recharge, crustAgeS);
+        }
+
+        public boolean done() {
+            return done != null;
+        }
+
+        /** The decline, once {@link #done}. */
+        public Decline decline() {
+            return done;
+        }
+
+        /** Where it ends, once {@link #done}. */
+        public End end() {
+            return done.end(capacity, recharge, crustAgeS);
+        }
+    }
+
+    /**
+     * The young decline, ended at the pressure it has once the conduit has cooled ({@code coolsS} from now), if it gets there.
+     * Where the recharge holds its flow up before then, it is held there until the conduit has cooled, and the steady freezing
+     * speed, whose end lies above (the steady decline ends before the conduit cools), freezes it then: as the integrator.
+     */
+    private static Decline cut(Decline young, double coolsS, double capacityM3PerPa, double rechargeM3PerS, double crustAgeS) {
+        if (!(young.durationS(capacityM3PerPa, rechargeM3PerS, crustAgeS) > coolsS)) return young;
         // from the top down to where the young decline has run for as long as the conduit takes to cool
         double t = 0;
         for (int i = SAMPLES - 1; i >= 0; i--) {
             if (!(young.w[i] > 0)) continue;
             double net = young.q[i] - rechargeM3PerS;
-            if (!(net > 0)) break; // the recharge holds it up there (flag: it would freeze once the conduit has cooled)
+            double over = young.p[i] - floorPa(young.in, young.magma);
+            if (!(net > 0)) return new Decline(young, young.p[i], coolsS); // the recharge holds it up there until it has cooled
             t += capacityM3PerPa * young.w[i] / net;
-            if (t >= cools) {
+            if (t >= coolsS) {
                 // the sample's lower edge: the samples are even in ln(P − P₀), each w = (P − P₀) dx wide
-                double over = young.p[i] - floorPa(in, magma);
-                return new Decline(young, young.p[i] - over * -Math.expm1(-0.5 * young.w[i] / over));
+                return new Decline(young, young.p[i] - over * -Math.expm1(-0.5 * young.w[i] / over), Double.NaN);
             }
         }
         return young;
     }
 
-    /** This decline ended at {@code endPa} instead: the samples below it dropped. */
-    private Decline(Decline d, double endPa) {
+    /** This decline ended at {@code endPa} instead: the samples below it dropped; {@code heldEndS} as {@link #heldEndS}. */
+    private Decline(Decline d, double endPa, double heldEndS) {
+        this.heldEndS = heldEndS;
         this.in = d.in;
         this.magma = d.magma;
         this.env = d.env;
         this.startPa = d.startPa;
         this.ageS = d.ageS;
+        this.surfaceM3PerS = d.surfaceM3PerS;
+        this.lowestPa = Math.max(d.lowestPa, endPa);
         this.endPa = Math.max(d.endPa, endPa);
         double least = Double.POSITIVE_INFINITY;
         for (int i = 0; i < SAMPLES; i++) {
             p[i] = d.p[i];
             q[i] = d.q[i];
-            w[i] = d.p[i] >= this.endPa ? d.w[i] : 0;
-            if (w[i] > 0) least = Math.min(least, q[i]);
+            w[i] = d.p[i] >= this.lowestPa ? d.w[i] : 0;
+            if (w[i] > 0 && p[i] >= this.endPa) least = Math.min(least, q[i]);
         }
         this.startFlow = d.startFlow;
         this.endFlow = Double.isFinite(least) ? least : 0;
     }
 
-    /** The lowest overpressure at which the conduit still flows and stays open, below {@code startPa}, at that age. */
+    /**
+     * The lowest overpressure at which the conduit still flows and stays open, below {@code startPa}, at that age, with its
+     * free surface uncrusted.
+     */
     static double endPressure(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS) {
         EndSearch search = new EndSearch(in, magma, env, startPa, ageAtEndS);
+        while (!search.done()) search.step();
+        return search.endPa();
+    }
+
+    /**
+     * The lowest overpressure at which the conduit still flows and stays open, below {@code startPa}, at that age, under a
+     * crust: with no end from its free surface (the decline's {@link #lowestPa}).
+     */
+    static double lowestPressure(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS) {
+        EndSearch search = new EndSearch(in, magma, env, startPa, ageAtEndS, false);
         while (!search.done()) search.step();
         return search.endPa();
     }
@@ -341,17 +569,17 @@ public final class Decline {
         /** -1: the lowest pressure not tried yet; 0..BISECTIONS - 1 the bisection; BISECTIONS done. */
         private int at = -1;
 
-        /** At the steady freezing speed: a conduit that has held magma for long. */
-        EndSearch(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
-            this(in, magma, env, startPa, Double.POSITIVE_INFINITY);
+        EndSearch(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS) {
+            this(in, magma, env, startPa, ageAtEndS, true);
         }
 
-        EndSearch(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS) {
+        /** @param surface whether the uncrusted free surface ends it */
+        EndSearch(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS, boolean surface) {
             this.in = in;
             this.magma = magma;
             this.env = env;
             this.ageS = ageAtEndS;
-            this.surfaceM3PerS = VentSurface.freezingFluxM3PerS(in, magma, env);
+            this.surfaceM3PerS = surface ? VentSurface.freezingFluxM3PerS(in, magma, env) : 0;
             this.lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM();
             this.hi = startPa;
         }

@@ -11,7 +11,6 @@ import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.physics.VentSurface;
 import me.alex4386.typhon.core.products.Tephra;
 import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.stress.Seismicity;
@@ -309,8 +308,10 @@ public final class Forecast {
         // the source's supply is its own inflow already (Plumbing sets it each step), as the integrator takes it
         double recharge = f.inflowM3PerS() + (f instanceof Reservoir r ? r.heldSupplyM3PerS : 0);
         // the decline the integrator runs from now, ended as it ends it at the age the conduit then has
-        Decline d = Decline.followed(in, magma, env, start, c.ageS(), capacity, recharge);
-        double end = Math.min(start, d.endPa());
+        double crustAge = c.system.crustAgeS;
+        Decline d = Decline.followed(in, magma, env, start, c.ageS(), capacity, recharge, crustAge);
+        Decline.End ending = d.end(capacity, recharge, crustAge);
+        double end = Math.min(start, ending.endPa());
         // the styles on the way down, at the decline's own samples, from the top: t(P) = C ∫ dP / (Q − q). The flow at every
         // sample; the column (tens of µs a solve) at every STRIDE-th, and between two that differ, bisected to where it changes
         int n = Decline.SAMPLES;
@@ -318,17 +319,17 @@ public final class Forecast {
         int m = 0;
         boolean endless = false;
         double t = 0;
-        for (int i = n - 1; i >= 0; i--) {
+        // down to the sample it ends in (the crust ends it within one), its time the end's
+        for (int i = n - 1; i >= 0 && i >= ending.lowest(); i--) {
             if (!(d.sampleWidthPa(i) > 0)) continue;
             pa[m] = d.samplePa(i);
             double q = d.sampleFlowM3PerS(i) - recharge;
-            if (!(q > 0)) {
-                endless = true;
-                break;
-            }
+            if (!(q > 0)) break; // the recharge holds it up here: for good, or until the conduit has cooled (the end says which)
             t += capacity * d.sampleWidthPa(i) / q;
-            at[m++] = t;
+            at[m++] = Math.min(t, ending.durationS());
         }
+        endless = ending.endless();
+        if (!endless) t = ending.durationS();
         pa = java.util.Arrays.copyOf(pa, m);
         Sampled sampled = new Sampled(in, magma, env, pa);
         VentOutput peak = now;
@@ -380,9 +381,8 @@ public final class Forecast {
             VentOutput below = Conduit.solve(in, magma, end - Math.max(1, 1e-6 * Math.abs(end)), env);
             boolean cooled = c.ageS() + t >= in.freezingAgeS();
             boolean freezes = below.drainM3PerS > 0 && cooled && below.ascentSpeedMPerS < in.freezingSpeedMPerS();
-            boolean crusts = below.drainM3PerS > 0 && below.drainM3PerS < VentSurface.freezingFluxM3PerS(in, magma, env);
-            ends = freezes ? "the conduit freezing: the flow becomes too slow to keep it molten"
-                    : crusts ? "the vent crusting over: the flow brings too little heat to keep its surface molten" : "the pressure being spent";
+            ends = ending.crusted() ? "the vent crusting over: the flow brings less heat than its crust loses"
+                    : freezes ? "the conduit freezing: the flow becomes too slow to keep it molten" : "the pressure being spent";
             if (f instanceof Reservoir r && r.heldSupplyM3PerS > 0 && c.guidedStyle != null) ends += "; the held recharge ends with it";
         }
         if (endless) {

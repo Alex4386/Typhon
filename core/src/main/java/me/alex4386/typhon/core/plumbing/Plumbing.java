@@ -1206,7 +1206,9 @@ public final class Plumbing {
         ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
         double now = c.feed.overpressurePa();
         double age = c.heldAgeS() + durationS; // the conduit's age when the time asked for is up (infinite for an indefinite one)
-        Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now, age)), age);
+        // from now, its vent's crust as old as it is: a crusting vent still runs down to where the crust ends it
+        double crustAge = c.system.crustAgeS;
+        Decline decline = new Decline(in, m, env, Math.max(now, Decline.lowestPressure(in, m, env, now, age)), age);
         if (c.feed instanceof GuidedFeed gf) {
             gf.plannedRadiusM = c.radiusM; // sized again below at the radius of now
             gf.replan = null;
@@ -1227,13 +1229,13 @@ public final class Plumbing {
         } else {
             c.guidedPlugPa = Double.NaN;
             if (c.feed instanceof GuidedFeed solved) {
-                solved.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(durationS, 0));
+                solved.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(durationS, 0, crustAge));
                 recharge = 0;
                 remaining = durationS;
             } else {
                 double capacity = c.feed.capacityM3PerPa();
-                recharge = decline.rechargeFor(capacity, durationS);
-                remaining = decline.durationS(capacity, recharge);
+                recharge = decline.rechargeFor(capacity, durationS, crustAge);
+                remaining = decline.durationS(capacity, recharge, crustAge);
                 if (recharge == 0 && remaining > 1.5 * durationS)
                     note = "the reservoir's pressure needs about " + Durations.text(remaining) + " to fall; it is not drained faster";
             }
@@ -1311,7 +1313,7 @@ public final class Plumbing {
         feed.plannedRadiusM = feed.replanRadiusM;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
         if (!(left > 0)) return;
-        double capacity = decline.capacityFor(left, feed.rechargeM3PerS);
+        double capacity = decline.capacityFor(left, feed.rechargeM3PerS, c.system.crustAgeS);
         if (capacity > 0) feed.capacityM3PerPa = Math.max(1e-6, capacity);
     }
 

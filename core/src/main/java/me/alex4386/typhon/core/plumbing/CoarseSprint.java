@@ -1480,15 +1480,18 @@ final class CoarseSprint {
         // not through: what it would do, for the forecast, on the feed as it stands (the dike's volume given back)
         if (!through) take(source, -volume);
         double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
-        // only the end pressure is needed: its bisection, not the decline's samples. It is a conduit solve a step, so it is
-        // spread over the sprint's steps within their budget (finishEruption); the sprint waits for it.
+        // the end as the live conduit meets it: a new conduit, as old as its eruption (the freezing speed of the age it has at
+        // the end, Decline.followed), its vent crusting as the flow wanes. Its decline is a conduit solve a step, so it is spread
+        // over the sprint's steps within their budget (finishEruption); the sprint waits for it. The eruption takes no time in
+        // the sprint, so no recharge comes in while it runs (flag)
+        double capacity = source ? sourceCapacity : Math.max(1e-6, body.capacityM3PerPa());
         eruption = new Eruption(source, magma, volume, breadth, baseM, base, tipLayer, in, env, ventY, radius, start,
-                new Decline.EndSearch(in, magma, env, start));
+                new Decline.Follow(in, magma, env, start, 0, capacity, 0, 0));
     }
 
     /** An eruption whose end pressure is being bisected ({@link #erupt}, {@link #finishEruption}). */
     private record Eruption(boolean source, Magma magma, double volume, double breadth, double baseM, int base, int tipLayer, ConduitInput in,
-                            VentEnvironment env, int ventY, double radius, double startPa, Decline.EndSearch search) {}
+                            VentEnvironment env, int ventY, double radius, double startPa, Decline.Follow search) {}
 
     /**
      * Work units of one conduit solve, about its cost in microseconds (numerical: a guess, as {@link StepBudget#work} asks; the
@@ -1513,7 +1516,8 @@ final class CoarseSprint {
         eruption = null;
         boolean source = e.source();
         Magma magma = e.magma();
-        double start = e.startPa(), end = Math.min(start, e.search().endPa());
+        Decline.End ended = e.search().end();
+        double start = e.startPa(), end = Math.min(start, ended.endless() ? e.search().decline().lowestPa() : ended.endPa());
         if (!through) {
             nextConduit = e.in();
             nextMagma = magma;

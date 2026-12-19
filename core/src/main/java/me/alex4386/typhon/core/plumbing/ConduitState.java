@@ -748,6 +748,7 @@ public final class ConduitState implements MagmaFeed {
         o.addProperty("erupting", system.erupting);
         o.addProperty("eruptionElapsedS", system.eruptionElapsedS);
         o.addProperty("eruptionM3", system.eruptedM3);
+        o.addProperty("crustAgeS", system.crustAgeS);
         o.addProperty("eruptedM3", eruptedM3);
         JsonObject f = new JsonObject();
         if (manual != null) {
@@ -782,7 +783,7 @@ public final class ConduitState implements MagmaFeed {
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
-            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
+            "held", "erupting", "eruptionElapsedS", "eruptionM3", "crustAgeS", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
             "collapsed"};
 
     void read(JsonObject o) throws IOException {
@@ -801,6 +802,7 @@ public final class ConduitState implements MagmaFeed {
         system.erupting = Json.bool(o, "erupting");
         system.eruptionElapsedS = Json.number(o, "eruptionElapsedS");
         system.eruptedM3 = Json.number(o, "eruptionM3");
+        system.crustAgeS = Json.number(o, "crustAgeS");
         eruptedM3 = Json.number(o, "eruptedM3");
         strikeRad = Json.number(o, "strikeRad");
         com.google.gson.JsonArray rec = Json.array(o, "record");
