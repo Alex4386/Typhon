@@ -42,13 +42,22 @@ fabricApi {
 // A dedicated server is in vanilla-compatibility mode by default. runGameTest runs with the mod's
 // blocks registered (and tests what the mode writes by switching core's writes to the stand-ins);
 // runGameTestVanillaCompat runs the same tests in the mode, where no typhon: block exists.
+//
+// Each run starts from a new world: the tests leave state in their dimensions (the magma of a deleted
+// volcano, tephra still to land, deposits) that the next run's volcanoes would take up. inherit()
+// does not copy the run directory, so the second run gets its own one here, not loom's default "run".
 afterEvaluate {
     val gameTest = loom.runs.getByName("gameTest")
-    loom.runs.create("gameTestVanillaCompat") {
+    val vanillaCompat = loom.runs.create("gameTestVanillaCompat") {
         inherit(gameTest)
+        runDir("build/run/gameTestVanillaCompat")
         vmArg("-Dtyphon.vanillaCompatibility=true")
     }
     gameTest.vmArg("-Dtyphon.vanillaCompatibility=false")
+    for ((task, run) in listOf("runGameTest" to gameTest, "runGameTestVanillaCompat" to vanillaCompat)) {
+        val world = file(run.runDir).resolve("world")
+        tasks.named(task) { doFirst { delete(world) } }
+    }
     tasks.named("runGameTestVanillaCompat") { mustRunAfter("runGameTest") }
     tasks.named("check") { dependsOn("runGameTestVanillaCompat") }
 }
