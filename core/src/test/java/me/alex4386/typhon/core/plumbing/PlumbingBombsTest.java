@@ -245,6 +245,31 @@ class PlumbingBombsTest {
         for (int i = 0; i < ha.length; i++) for (int j = 0; j < ha.length; j++) assertEquals(ha[i][j], hb[i][j], "column " + i + "," + j);
     }
 
+    /**
+     * Heights read once per booking call, and a column's molten and cold shares booked together (owner decision 10 of
+     * 2026-12-19), land the same clots as reading every neighbour on every hop and booking the shares one by one: a
+     * Hawaiian fountain (welded and loose shares on the same columns), and Plinian bombs that roll down their cone.
+     */
+    @Test
+    void bookingByHeightsReadOnceLandsWhatReadingEveryHopDid() {
+        for (Style style : new Style[] {Style.HAWAIIAN, Style.PLINIAN}) {
+            Run a = new Run(rig -> {}), b = new Run(rig -> {});
+            b.bombs.readEveryHop(true);
+            double rate = style == Style.HAWAIIAN ? 3e5 : Double.NaN, hours = style == Style.HAWAIIAN ? 0.5 : 1;
+            a.erupt(style, rate, hours);
+            b.erupt(style, rate, hours);
+            assertTrue(a.bombs.depositedKg > 0 && a.bombs.columnsBooked > 1000, style + " booked: " + a.bombs.columnsBooked);
+            assertEquals(b.bombs.depositedKg, a.bombs.depositedKg, style + " deposited");
+            assertEquals(b.bombs.splashedKg, a.bombs.splashedKg, style + " splashed");
+            assertEquals(b.bombs.weldedKg, a.bombs.weldedKg, style + " welded");
+            assertEquals(b.bombs.columnsBooked, a.bombs.columnsBooked, style + " columns booked");
+            assertEquals(b.ledger.bookedM, a.ledger.bookedM, style + " booked thickness");
+            assertEquals(b.ledger.hotColumns(), a.ledger.hotColumns(), style + " hot columns");
+            double[][] ha = a.heights(), hb = b.heights();
+            for (int i = 0; i < ha.length; i++) for (int j = 0; j < ha.length; j++) assertEquals(hb[i][j], ha[i][j], style + " column " + i + "," + j);
+        }
+    }
+
     @Test
     void aDenseFountainSendsMoreOfItselfToTheLavaThanASparseOne() {
         // the dense fountain piles its clots faster than they freeze through (Head & Wilson 1989) and, where its clots are

@@ -200,6 +200,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             depositedKg += taken;
             underwaterKg += taken;
             raftedKg += taken;
+            forgetHeights();
         }
         return taken;
     }
@@ -1914,6 +1915,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /** Books what a launch has landed: a pass over its pattern at a time, within the budget. */
     private void book(Vent v, int l, double clockS, StepBudget budget) {
+        forgetHeights();
         if (!rolls(v, budget)) return;
         Pass pass = v.pass[l];
         if (pass == null) {
@@ -1987,14 +1989,16 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                         || !v.aged && world.pondM(v.uid, v.name, x, z) > 0);
                 if (liquid && molten > 0 && merge(v, x, z, molten, pass.magma)) molten = 0;
                 if (liquid && cold > 0 && sink(v, pass, x, z, cold, table.coldSizeM(pass.cursor - 1), coldC, silica, clockS)) cold = 0;
-                if (molten > 0) {
-                    // too few piled up here to keep up with their freezing: they weld as spatter.
-                    weldedKg += molten;
+                // too few piled up here to keep up with their freezing: they weld as spatter.
+                if (molten > 0) weldedKg += molten;
+                if (molten > 0 && cold > 0 && !v.aged && !readEveryHop && v.rolls.isEmpty() && dry(v, pass, x, z)) {
+                    depositPair(v, x, z, molten, moltenC, cold, coldC, silica, clockS, budget);
+                } else {
                     // spatter of a sprint's eruption stands no steeper than loose clasts: over the years a pile above its
                     // angle of repose slumps (flag: no strength of welded spatter is modelled)
-                    deposit(v, pass, x, z, molten, moltenC, silica, clockS, v.aged, budget);
+                    if (molten > 0) deposit(v, pass, x, z, molten, moltenC, silica, clockS, v.aged, budget);
+                    if (cold > 0) deposit(v, pass, x, z, cold, coldC, silica, clockS, true, budget);
                 }
-                if (cold > 0) deposit(v, pass, x, z, cold, coldC, silica, clockS, true, budget);
                 pass.bookedKg += kg;
                 columnsBooked++;
             }
@@ -2069,6 +2073,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      */
     private void reheat(Vent v, double clockS, StepBudget budget) {
         if (v.sunk.isEmpty()) return;
+        forgetHeights();
         for (Iterator<Sunk> it = v.sunk.iterator(); it.hasNext(); ) {
             Sunk s = it.next();
             if (s.dueS > clockS) continue;
@@ -2104,6 +2109,30 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** Lava drained back into the vents (m³), since this was made. */
     public double drainedM3;
 
+    /** Whether a pass's landing at a column books whole as the vent's deposits land: no rafts take it and it is dry. */
+    private boolean dry(Vent v, Pass pass, int x, int z) {
+        return !(pass.wet > 0) && !(rafts != null && v.kind == null && world.waterBlocks(x, z) > 0);
+    }
+
+    /**
+     * A column's welded molten share and its loose cold share, booked together (owner decision 10 of 2026-12-19): the
+     * molten share stays where it lands, then the cold share rolls from there, as {@link #deposit} books them one after
+     * the other. The column's surface and region are read once for both. For a live eruption's dry landing with nothing
+     * waiting to roll.
+     */
+    private void depositPair(Vent v, int x, int z, double molten, double moltenC, double cold, double coldC, double silica, double clockS,
+                             StepBudget budget) {
+        double y = world.surfaceY(x, z), kgPerM = v.bulkDensity * v.areaM2;
+        if (!ledger.ready(x, floor(v, y), z)) {
+            // its region is being read: both wait, in the order they would have been booked
+            v.rolls.addLast(new Roll(x, z, molten, molten / kgPerM, moltenC, silica, clockS, false, null));
+            v.rolls.addLast(new Roll(x, z, cold, cold / kgPerM, coldC, silica, clockS, true, null));
+            return;
+        }
+        put(v, x, z, y, molten / kgPerM, moltenC, silica, clockS, molten, null);
+        deposit(v, x, z, cold, coldC, silica, clockS, true, null, budget);
+    }
+
     /**
      * Books a pass's landing at a column by its kinds: its tuff share as tuff, the rest of its wet share as scoria (wet clasts
      * do not oxidise red), the dry rest as the vent's deposits land. A dry pass books it whole, as before.
@@ -2135,6 +2164,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * else scoria; the floor's clots are scoria.
      */
     private void bookSea(Vent v, int i, double clockS, StepBudget budget) {
+        forgetHeights();
         if (!rolls(v, budget)) return;
         Sea s = v.sea[i];
         SeaPass pass = s.pass;
@@ -2185,10 +2215,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     static final class Roll {
         int x, z, hop;
         double kg, th;
-        final double tempC, silica, clockS;
-        final boolean loose;
+        double tempC, silica, clockS;
+        boolean loose;
         /** What it lands as; null: as the vent's deposits do ({@link #put}). */
-        final BlockKind kind;
+        BlockKind kind;
+
+        Roll() {}
 
         Roll(int x, int z, double kg, double th, double tempC, double silica, double clockS, boolean loose) {
             this(x, z, kg, th, tempC, silica, clockS, loose, null);
@@ -2205,7 +2237,30 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.loose = loose;
             this.kind = kind;
         }
+
+        Roll set(int x, int z, double kg, double th, double tempC, double silica, double clockS, boolean loose, BlockKind kind) {
+            this.x = x;
+            this.z = z;
+            this.hop = 0;
+            this.kg = kg;
+            this.th = th;
+            this.tempC = tempC;
+            this.silica = silica;
+            this.clockS = clockS;
+            this.loose = loose;
+            this.kind = kind;
+            return this;
+        }
+
+        Roll copy() {
+            Roll r = new Roll(x, z, kg, th, tempC, silica, clockS, loose, kind);
+            r.hop = hop;
+            return r;
+        }
     }
+
+    /** The deposit being rolled now, reused: one that has to wait goes into the vent's queue as a copy. */
+    private final Roll rolling = new Roll();
 
     /** Rolls a vent's waiting deposits on within the budget; true once none is left. */
     private boolean rolls(Vent v, StepBudget budget) {
@@ -2235,8 +2290,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** {@link #deposit} landing as {@code kind} (null: as the vent's deposits do). */
     private void deposit(Vent v, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, BlockKind kind,
                          StepBudget budget) {
-        Roll r = new Roll(x, z, kg, kg / (v.bulkDensity * v.areaM2), tempC, silica, clockS, loose, kind);
-        if (!v.rolls.isEmpty() || !roll(v, r, budget)) v.rolls.addLast(r);
+        double th = kg / (v.bulkDensity * v.areaM2);
+        if (!v.rolls.isEmpty()) {
+            v.rolls.addLast(new Roll(x, z, kg, th, tempC, silica, clockS, loose, kind));
+            return;
+        }
+        Roll r = rolling.set(x, z, kg, th, tempC, silica, clockS, loose, kind);
+        if (!roll(v, r, budget)) v.rolls.addLast(r.copy());
     }
 
     /**
@@ -2251,14 +2311,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (v.aged && r.hop > 0 && budget.spent()) return false;
             double y = world.surfaceY(r.x, r.z);
             if (!ledger.ready(r.x, floor(v, y), r.z)) return false;
-            double here = heightM(r.x, r.z, y, mpb);
+            double here = height(r.x, r.z, y, mpb);
             if (here != here) break;
             int bx = 0, bz = 0;
             double best = 0, bestRun = 0, bestH = 0;
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
-                    double h = heightM(r.x + dx, r.z + dz, world.surfaceY(r.x + dx, r.z + dz), mpb);
+                    double h = height(r.x + dx, r.z + dz, Double.NaN, mpb);
                     if (h != h) continue;
                     double run = (dx != 0 && dz != 0 ? Math.sqrt(2) : 1) * mpb;
                     double slope = (here + r.th - h) / run;
@@ -2304,6 +2364,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         boolean wet = world.waterBlocks(x, z) > 0;
         BlockKind kind = as != null ? as : v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, v.aged ? v.bookC : tempC, clockS, wet);
+        forgetHeight(x, z);
         if (v.crater != null) {
             LongArrayList held = craterHolds.get(v.crater.longValue());
             if (held != null) {
@@ -2313,6 +2374,74 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
         depositedKg += kg;
         if (wet) underwaterKg += kg;
+    }
+
+    // ---- heights read while booking ----
+
+    /** Columns' heights ({@link #heightM}) by 16 × 16 tiles, each valid while its stamp is {@link #heightStamp}. */
+    private static final class Heights {
+        final double[] m = new double[256];
+        final int[] stamp = new int[256];
+    }
+
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Heights> heights = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+    private long heightsKey = Long.MIN_VALUE;
+    private Heights heightsTile;
+    private int heightStamp = 1;
+    /** Most tiles kept between calls (memory: about 3 kB each); past that they are dropped and made again. */
+    static final int HEIGHT_TILES = 4096;
+    /** For tests: read every column's height again on every hop, and book a column's shares one by one, as before the cache. */
+    private boolean readEveryHop;
+
+    /**
+     * For tests: whether to read every neighbour's height again on every hop and book a column's molten and cold shares one by one
+     * (the order the results must equal), instead of reading each column once per booking call.
+     */
+    public void readEveryHop(boolean on) {
+        readEveryHop = on;
+    }
+
+    /**
+     * A column's height ({@link #heightM}), read once per booking call (owner decision 10 of 2026-12-19): nothing changes a
+     * column's height during one but this field's own bookings, which forget the column they book ({@link #forgetHeight}). Each
+     * call that books starts afresh ({@link #forgetHeights}): between calls the world's blocks, the terrain and the deposit
+     * regions read in may change.
+     *
+     * @param y the column's surface where the caller read it, NaN to read it here
+     */
+    private double height(int x, int z, double y, double mpb) {
+        if (readEveryHop) return heightM(x, z, y == y ? y : world.surfaceY(x, z), mpb);
+        long key = me.alex4386.typhon.core.platform.Keys.column(x >> 4, z >> 4);
+        Heights t = key == heightsKey ? heightsTile : null;
+        if (t == null) {
+            t = heights.get(key);
+            if (t == null) heights.put(key, t = new Heights());
+            heightsKey = key;
+            heightsTile = t;
+        }
+        int i = (x & 15) | (z & 15) << 4;
+        if (t.stamp[i] == heightStamp) return t.m[i];
+        double h = heightM(x, z, y == y ? y : world.surfaceY(x, z), mpb);
+        t.m[i] = h;
+        t.stamp[i] = heightStamp;
+        return h;
+    }
+
+    /** A booking changed a column: its height is read again when next asked. */
+    private void forgetHeight(int x, int z) {
+        long key = me.alex4386.typhon.core.platform.Keys.column(x >> 4, z >> 4);
+        Heights t = key == heightsKey ? heightsTile : heights.get(key);
+        if (t != null) t.stamp[(x & 15) | (z & 15) << 4] = 0;
+    }
+
+    /** Every height is read again: a new call that books, or a change this field cannot place. */
+    private void forgetHeights() {
+        if (++heightStamp == 0 || heights.size() > HEIGHT_TILES) {
+            heights.clear();
+            heightsKey = Long.MIN_VALUE;
+            heightsTile = null;
+            heightStamp = 1;
+        }
     }
 
     /** Height of a column's top (m): the ground, the blocks the ledger owes there and what no block shows yet. */
