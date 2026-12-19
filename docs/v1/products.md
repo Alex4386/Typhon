@@ -7311,6 +7311,78 @@ Step cone-test (2026-12-20): the loose-bomb cone test asks for a Strombolian eru
   4 fail (this one, `ConduitTest`'s dry vent, and the two above). Without the trial only this
   test's file changed.
 
+Step fountain-duration (2026-12-20): the time asked for a guided style counts its fountain only.
+
+- Owner decision 11: the time asked counts the fountain. The owner allowed `GuidedModeTest`'s
+  duration checks to measure the fountain, with the same tolerances.
+- Changed:
+  - `Decline` built for a style finds the pressure below which the steady vent no longer shows
+    it (`styleEndPa`): a bisection over the samples, then over the pressure.
+  - `styleDurationS` is the time down to there. `capacityForStyle`, `styleCapacitySearch` and
+    `rechargeForStyle` size a feed for it.
+  - The guided start, `extend`, the radius replans and the re-solves size for the style's time.
+    Indefinite and repeating eruptions keep their whole decline.
+  - No replan once the time asked is up: there is nothing left to size.
+  - The vent's report says "hawaiian for about ... more".
+- Flag (thresholds table): the style is taken to hold above its end and not below.
+- `GuidedModeTest`: the two duration checks measure the time the vent is Hawaiian. New test
+  `theTimeAskedCountsWhileTheVentShowsTheStyle`. 13 tests pass.
+- The guided Hawaiian of 2 h (30 s ticks): the fountain ends at 7230 s. The vent then oozes until
+  62,582 s, 15.4 h after the fountain:
+  - the flow falls from 1.4 to 0.01 L/s, and the slug bursts from 2 to 0.02 kg/s;
+  - the crust starts 2.3 h after the fountain;
+  - the tail is about 7.7 times the fountain (5 times before this step). It grows with the
+    feed's capacity, as P − P₀ decays with a time constant C dP/dQ.
+
+The tail against the record (Wolfe et al. 1988, Richter et al. 1970, Swanson et al. 1979; their
+endings read, notes in typhon-papers):
+
+- Puu Oo: output was "steady until the terminating moments of the episode, after which no further
+  discharge occurred". The fountain weakened over the last 3 to 10 minutes. Episodes of 23 to 100 h
+  ended the same way.
+- Puu Oo episode 18: minor spattering went on for 55 min, and 3 h after a crusted surface stood near
+  the top of the pipe. Between episodes the column stood "deep in the pipe".
+- Kilauea Iki 1959: the fountain "died almost instantaneously", and backflow into the vent began at
+  once (phases 2, 6, 14).
+- Mauna Ulu 1969: "Fountaining stopped ... no further visible activity"; the pooled lava drained
+  back into the fissure. The vent basin stood several metres low from that drainback.
+- So the record has no ooze after the fountain, and nothing that grows with the episode's length.
+  The model disagrees: its tail is hours long and scales with the feed.
+
+Cause, and the fix not built:
+
+- The fountain ends when the feed's pressure is about 2 kPa above P₀, the pressure that holds a
+  bubble-free column to the vent. Below that the flow decays to P₀ without end, and only the crust
+  stops it.
+- `Conduit`'s lumped balance takes the coherent magma bubble-free (flag in `ConduitPressure`).
+  The drift-flux profile of the same flow is lighter by 50 to 110 kPa during the fountain.
+- With that weight in the balance, the fountain would run on below P₀ and stop where the gassy
+  branch ends. The degassed column would then stand some metres under the vent (110 kPa is about
+  4 m of melt): the drainback the record shows, and no tail.
+- Not built: the balance then needs the profile at each solve, solved for the largest root
+  (the bubbles' share depends on the speed). That is 64 profile steps of a 40-step void bisection
+  per pass, over several passes, in every conduit solve, the searches included. Left to the owner,
+  with the cost.
+- Crust and surface loss were checked and are not the cause: the crust only ends the slow decay
+  below the fountain.
+
+Tests (`:core:test`, 1073 tests, 7 fail):
+
+- Known: `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore`, the loose-bomb cone (no Strombolian
+  case at Cerro Negro's rate, step cone-test).
+- New, each runs a guided eruption for exactly the time asked and expects it to end inside it.
+  With the time counting the fountain, the tail runs past the window. They were not changed:
+  - `CampaignTest.aSaveMidCampaignResumes`: the first eruption still wanes after 5000 ticks.
+  - `PlumbingBombsTest.aVentInItsCrustingTailDrainsNothingBack`: no crust within the run.
+  - `PlumbingPdcTest.aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad`: not booked
+    within the run.
+  - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: 2.4e7 of 1.25e8 kg still in
+    the air at the end.
+  - `PlumbingTephraTest.theThinningIsExponentialFromSubPlinianToPlinianRates`: r² 0.87 at 3e8 kg/s.
+- Left to the owner: whether these tests should run on past the time asked, or wait for the tail
+  fix above (with no tail the eruption would end at the fountain's end).
+- The tick guard, the long tests and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
