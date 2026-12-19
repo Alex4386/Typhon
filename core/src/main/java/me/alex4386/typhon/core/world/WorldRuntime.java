@@ -1521,6 +1521,9 @@ public final class WorldRuntime implements AutoCloseable {
         return saving;
     }
 
+    /** Set by {@link #close} for its save. */
+    private boolean closing;
+
     /** The save in pieces under way, or null. */
     private JobHandle<SaveReport> saving;
     /** Its job, which {@link #save} finishes at once. */
@@ -1624,7 +1627,8 @@ public final class WorldRuntime implements AutoCloseable {
                         if (report.failures() > 0)
                             io.log(Level.ERROR, "Typhon could not write " + report.failures() + " file(s) of world \"" + settings.name()
                                     + "\"; the files of the save before are still there");
-                        store.unloadIdle(IDLE_NANOS);
+                        // a world that closes drops every region anyway: looking for the idle ones only held its close up
+                        if (!closing) store.unloadIdle(IDLE_NANOS);
                         heat.afterSave();
                         water.afterSave();
                         gas.afterSave();
@@ -1672,6 +1676,7 @@ public final class WorldRuntime implements AutoCloseable {
             products.air().close();
             view.publish();
         }
+        closing = true;
         save();
         closed = true;
         jobs.clear();

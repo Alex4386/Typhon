@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.store;
 
+import com.google.gson.JsonObject;
+
 import me.alex4386.typhon.core.platform.HostWorld;
 
 import java.io.IOException;
@@ -154,11 +156,12 @@ public final class WorldStore implements AutoCloseable {
         long[] bytes = save.bytes;
         long sequence = save.sequence;
         if (counts[0] + counts[1] + files > 0 || world.dirty() || worldFileFailed.getAndSet(false)) {
-            byte[] json = Json.bytes(world.toJson(sequence));
-            io.write(directory.resolve("world.json"), () -> json, () -> worldFileFailed.set(true));
+            // the tree is taken here and written out as text on the writer, as a volcano's file: its parts are made new by
+            // each save and not changed after, and encoding them took up to 12 ms of the world's thread at a close
+            JsonObject json = world.toJson(sequence);
+            io.write(directory.resolve("world.json"), () -> Json.bytes(json), () -> worldFileFailed.set(true));
             world.saved(sequence);
             files++;
-            bytes[0] += json.length;
         }
         return new SaveReport(world.saveSequence(), counts[0], counts[1], files, bytes[0], System.nanoTime() - save.start,
                 counts[2] + io.takeFailures(directory));
