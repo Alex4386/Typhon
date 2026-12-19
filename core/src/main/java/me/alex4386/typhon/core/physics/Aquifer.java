@@ -12,8 +12,9 @@ import java.util.Arrays;
  * F(L) / L times the sum of K Δh dz over the samples that take water, L their summed length (flag: the shape factor of one
  * cylinder over samples that need not be next to each other).
  *
- * <p>Over the magma's level ({@link ConduitPressure#levelM}) the conduit is open: the water there flows in against the gas's
- * pressure only, and meets the magma at its level.
+ * <p>Over the magma's level ({@link ConduitPressure#levelM}) the water flows in against what stands in the hole: the water there
+ * at the table's head ({@link ConduitHole#porePa}), or the vent's pressure in an open, dry hole. It meets the magma at its
+ * level.
  *
  * <p>An open conduit, its pressure the air's all the way down, takes what {@link #openInflowKgPerS} gives.
  *

@@ -305,7 +305,7 @@ public final class Conduit {
         double drive = overpressurePa + (crust - rho) * g * length;
         double speed = speed(c, shape, eta, rho, drive / length);
         if (speed <= 0) {
-            if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho);
+            if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
             return o;
         }
 
@@ -325,7 +325,7 @@ public final class Conduit {
                     + (crust - light) * g * fragmentationDepth;
             speed = speed(c, shape, eta, rho, drive / viscousLength);
             if (speed <= 0) {
-                if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho);
+                if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
                 return o;
             }
         }
@@ -341,7 +341,7 @@ public final class Conduit {
         ConduitPressure magmaPressure = profile != null || withWater && (aquifer != aquifer || waterDepth > 0 || aquifer > 0)
                 ? ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
                         drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
-                        gas(c, shape, eta, rho, speed, bubbleRise, coalesced))
+                        gas(c, shape, eta, rho, speed, bubbleRise, coalesced), env.hole())
                 : null;
         if (profile != null) profile[0] = magmaPressure;
 
@@ -746,9 +746,11 @@ public final class Conduit {
 
     /**
      * What the external water meets the magma at ({@link MagmaWater}). The standing water mixes at the hydrostatic pressure
-     * over the vent; the groundwater at the magma's own pressure where it enters ({@code magma}, {@link ConduitPressure}), at the
-     * mean depth of its inflow ({@link VentEnvironment#aquiferDepthM}, else the middle of the conduit). With both, the pressure
-     * is their mean by mass (flag). Without a profile (no conduit to flow through) the vent's.
+     * over the vent, and the weight of the debris over it ({@link ConduitHole}); the groundwater at what confines it where it
+     * meets the magma ({@code magma}, {@link ConduitPressure#confinementPa}): the magma's own pressure where it enters, or at the
+     * magma's level all that stands in the hole over it. At the mean depth of its inflow ({@link VentEnvironment#aquiferDepthM},
+     * else the middle of the conduit). With both, the pressure is their mean by mass (flag). Without a profile (no conduit to
+     * flow through) the vent's.
      * The water is at the air's temperature over the vent (flag: the ground's own temperature is left out); the magma's
      * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or for the share of the magma that
      * mixes with standing water, the water's pressure at the mean height of that mixing, min(d, h_m) / 2 over the vent
@@ -759,9 +761,10 @@ public final class Conduit {
         ConduitConfig c = in.config();
         double depth = env.aquiferDepthM();
         if (!(depth == depth)) depth = in.lengthM() / 2;
-        double ground = magma != null ? magma.pressurePa(Math.clamp(depth, 0, in.lengthM())) : ambientPa;
+        double ground = magma != null ? magma.confinementPa(Math.clamp(depth, 0, in.lengthM())) : ambientPa;
+        double over = magma != null ? magma.confinementPa(0) - magma.pressurePa(0) + ambientPa : ambientPa;
         double total = weirKgPerS + aquiferKgPerS;
-        double pressure = total > 0 ? (weirKgPerS * ambientPa + aquiferKgPerS * ground) / total : env.waterDepthM() > 0 ? ambientPa : ground;
+        double pressure = total > 0 ? (weirKgPerS * over + aquiferKgPerS * ground) / total : env.waterDepthM() > 0 ? over : ground;
         double[] air = new double[5];
         env.air().at(0, air);
         return new MagmaWater.Conditions(m.temperatureK(), c.clastHeatCapacityJPerKgK, air[0], pressure, expandPa);

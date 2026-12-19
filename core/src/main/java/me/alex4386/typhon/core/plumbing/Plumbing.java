@@ -2732,22 +2732,47 @@ public final class Plumbing {
     VentEnvironment environment(ConduitState c, ScaleDomain domain) {
         double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
         me.alex4386.typhon.core.physics.Aquifer ground = null;
+        me.alex4386.typhon.core.physics.ConduitHole hole = null;
         if (aquiferForTests != null) {
             aquifer = Math.max(0, aquiferForTests.applyAsDouble(c));
         } else if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);
             ground = world.water.conduitAquifer(c.ventX, c.ventZ, top, top - c.lengthM);
+            hole = hole(c, top, domain);
         }
         // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
         boolean pipe = c.segments().isEmpty();
         VentEnvironment env = new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
                 pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)))
-                .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN);
+                .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN).withHole(hole);
         if (ground == null) return env;
         me.alex4386.typhon.core.physics.ConduitPressure now = magmaPressure(c, env);
         me.alex4386.typhon.core.physics.Aquifer.Inflow in = now == null ? me.alex4386.typhon.core.physics.Aquifer.Inflow.NONE
                 : ground.inflow(now, c.radiusM, env.air().pressurePa(), config.waterDensityKgPerM3);
         return env.withAquifer(ground, in.kgPerS(), wettedDepth(in.depthM()));
+    }
+
+    /**
+     * What stands in a conduit over its magma's level (products maar-confinement): the groundwater floods it up to the table at
+     * the vent, and where the vent's explosions dug a crater, the debris from the ground at the vent down to the deepest of
+     * them fills it: what fell back into the crater, and the column they brecciated. The debris is taken as tuff, which the
+     * ejecta land as ({@link RockTable}; flag: what stands over the crater's floor is not read by kind). Null where the table
+     * at the vent is not known.
+     *
+     * @param groundM the vent's ground (m): the top of its block
+     */
+    private me.alex4386.typhon.core.physics.ConduitHole hole(ConduitState c, double groundM, ScaleDomain domain) {
+        double head = world.water.headM(c.ventX, c.ventZ);
+        if (!(head == head)) return null;
+        WetBlasts w = wetBlasts.get(c.vent);
+        double top = 0, bottom = 0;
+        if (w != null && (w.crater.depthM > 0 || w.deepestM > 0)) {
+            top = groundM - surfaceM(c.ventX + 0.5, c.ventZ + 0.5, domain);
+            bottom = Math.max(w.crater.depthM, w.deepestM);
+        }
+        return new me.alex4386.typhon.core.physics.ConduitHole(groundM - head, top, bottom,
+                RockTable.density(BlockKind.TUFF), RockTable.porosity(BlockKind.TUFF),
+                config.waterDensityKgPerM3);
     }
 
     /** The magma's pressure down a conduit at its feed's pressure now (one drain solve), or null where it has no magma. */

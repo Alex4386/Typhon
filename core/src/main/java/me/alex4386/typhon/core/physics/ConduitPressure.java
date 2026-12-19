@@ -34,9 +34,10 @@ package me.alex4386.typhon.core.physics;
  * <p>The magma's level, the top of its column, comes from the head balance: the feed holds a column whose weight and wall
  * friction take up its pressure over the vent's. A flowing conduit's lumped balance has that column reach the vent: its
  * level is the vent. A conduit that does not flow holds a static, bubble-free column on its feed; where the feed's head is
- * under the vent, the column's top stands at the depth the head puts it, and over it the conduit is open to the vent's
- * pressure: the gas's (flag: an open conduit, its gas at the vent's pressure). Water that flows in above the level falls to
- * the magma and meets it there ({@link #meetsAtM}).
+ * under the vent, the column's top stands at the depth the head puts it, carrying what stands in the hole over it
+ * ({@link ConduitHole}: water up to the table, debris fallen back). With nothing known there the hole is open to the vent's
+ * pressure. Water that flows in above the level falls to the magma and meets it there ({@link #meetsAtM}), confined by all
+ * that stands over it ({@link #confinementPa}).
  */
 public final class ConduitPressure {
     /**
@@ -47,12 +48,15 @@ public final class ConduitPressure {
 
     private final double[] depthM, pressurePa;
     private final double feedPa, levelM;
+    /** What stands over the level; null: nothing, the vent's pressure (an open, dry hole). */
+    private final ConduitHole hole;
 
-    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa, double levelM) {
+    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa, double levelM, ConduitHole hole) {
         this.depthM = depthM;
         this.pressurePa = pressurePa;
         this.feedPa = feedPa;
         this.levelM = levelM;
+        this.hole = hole;
     }
 
     /**
@@ -80,10 +84,12 @@ public final class ConduitPressure {
      * @param rtJPerKg the water vapour's R T
      * @param fragmentationPorosity the gas share at which it fragments
      * @param gas how the gas moves through the melt
+     * @param hole what stands over the vent's own depth (debris over it), for what confines water meeting the magma there; null
+     *        for none
      */
     static ConduitPressure flowing(double ventPa, double feedPa, double lengthM, double fragmentationDepthM, double fragmentationPa,
                                    double frictionPaPerM, double densityKgPerM3, double waterWt, double rtJPerKg, double fragmentationPorosity,
-                                   Gas gas) {
+                                   Gas gas, ConduitHole hole) {
         double g = Magma.GRAVITY, top = Math.clamp(fragmentationDepthM, 0, lengthM);
         double[] d = new double[STEPS + 2], p = new double[STEPS + 2];
         d[0] = 0;
@@ -98,18 +104,42 @@ public final class ConduitPressure {
             d[i + 1] = next;
             p[i + 1] = at + h * gradient(half, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, gas, g);
         }
-        return new ConduitPressure(d, p, feedPa, 0);
+        return new ConduitPressure(d, p, feedPa, 0, hole);
     }
 
+    /** Bisection steps on the level under a loaded hole (numerical): 2^-60 of the conduit's length. */
+    private static final int LEVEL_STEPS = 60;
+
     /**
-     * A conduit that does not flow: its feed holds a bubble-free column up from the base, (P_feed − P_vent) / ρ g high; its
-     * level is the depth of that column's top (0 where the head reaches the vent, the conduit's length where the feed holds
-     * none). Over it the vent's pressure.
+     * A conduit that does not flow: its feed holds a bubble-free column up from the base; its level is the depth of that
+     * column's top (0 where the head reaches the vent, the conduit's length where the feed holds none). The column's top carries
+     * what stands over it ({@link ConduitHole#loadPa}): the level h is where P_feed − ρ g (L − h) = P_vent + load(h). With
+     * nothing over it the column is (P_feed − P_vent) / ρ g high.
+     *
+     * @param hole what stands over the level: water up to the table, debris; null: nothing (an open, dry hole)
      */
-    static ConduitPressure standing(double ventPa, double feedPa, double lengthM, double densityKgPerM3) {
-        double column = Math.max(0, (feedPa - ventPa) / (densityKgPerM3 * Magma.GRAVITY)), level = Math.max(0, lengthM - column);
-        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa, lengthM);
-        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, ventPa, feedPa}, feedPa, level);
+    static ConduitPressure standing(double ventPa, double feedPa, double lengthM, double densityKgPerM3, ConduitHole hole) {
+        double g = Magma.GRAVITY, level;
+        if (hole == null) {
+            double column = Math.max(0, (feedPa - ventPa) / (densityKgPerM3 * g));
+            level = Math.max(0, lengthM - column);
+        } else if (feedPa - densityKgPerM3 * g * lengthM - ventPa - hole.loadPa(0) >= 0) {
+            level = 0;
+        } else if (feedPa - ventPa - hole.loadPa(lengthM) < 0) {
+            level = lengthM;
+        } else {
+            // the excess of the feed's head over the load rises with the depth: the load is lighter than the magma it replaces
+            double lo = 0, hi = lengthM;
+            for (int i = 0; i < LEVEL_STEPS; i++) {
+                double h = 0.5 * (lo + hi);
+                if (feedPa - densityKgPerM3 * g * (lengthM - h) - ventPa - hole.loadPa(h) >= 0) hi = h;
+                else lo = h;
+            }
+            level = hi;
+        }
+        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa, lengthM, hole);
+        double top = ventPa + (hole == null ? 0 : hole.loadPa(level));
+        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, top, feedPa}, feedPa, level, hole);
     }
 
     private static double gradient(double pressurePa, double friction, double density, double waterWt, double rt, double maxPorosity, Gas gas,
@@ -143,8 +173,25 @@ public final class ConduitPressure {
         return 0.5 * (lo + hi);
     }
 
-    /** The magma's pressure at a depth below the vent (Pa). */
+    /**
+     * The pressure the ground's water pushes against at a depth below the vent (Pa): the magma's; over its level the water's in
+     * the hole ({@link ConduitHole#porePa}), at the vent's pressure where none stands there.
+     */
     public double pressurePa(double depth) {
+        if (depth < levelM) return pressurePa[0] + (hole != null ? hole.porePa(Math.max(0, depth)) : 0);
+        return profilePa(depth);
+    }
+
+    /**
+     * What confines water that meets the magma at a depth below the vent (Pa): the magma's pressure; at and over its level the
+     * vent's and all that stands in the hole over that depth ({@link ConduitHole#loadPa}).
+     */
+    public double confinementPa(double depth) {
+        if (depth <= levelM) return pressurePa[0] + (hole != null ? hole.loadPa(Math.max(0, depth)) : 0);
+        return profilePa(depth);
+    }
+
+    private double profilePa(double depth) {
         if (!(depth > 0)) return pressurePa[0];
         int n = depthM.length;
         if (depth >= depthM[n - 1]) return depth > depthM[n - 1] ? feedPa : pressurePa[n - 1];

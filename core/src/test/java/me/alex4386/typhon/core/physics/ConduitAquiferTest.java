@@ -208,4 +208,91 @@ class ConduitAquiferTest {
         double rock = ambient + 2700 * Magma.GRAVITY * q.depthM();
         assertTrue(w.pressurePa() < rock, "under the rock's weight: " + w.pressurePa() + " against " + rock);
     }
+
+    /**
+     * A hole under the water table floods (products maar-confinement): water stands over the magma up to the table, and the
+     * column's top carries it. The level h is where ρ (L − h) + ρw (h − t) = ρc L at the lithostatic feed: deeper than under an
+     * open, dry hole. The water in the hole is at the table's head, so the ground gives none over the level, and the coherent
+     * magma under it holds the rest out. What meets the magma at the level is confined at ρw g (h − t).
+     */
+    @Test
+    void aHoleUnderTheTableFloodsAndItsWaterConfinesTheMixAtTheLevel() {
+        double length = 1000, r = 2, table = 20;
+        Magma m = new Magma(50, 1150, 0.5, 0.05);
+        double rho = m.density(), crust = rho - 100, g = Magma.GRAVITY;
+        ConduitInput in = new ConduitInput(length, r, crust, C);
+        Aquifer ground = ground(table, length, 1e-5);
+        VentEnvironment open = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN);
+        VentEnvironment flooded = open.withHole(ConduitHole.flooded(table, RHO_W));
+        double ambient = C.atmosphericPressurePa;
+
+        ConduitPressure dry = Conduit.pressure(in, m, 0, open), p = Conduit.pressure(in, m, 0, flooded);
+        double level = ((rho - crust) * length - RHO_W * table) / (rho - RHO_W);
+        assertEquals(level, p.levelM(), 1e-9 * level);
+        assertTrue(p.levelM() > dry.levelM(), "the water's weight holds the column lower: " + p.levelM() + " m against " + dry.levelM() + " m");
+        assertEquals(0, Conduit.solve(in, m, 0, flooded).massRateKgPerS, "it does not flow");
+
+        // over the level the hole's water is at the table's head: the ground gives none there
+        for (int i = 0; i < ground.size(); i++) {
+            double d = ground.depthM()[i];
+            if (d >= level) continue;
+            double water = ambient + RHO_W * g * ground.headM()[i];
+            assertEquals(water, p.pressurePa(d), 1e-9 * water, "at " + d + " m");
+        }
+        assertTrue(ground.inflow(p, r, ambient, RHO_W).kgPerS() < 1e-6 * ground.inflow(dry, r, ambient, RHO_W).kgPerS(),
+                "the flooded hole takes no water from the ground over its level, the open one does");
+
+        // what meets the magma at its level is confined by the water over it
+        double confined = ambient + RHO_W * g * (level - table);
+        assertEquals(confined, p.confinementPa(p.levelM()), 1e-9 * confined);
+        VentEnvironment at = flooded.withAquiferDepth(p.levelM());
+        MagmaWater.Conditions w = Conduit.waterConditions(in, m, at, ambient, 0, 1, ambient, p);
+        assertEquals(confined, w.pressurePa(), 1e-9 * confined);
+        MagmaWater.Conditions none = Conduit.waterConditions(in, m, open.withAquiferDepth(dry.levelM()), ambient, 0, 1, ambient, dry);
+        assertEquals(ambient, none.pressurePa(), 1e-9 * ambient, "an open, dry hole: at the vent's pressure");
+
+        // overpressured, it flows: the column reaches the vent and nothing stands over it
+        assertEquals(0, Conduit.pressure(in, m, 1e7, flooded).levelM());
+    }
+
+    /**
+     * Diatreme fill (products maar-confinement): debris over the level stands on the column by its weight, dry over the table
+     * and saturated under it; the water floods the open hole under the debris. The level is where the feed's head takes that
+     * load, and what meets the magma there is confined by all of it. The fill's pores are at the table's head: no inflow over
+     * the level.
+     */
+    @Test
+    void debrisFillingTheHoleConfinesTheMixByItsWeight() {
+        double length = 1000, r = 2, table = 20, fill = 30, dryDensity = 2000, porosity = 0.22;
+        Magma m = new Magma(50, 1150, 0.5, 0.05);
+        double rho = m.density(), crust = rho - 100, g = Magma.GRAVITY;
+        ConduitInput in = new ConduitInput(length, r, crust, C);
+        Aquifer ground = ground(table, length, 1e-5);
+        ConduitHole hole = new ConduitHole(table, 0, fill, dryDensity, porosity, RHO_W);
+        VentEnvironment env = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN).withHole(hole);
+        double ambient = C.atmosphericPressurePa;
+
+        // by hand: the debris dry to the table, saturated under it, then water to the level
+        double debris = dryDensity * g * table + (dryDensity + porosity * RHO_W) * g * (fill - table);
+        assertEquals(debris, hole.loadPa(fill), 1e-9 * debris);
+        ConduitPressure p = Conduit.pressure(in, m, 0, env);
+        double h = p.levelM();
+        assertTrue(h > fill, "the level lies under the debris: " + h + " m");
+        double load = debris + RHO_W * g * (h - fill);
+        assertEquals(load, hole.loadPa(h), 1e-9 * load);
+        double feed = ambient + crust * g * length;
+        assertEquals(feed - rho * g * (length - h), ambient + load, 1e-9 * feed, "the feed's head takes the load over the level");
+        assertTrue(h > Conduit.pressure(in, m, 0, VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN).withHole(ConduitHole.flooded(table, RHO_W))).levelM(),
+                "the debris is heavier than the water it replaces");
+
+        assertEquals(ambient + load, p.confinementPa(h), 1e-9 * feed);
+        assertTrue(ground.inflow(p, r, ambient, RHO_W).kgPerS() < 1e-6, "the fill's pores are at the table's head");
+
+        // debris over the vent confines water meeting a flowing conduit's magma there
+        ConduitHole over = new ConduitHole(table, -5, fill, dryDensity, porosity, RHO_W);
+        ConduitPressure flowing = Conduit.pressure(in, m, 1e7, VentEnvironment.DRY.withHole(over));
+        assertEquals(0, flowing.levelM());
+        assertEquals(ambient + dryDensity * g * 5, flowing.confinementPa(0), 1e-9 * ambient);
+        assertEquals(ambient, flowing.pressurePa(0), 1e-9 * ambient);
+    }
 }

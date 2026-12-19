@@ -17,14 +17,21 @@ import java.util.Arrays;
  *        level of the depression the vent lies in (products P15b), the weir's head; NaN: the depth over the vent
  * @param aquifer the saturated ground the conduit crosses, from which the inflow at the conduit's own pressure is worked out
  *        ({@link Aquifer}); null: the inflow is {@code aquiferInflowKgPerS} whatever the pressure
+ * @param hole what stands in the conduit over its magma's level: water up to the table, debris fallen back
+ *        ({@link ConduitHole}); null: nothing, an open, dry hole at the vent's pressure
  */
 public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
-                              double aquiferDepthM, double rimHeadM, Aquifer aquifer) {
+                              double aquiferDepthM, double rimHeadM, Aquifer aquifer, ConduitHole hole) {
     /** A dry vent at the datum under standard calm air. */
     public static final VentEnvironment DRY = new VentEnvironment(0, 0, Column.Air.STANDARD);
 
     public VentEnvironment {
         if (air == null) air = Column.Air.STANDARD;
+    }
+
+    public VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
+                           double aquiferDepthM, double rimHeadM, Aquifer aquifer) {
+        this(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, null);
     }
 
     public VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
@@ -60,22 +67,27 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
 
     /** These surroundings with another aquifer inflow, whatever the conduit's pressure: the ground's samples are dropped. */
     public VentEnvironment withAquifer(double aquiferInflowKgPerS) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, null);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, null, hole);
     }
 
     /** These surroundings with the ground the conduit crosses, and the inflow and its depth at the conduit's present pressure. */
     public VentEnvironment withAquifer(Aquifer aquifer, double inflowKgPerS, double depthM) {
-        return new VentEnvironment(waterDepthM, inflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer);
+        return new VentEnvironment(waterDepthM, inflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole);
     }
 
     /** These surroundings with the groundwater meeting the magma {@code depthM} below the vent. */
     public VentEnvironment withAquiferDepth(double depthM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole);
+    }
+
+    /** These surroundings with what stands in the conduit over its magma's level ({@link #hole}). */
+    public VentEnvironment withHole(ConduitHole hole) {
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole);
     }
 
     /** These surroundings with the standing water's head over the rim it runs over ({@link #rimHeadM}). */
     public VentEnvironment withRimHead(double headM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, headM, aquifer);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, headM, aquifer, hole);
     }
 
     /** The head the standing water runs into the vent under (m): over the rim where one is known, else the depth over the vent. */
@@ -85,7 +97,7 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
 
     /** These surroundings with lava standing over the vent: a pipe's, and each slot's of a fissure (or null). */
     public VentEnvironment withPond(double pondDepthM, double[] slotPondDepthM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole);
     }
 
     /** The lava standing over slot {@code i} of {@code n} (m): its own where one is given a slot, else the pipe's. */
@@ -104,14 +116,14 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
                 && Double.compare(aquiferInflowKgPerS, e.aquiferInflowKgPerS) == 0 && air.equals(e.air)
                 && Double.compare(pondDepthM, e.pondDepthM) == 0 && Arrays.equals(slotPondDepthM, e.slotPondDepthM)
                 && Double.compare(aquiferDepthM, e.aquiferDepthM) == 0 && Double.compare(rimHeadM, e.rimHeadM) == 0
-                && java.util.Objects.equals(aquifer, e.aquifer);
+                && java.util.Objects.equals(aquifer, e.aquifer) && java.util.Objects.equals(hole, e.hole);
     }
 
     @Override
     public int hashCode() {
         return ((Double.hashCode(waterDepthM) * 31 + Double.hashCode(aquiferInflowKgPerS)) * 31 + air.hashCode()) * 31
                 + Double.hashCode(pondDepthM) * 17 + Arrays.hashCode(slotPondDepthM) + Double.hashCode(aquiferDepthM) * 13
-                + (rimHeadM == rimHeadM ? Double.hashCode(rimHeadM) * 7 : 0) + java.util.Objects.hashCode(aquifer) * 3;
+                + (rimHeadM == rimHeadM ? Double.hashCode(rimHeadM) * 7 : 0) + java.util.Objects.hashCode(aquifer) * 3 + java.util.Objects.hashCode(hole);
     }
 
     @Override
@@ -119,6 +131,6 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
         return "VentEnvironment[water " + waterDepthM + " m, aquifer " + aquiferInflowKgPerS + " kg/s, pond " + pondDepthM + " m"
                 + (slotPondDepthM != null ? " " + Arrays.toString(slotPondDepthM) : "")
                 + (aquiferDepthM == aquiferDepthM ? ", aquifer at " + aquiferDepthM + " m" : "")
-                + (rimHeadM == rimHeadM ? ", over the rim " + rimHeadM + " m" : "") + (aquifer != null ? ", " + aquifer : "") + "]";
+                + (rimHeadM == rimHeadM ? ", over the rim " + rimHeadM + " m" : "") + (aquifer != null ? ", " + aquifer : "") + (hole != null ? ", " + hole : "") + "]";
     }
 }
