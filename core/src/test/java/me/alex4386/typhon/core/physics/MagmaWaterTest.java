@@ -36,6 +36,29 @@ class MagmaWaterTest {
         assertEquals(0.584149488e3, Iapws97.saturationTemperatureK(10e6), 1e-6);
     }
 
+    /**
+     * A peak asked for has those of the pressures a few quanta either side solved on a thread of their own; each is the peak
+     * a search on the spot gives, to the bit.
+     */
+    @Test
+    void thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked() throws InterruptedException {
+        // a magma temperature no other test asks for, so that nothing is cached for it yet
+        MagmaWater.Conditions at = new MagmaWater.Conditions(1377, CM, 290, 1.3e6, AIR).quantised();
+        MagmaWater.peak(at);
+        double step = Math.log(at.pressurePa()) * 100;
+        for (int d = -MagmaWater.AHEAD; d <= MagmaWater.AHEAD; d++) {
+            if (d == 0) continue;
+            MagmaWater.Conditions n = new MagmaWater.Conditions(1377, CM, 290, Math.exp((step + d) / 100), AIR).quantised();
+            MagmaWater.Peak ahead = null;
+            for (long end = System.nanoTime() + 30_000_000_000L; ahead == null && System.nanoTime() < end; ) {
+                ahead = MagmaWater.cached(n);
+                if (ahead == null) Thread.sleep(5);
+            }
+            assertNotNull(ahead, "the peak " + d + " quanta away is solved ahead");
+            assertEquals(MagmaWater.search(n), ahead, "and is the one a search gives");
+        }
+    }
+
     private static void check(boolean liquid, double p, double t, double v, double hKj, double uKj, double sKj, double cpKj) {
         double[] o = new double[5];
         if (liquid) Iapws97.region1(p, t, o);

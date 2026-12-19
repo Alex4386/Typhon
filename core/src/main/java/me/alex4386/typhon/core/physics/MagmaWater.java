@@ -32,6 +32,9 @@ import me.alex4386.typhon.core.field.Iapws97;
  * <p>Cost: a mix is a few tens of IF97 evaluations (microseconds). A peak is about a hundred mixes (a millisecond); peaks are cached on the
  * quantised conditions, with the mix at the peak (water short of the peak mixes there, so a conduit solve below it
  * solves no mix), and the quantised conditions are what is solved, so a result never depends on what was solved before.
+ * A conduit's pressure drifts a step of the quantum at a time as an eruption goes on, and each new step cost the world's
+ * thread a peak: so each peak asked for also has those of the {@value #AHEAD} pressures either side of it solved on a
+ * thread of their own ({@link #ahead}), and found in the cache when the conduit gets there (performance; the same peaks).
  */
 public final class MagmaWater {
     private MagmaWater() {}
@@ -105,58 +108,85 @@ public final class MagmaWater {
 
     /** The mix at water/magma mass ratio {@code ratio} under the quantised conditions. */
     public static Mix mix(double ratio, Conditions at) {
-        Conditions c = at.quantised();
-        double p = c.pressurePa();
-        if (!(ratio > 0) || !(c.magmaK() > c.waterK()) || c.airPa() >= Iapws97.MAX_PRESSURE_PA) return new Mix(0, c.magmaK(), p, 0, 0, c.magmaK());
-        double[] w = new double[5], f = new double[5], g = new double[5];
-        Iapws97.region1(p, c.waterK(), w);
-        double hw = w[Iapws97.H];
-        double cm = c.magmaHeatCapacity(), tm = c.magmaK(), tw = c.waterK();
-        // the grains take their heat with the water: per kg of water, σ c_s (T − T_w)
-        double grains = Math.max(0, c.sedimentPerWater()) * c.sedimentHeatCapacity();
-        // equilibrium: what the water holds at T against what the magma gave down to T, less the grains' share
-        double ts = Iapws97.saturationTemperatureK(p);
-        Iapws97.region1(p, ts, f);
-        Iapws97.region2(p, ts, g);
-        double held = hw + (cm * (tm - ts) - ratio * grains * (ts - tw)) / ratio;
-        double te, x, se, ue;
-        if (tm <= ts || held <= f[Iapws97.H]) {
-            te = solveEnthalpy(true, p, hw, cm, tm, tw, grains, ratio, tw, Math.min(ts, tm), w);
-            x = 0;
-            se = w[Iapws97.S];
-            ue = w[Iapws97.U];
-        } else if (held >= g[Iapws97.H]) {
-            te = solveEnthalpy(false, p, hw, cm, tm, tw, grains, ratio, ts, tm, w);
-            x = 1;
-            se = w[Iapws97.S];
-            ue = w[Iapws97.U];
-        } else {
-            te = ts;
-            x = (held - f[Iapws97.H]) / (g[Iapws97.H] - f[Iapws97.H]);
-            se = f[Iapws97.S] + x * (g[Iapws97.S] - f[Iapws97.S]);
-            ue = f[Iapws97.U] + x * (g[Iapws97.U] - f[Iapws97.U]);
+        return new Water(at).mix(ratio);
+    }
+
+    /**
+     * The water's states that do not depend on the ratio, under one set of quantised conditions: the water as it comes, and
+     * boiling at the pressure it mixes at and at the one it is let out at. A peak's search solves some hundred mixes under the
+     * same conditions; this solves those states once (performance, the same numbers to the bit).
+     */
+    private static final class Water {
+        final Conditions c;
+        final double p, hw, cm, tm, tw, grains, ts, pa, tsa;
+        final double[] f = new double[5], g = new double[5], fa = new double[5], ga = new double[5], w = new double[5];
+        /** No work can be had: no water, magma no hotter than it, or let out at region 3's pressure. */
+        final boolean none;
+
+        Water(Conditions at) {
+            c = at.quantised();
+            p = c.pressurePa();
+            cm = c.magmaHeatCapacity();
+            tm = c.magmaK();
+            tw = c.waterK();
+            none = !(tm > tw) || c.airPa() >= Iapws97.MAX_PRESSURE_PA;
+            if (none) {
+                hw = grains = ts = pa = tsa = 0;
+                return;
+            }
+            Iapws97.region1(p, tw, w);
+            hw = w[Iapws97.H];
+            // the grains take their heat with the water: per kg of water, σ c_s (T − T_w)
+            grains = Math.max(0, c.sedimentPerWater()) * c.sedimentHeatCapacity();
+            ts = Iapws97.saturationTemperatureK(p);
+            Iapws97.region1(p, ts, f);
+            Iapws97.region2(p, ts, g);
+            pa = c.airPa();
+            tsa = Iapws97.saturationTemperatureK(pa);
+            Iapws97.region1(pa, tsa, fa);
+            Iapws97.region2(pa, tsa, ga);
         }
-        // isentropic expansion to the pressure it is let out at
-        double pa = c.airPa(), tsa = Iapws97.saturationTemperatureK(pa);
-        Iapws97.region1(pa, tsa, f);
-        Iapws97.region2(pa, tsa, g);
-        double uf, liquid, tf;
-        if (se >= g[Iapws97.S]) {
-            tf = solveEntropy(false, pa, se, tsa, Math.max(tsa, te), w);
-            uf = w[Iapws97.U];
-            liquid = 0;
-        } else if (se <= f[Iapws97.S]) {
-            tf = solveEntropy(true, pa, se, MIN_WATER_K, tsa, w);
-            uf = w[Iapws97.U];
-            liquid = 1;
-        } else {
-            double xf = (se - f[Iapws97.S]) / (g[Iapws97.S] - f[Iapws97.S]);
-            uf = f[Iapws97.U] + xf * (g[Iapws97.U] - f[Iapws97.U]);
-            liquid = 1 - xf;
-            tf = tsa;
+
+        Mix mix(double ratio) {
+            if (!(ratio > 0) || none) return new Mix(0, tm, p, 0, 0, tm);
+            // equilibrium: what the water holds at T against what the magma gave down to T, less the grains' share
+            double held = hw + (cm * (tm - ts) - ratio * grains * (ts - tw)) / ratio;
+            double te, x, se, ue;
+            if (tm <= ts || held <= f[Iapws97.H]) {
+                te = solveEnthalpy(true, p, hw, cm, tm, tw, grains, ratio, tw, Math.min(ts, tm), w);
+                x = 0;
+                se = w[Iapws97.S];
+                ue = w[Iapws97.U];
+            } else if (held >= g[Iapws97.H]) {
+                te = solveEnthalpy(false, p, hw, cm, tm, tw, grains, ratio, ts, tm, w);
+                x = 1;
+                se = w[Iapws97.S];
+                ue = w[Iapws97.U];
+            } else {
+                te = ts;
+                x = (held - f[Iapws97.H]) / (g[Iapws97.H] - f[Iapws97.H]);
+                se = f[Iapws97.S] + x * (g[Iapws97.S] - f[Iapws97.S]);
+                ue = f[Iapws97.U] + x * (g[Iapws97.U] - f[Iapws97.U]);
+            }
+            // isentropic expansion to the pressure it is let out at
+            double uf, liquid, tf;
+            if (se >= ga[Iapws97.S]) {
+                tf = solveEntropy(false, pa, se, tsa, Math.max(tsa, te), w);
+                uf = w[Iapws97.U];
+                liquid = 0;
+            } else if (se <= fa[Iapws97.S]) {
+                tf = solveEntropy(true, pa, se, MIN_WATER_K, tsa, w);
+                uf = w[Iapws97.U];
+                liquid = 1;
+            } else {
+                double xf = (se - fa[Iapws97.S]) / (ga[Iapws97.S] - fa[Iapws97.S]);
+                uf = fa[Iapws97.U] + xf * (ga[Iapws97.U] - fa[Iapws97.U]);
+                liquid = 1 - xf;
+                tf = tsa;
+            }
+            double conversion = Math.max(0, ratio * (ue - uf) / c.magmaHeatJPerKg());
+            return new Mix(conversion, te, p, x, liquid, tf);
         }
-        double conversion = Math.max(0, ratio * (ue - uf) / c.magmaHeatJPerKg());
-        return new Mix(conversion, te, p, x, liquid, tf);
     }
 
     /**
@@ -168,20 +198,82 @@ public final class MagmaWater {
     public static Peak peak(Conditions at) {
         Conditions c = at.quantised();
         Peak p = PEAKS.get(c);
-        if (p != null) return p;
-        p = searchPeak(c);
-        if (PEAKS.size() >= MAX_CACHED) PEAKS.clear();
-        PEAKS.put(c, p);
+        if (p == null) {
+            p = searchPeak(c);
+            keep(c, p);
+        }
+        ahead(c);
         return p;
     }
 
+    private static void keep(Conditions c, Peak p) {
+        if (PEAKS.size() >= MAX_CACHED) PEAKS.clear();
+        PEAKS.put(c, p);
+    }
+
+    /** Pressure steps (of the 1 % quantum) either side of a peak asked for whose peaks are solved ahead. */
+    static final int AHEAD = 3;
+    /** Peaks waiting to be solved ahead, at most: past it a new one is not queued (performance). */
+    private static final int AHEAD_QUEUED = 64;
+    private static final java.util.Set<Conditions> QUEUED = ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ThreadPoolExecutor SOLVER = new java.util.concurrent.ThreadPoolExecutor(1, 1, 30,
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+                Thread t = new Thread(r, "typhon-magma-water");
+                t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY);
+                return t;
+            });
+
+    static {
+        SOLVER.allowCoreThreadTimeOut(true);
+    }
+
+    /**
+     * The last conditions whose neighbours were queued: asked again (a conduit's solves mostly are, by its two expansions in
+     * turn), nothing is queued. Shared by threads without a lock: a race only queues a peak twice, which is then not solved twice.
+     */
+    private static final Conditions[] AHEAD_OF = new Conditions[4];
+    private static int aheadAt;
+
+    /** Queues the peaks of the pressures {@value #AHEAD} quanta either side of {@code c} that are not cached yet. */
+    private static void ahead(Conditions c) {
+        if (!(c.pressurePa() < Iapws97.MAX_PRESSURE_PA)) return;
+        for (Conditions done : AHEAD_OF) if (c.equals(done)) return;
+        AHEAD_OF[aheadAt++ & AHEAD_OF.length - 1] = c;
+        double step = Math.log(c.pressurePa()) * 100;
+        for (int d = -AHEAD; d <= AHEAD; d++) {
+            if (d == 0) continue;
+            Conditions n = new Conditions(c.magmaK(), c.magmaHeatCapacity(), c.waterK(), Math.exp((step + d) / 100), c.airPa(),
+                    c.sedimentPerWater(), c.sedimentHeatCapacity()).quantised();
+            if (n.equals(c) || PEAKS.containsKey(n) || QUEUED.size() >= AHEAD_QUEUED || !QUEUED.add(n)) continue;
+            SOLVER.execute(() -> {
+                try {
+                    if (!PEAKS.containsKey(n)) keep(n, searchPeak(n));
+                } finally {
+                    QUEUED.remove(n);
+                }
+            });
+        }
+    }
+
+    /** The peak cached for these quantised conditions, or null: for the tests. */
+    static Peak cached(Conditions c) {
+        return PEAKS.get(c);
+    }
+
+    /** A peak searched for now, not cached: for the tests. */
+    static Peak search(Conditions c) {
+        return searchPeak(c.quantised());
+    }
+
     private static Peak searchPeak(Conditions c) {
+        Water water = new Water(c);
         int n = 81;
         double lo = Math.log(MIN_RATIO), hi = Math.log(MAX_RATIO), step = (hi - lo) / (n - 1);
         int best = 0;
         double bestEta = -1;
         for (int i = 0; i < n; i++) {
-            double eta = mix(Math.exp(lo + i * step), c).conversion();
+            double eta = water.mix(Math.exp(lo + i * step)).conversion();
             if (eta > bestEta) {
                 bestEta = eta;
                 best = i;
@@ -190,28 +282,28 @@ public final class MagmaWater {
         double a = lo + Math.max(0, best - 1) * step, b = lo + Math.min(n - 1, best + 1) * step;
         double k = (Math.sqrt(5) - 1) / 2;
         double x1 = b - k * (b - a), x2 = a + k * (b - a);
-        double f1 = mix(Math.exp(x1), c).conversion(), f2 = mix(Math.exp(x2), c).conversion();
+        double f1 = water.mix(Math.exp(x1)).conversion(), f2 = water.mix(Math.exp(x2)).conversion();
         while (b - a > 1e-4) {
             if (f1 < f2) {
                 a = x1;
                 x1 = x2;
                 f1 = f2;
                 x2 = a + k * (b - a);
-                f2 = mix(Math.exp(x2), c).conversion();
+                f2 = water.mix(Math.exp(x2)).conversion();
             } else {
                 b = x2;
                 x2 = x1;
                 f2 = f1;
                 x1 = b - k * (b - a);
-                f1 = mix(Math.exp(x1), c).conversion();
+                f1 = water.mix(Math.exp(x1)).conversion();
             }
         }
         double r = Math.exp((a + b) / 2);
-        Mix atPeak = mix(r, c);
+        Mix atPeak = water.mix(r);
         Peak found = new Peak(r, atPeak.conversion(), atPeak);
         double dry = boilsDry(c);
         if (dry >= MIN_RATIO && dry <= MAX_RATIO) {
-            Mix atDry = mix(dry, c);
+            Mix atDry = water.mix(dry);
             if (atDry.conversion() > found.conversion()) found = new Peak(dry, atDry.conversion(), atDry);
         }
         return found;
