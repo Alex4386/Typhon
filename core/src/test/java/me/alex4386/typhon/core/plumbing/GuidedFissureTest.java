@@ -312,16 +312,21 @@ class GuidedFissureTest {
         Plumbing.GuidedStart start = sparse.erupt(Style.HAWAIIAN, 6e4, 1);
         ConduitState c = start.conduit();
         dense.erupt(Style.HAWAIIAN, 3e5, 1);
-        // the sparse fissure is above Wilson & Head's cooling limit from its own depth, driven by its solved overpressure
-        // and buoyancy, so it fountains, and the lower pile-up rate is what makes its share smaller
+        // the sparse fissure stays molten for the hour it is asked to run, on the criterion the fissure itself is frozen by at
+        // runtime (owner decision 6 of 2026-12-19): its solved rise speed at least the freezing speed of a fissure that
+        // has held magma that long (ConduitInput.freezingSpeedMPerS(ageS)). So it fountains, and the lower pile-up rate
+        // is what makes its share smaller. Wilson & Head's steady limit is printed for comparison: a young fissure's magma
+        // has not yet had the time to cool, and the steady limit does not hold for it
         StyleSolver.StyleSolution solved = assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
         Magma m = solved.magma();
+        double ageS = 3600, ascent = solved.predicted().ascentSpeedMPerS, freezing = sparse.opened.freezingSpeedMPerS(ageS);
         double drive = drivingPressurePa(solved.overpressurePa(), m.density(), c.crustDensityKgPerM3, c.lengthM);
         double limit = coolingLimitPerMetre(m.density(), drive, m.viscosity(m.waterWt()), c.lengthM), perMetre = 6e4 / (LENGTH_BLOCKS * 10);
-        System.out.printf("cooling limit from %.0f m: %.0f kg/s/m (magma %.0f kg/m3 under %.0f kg/m3 crust, %.3g Pa s; overpressure %.3g MPa,"
-                + " driving %.3g MPa)%n", c.lengthM, limit, m.density(), c.crustDensityKgPerM3, m.viscosity(m.waterWt()),
-                solved.overpressurePa() / 1e6, drive / 1e6);
-        assertTrue(perMetre > limit, perMetre + " kg/s/m against the limit " + limit + " from " + c.lengthM + " m");
+        System.out.printf("rise %.3g m/s against the freezing speed %.3g m/s after %.0f s (steady %.3g m/s from %.0f s); Wilson & Head's steady"
+                + " limit %.0f kg/s/m against the case's %.0f (magma %.0f kg/m3 under %.0f kg/m3 crust, %.3g Pa s; overpressure %.3g MPa,"
+                + " driving %.3g MPa)%n", ascent, freezing, ageS, sparse.opened.freezingSpeedMPerS(), sparse.opened.freezingAgeS(), limit, perMetre,
+                m.density(), c.crustDensityKgPerM3, m.viscosity(m.waterWt()), solved.overpressurePa() / 1e6, drive / 1e6);
+        assertTrue(ascent >= freezing, "rise " + ascent + " m/s against the freezing speed " + freezing + " m/s after " + ageS + " s");
         double s = sparse.bombs.splashedKg / (sparse.bombs.splashedKg + sparse.bombs.depositedKg);
         double d = dense.bombs.splashedKg / (dense.bombs.splashedKg + dense.bombs.depositedKg);
         System.out.printf("fissure coalesced: %.0f kg/s/m %.3f, %.0f kg/s/m %.3f%n", 6e4 / (LENGTH_BLOCKS * 10), s, 3e5 / (LENGTH_BLOCKS * 10), d);

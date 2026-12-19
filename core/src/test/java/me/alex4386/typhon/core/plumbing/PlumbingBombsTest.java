@@ -53,6 +53,8 @@ class PlumbingBombsTest {
         TerrainWorld ground;
         /** Columns the vent's effused lava was fed at last step. */
         private final java.util.Set<Long> fed = new java.util.HashSet<>();
+        /** The conduit as the guided start opened it, before the run's walls changed it ({@link #erupt}). */
+        me.alex4386.typhon.core.physics.ConduitInput opened;
 
         Run(Consumer<PlumbingRig> setup) {
             ledger = new DepositLedger(new WorldReads(new TestWorld()), null, new DepositLedger.Context() {
@@ -124,6 +126,8 @@ class PlumbingBombsTest {
             Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, style, null, intensityKgPerS, hours * 3600,
                     magma, keepMagma);
             assertNotNull(start.conduit(), style + " is feasible here: " + start.solution());
+            ConduitState c = start.conduit();
+            opened = new me.alex4386.typhon.core.physics.ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config, c.fissure());
             double dt = 30;
             for (int i = 0; i < hours * 3600 / dt; i++) {
                 rig.tick(dt);
