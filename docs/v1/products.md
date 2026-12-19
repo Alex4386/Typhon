@@ -3433,6 +3433,53 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       engines this step did not touch: `GasField.settle`, `Tephra.Layer.absorb`, `AshRaster.remove`,
       terrain, water, serve and close. Over three runs the stacks moved each time. Reported, not fixed.
     - Not run: the whole `:core:test`, the other tick-guard scenarios, the game tests.
+- Booking (owner decision 10 of 2026-12-19, step "booking"). The rest of the bombs' booking cost
+  left in step "booking-cost". Same physics, same results; only how the work is done changed.
+  - Measured before the step (tick guard, "hawaiian fountain", measured pass, a diagnostic count
+    not committed): 32,300 columns booked. Each column rolled twice (molten, then cold), and the
+    cold share scanned its neighbours about once (32,600 scans, 2.6 µs each, 83 ms). The ledger's
+    bookings took 1.2 µs each (76 ms).
+  - Heights read once (`BombField.height`):
+    - A column's height (ground, owed blocks, residual) is kept for the rest of the booking call,
+      in 16 × 16 tiles, instead of being read again on every hop that has it as a neighbour.
+    - Only this field's own bookings change a height during a call. `put` forgets the column it
+      books, so it is read again. A raft that took clasts forgets all of them.
+    - Each call that books (`book`, `bookSea`, `reheat`) starts afresh: between calls the world's
+      blocks, the terrain and the regions read in may change.
+  - Molten and cold together (`BombField.depositPair`): a live eruption's dry landing reads the
+    column's surface and region once, lays the welded share, then rolls the cold share from there.
+    That is the order `deposit` booked them in. A sprint's eruption (both shares roll), a wet or
+    rafted landing, and a landing behind waiting rolls go the old way.
+  - The rolling deposit is one object reused; one that has to wait is queued as a copy.
+  - Hot list (`DepositLedger`): the `TreeSet` by expiry is replaced by buckets of 1 s of the
+    clock, unordered, with removal by moving the last entry into the gap. A heap holds the bucket
+    keys. Each column's entry is kept and updated when booked again. The map is still emptied and
+    filled in the same order, so `hotKeys` comes out as before.
+  - Flags in the thresholds table (subsurface-design 2.12): the bucket span and the tile cap. Both
+    are performance choices: every expiry is still exact and checked against the clock.
+  - Tests:
+    - `DepositLedgerTest.theExpiryBucketsDropEachColumnAtItsExpiry`: 4000 random bookings and
+      clock steps; each column is listed with its exact expiry until the clock passes it.
+    - `PlumbingBombsTest.bookingByHeightsReadOnceLandsWhatReadingEveryHopDid`: a Hawaiian fountain
+      and Plinian bombs, against `readEveryHop(true)` (the old reads and order). Deposited,
+      splashed, welded, columns, booked thickness, hot columns and every column's height are equal
+      to the bit.
+  - Results, tick guard (measured pass, two runs each):
+    - "hawaiian fountain": 4.65 and 5.14 µs a column (7.27 before), 42,200 and 37,400 columns
+      booked (29,200 before), 13 and 12 passes (11 before). Books close.
+    - "fissure eruption": 3.71 and 3.81 µs a column (5.12 before), 19,600 and 19,500 columns
+      (16,800 before), 15 and 25 passes (4 before). Books close.
+    - Both scenarios' passes finish. Both still fail at times on ticks over the ceiling in other
+      engines: terrain (`Terrain$Round`, up to 10.4 ms), gas (`GasField.settle`), plumbing and
+      `Pdc.step` before the step. Each scenario passed once of the two runs. Not changed here.
+    - Plan and tables still take 415–510 ms of the 1200 ticks; booking 72–196 ms.
+  - `:core:test`: 1054 tests, 3 fail.
+    - The 2 known ones, with the same numbers: the 18.9° cone, and
+      `aFissuresRampartsTakeWhatItThrowsWithinTheRun` (4.07e7 of 1.12e8 kg in the air, 3849 columns).
+      That test gives the bombs work units, not time, and a hop is still one unit, so a faster
+      booking does not reach it.
+    - `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked` timed out
+      waiting for a worker under the full run's load. It passes alone; this step does not touch it.
 
 ### P11: PDC dense layer
 
