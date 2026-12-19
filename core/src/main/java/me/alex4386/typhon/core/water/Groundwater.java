@@ -1323,29 +1323,48 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return face * p.domain.hydrothermalSpeed() * (p.head[a] - p.head[b]) * p.domain.scale.volumeScale();
     }
 
-    /** Most samples of the ground a conduit crosses (numerical, flagged): one a block row, coarser past that many rows. */
+    /** Most samples of the ground a conduit crosses (numerical, flagged): one a block row, graded longer with depth past that many rows. */
     public static final int CONDUIT_SAMPLES = 64;
+    /** Most block rows of one sample whose conductivity is read for its mean (numerical, a cost): each stands for those under it. */
+    static final int CONDUIT_ROWS_READ = 4;
 
     /**
      * The saturated ground a conduit crosses at a column, from {@code topM} (its vent) down to {@code bottomM}: its wetted
-     * length, under the water table, in samples of equal length, one a block row up to {@link #CONDUIT_SAMPLES}. Each holds its
-     * depth under the vent, the conductivity there and the table's head over it ({@link Aquifer}). The conduit's own pressure
-     * decides what flows in. Null where nothing is wetted or the column has no ground yet.
+     * length, under the water table, in samples of whole block rows. Up to {@link #CONDUIT_SAMPLES} rows, one a row; past that
+     * the k-th of n samples ends at (k / n)² of the rows, at least a row each, so that the rows near the table, where the water
+     * meets a shallow magma, are each their own (as {@code ConduitPressure} grades its steps). Each holds its depth under the
+     * vent, the mean conductivity of its rows (the water flows across them side by side into the conduit) and the table's head
+     * over its middle ({@link Aquifer}). The conduit's own pressure decides what flows in. Null where nothing is wetted or the
+     * column has no ground yet.
      */
     public Aquifer conduitAquifer(int x, int z, double topM, double bottomM) {
         ScaleDomain domain = domainOf(x, z);
         if (domain == null) return null;
         double head = headM(x, z), top = Math.min(topM, head), length = top - bottomM;
         if (!(length > 0)) return null;
-        int n = (int) Math.clamp(Math.ceil(length / domain.scale.metresPerBlock()), 1, CONDUIT_SAMPLES);
-        double each = length / n, floor = floorM(domain, x, z);
+        double block = domain.scale.metresPerBlock(), floor = floorM(domain, x, z);
+        int rows = (int) Math.max(1, Math.ceil(length / block)), n = Math.min(rows, CONDUIT_SAMPLES);
         double[] depth = new double[n], len = new double[n], k = new double[n], over = new double[n];
+        int from = 0;
         for (int i = 0; i < n; i++) {
-            double middle = top - (i + 0.5) * each;
+            double share = (double) (i + 1) / n;
+            int to = i == n - 1 ? rows : Math.max(from + 1, Math.min(rows - (n - 1 - i), (int) Math.round(rows * share * share)));
+            double upper = top - from * block, lower = Math.max(bottomM, top - to * block), middle = 0.5 * (upper + lower);
+            // the rows' mean, read at most CONDUIT_ROWS_READ of them evenly over a long sample (numerical: the cost)
+            double sum = 0, weight = 0;
+            int stride = Math.max(1, (to - from + CONDUIT_ROWS_READ - 1) / CONDUIT_ROWS_READ);
+            for (int row = from; row < to; row += stride) {
+                int end = Math.min(to, row + stride);
+                double a = top - row * block, b = Math.max(bottomM, top - end * block);
+                if (!(a > b)) continue;
+                sum += conductivity(x, z, floor - (top - (row + 0.5) * block)) * (a - b);
+                weight += a - b;
+            }
             depth[i] = topM - middle;
-            len[i] = each;
-            k[i] = conductivity(x, z, floor - middle);
+            len[i] = upper - lower;
+            k[i] = weight > 0 ? sum / weight : conductivity(x, z, floor - middle);
             over[i] = head - middle;
+            from = to;
         }
         return new Aquifer(depth, len, k, over);
     }

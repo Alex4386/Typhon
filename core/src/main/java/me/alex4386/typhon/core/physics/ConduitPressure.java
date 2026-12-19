@@ -50,13 +50,19 @@ public final class ConduitPressure {
     private final double feedPa, levelM;
     /** What stands over the level; null: nothing, the vent's pressure (an open, dry hole). */
     private final ConduitHole hole;
+    /**
+     * Whether the water in the hole over the level is drawn down to the vent's pressure ({@link #drawn}): the wet-fill state, whose
+     * mix carries it up. It still confines the mix at the level by its weight.
+     */
+    private final boolean drawn;
 
-    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa, double levelM, ConduitHole hole) {
+    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa, double levelM, ConduitHole hole, boolean drawn) {
         this.depthM = depthM;
         this.pressurePa = pressurePa;
         this.feedPa = feedPa;
         this.levelM = levelM;
         this.hole = hole;
+        this.drawn = drawn;
     }
 
     /**
@@ -104,7 +110,7 @@ public final class ConduitPressure {
             d[i + 1] = next;
             p[i + 1] = at + h * gradient(half, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, gas, g);
         }
-        return new ConduitPressure(d, p, feedPa, 0, hole);
+        return new ConduitPressure(d, p, feedPa, 0, hole, false);
     }
 
     /** Bisection steps on the level under a loaded hole (numerical): 2^-60 of the conduit's length. */
@@ -137,9 +143,27 @@ public final class ConduitPressure {
             }
             level = hi;
         }
-        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa, lengthM, hole);
+        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa, lengthM, hole, false);
         double top = ventPa + (hole == null ? 0 : hole.loadPa(level));
-        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, top, feedPa}, feedPa, level, hole);
+        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, top, feedPa}, feedPa, level, hole, false);
+    }
+
+    /**
+     * This standing column in the wet-fill state ({@link Conduit}): the water over its level is taken up with the mix as fast as
+     * the ground lets it in, so the ground's water flows in as into a hole at the vent's pressure (flag: the mix rising through
+     * the hole is not weighed for it). What stands in the hole still confines the mix at the level ({@link #confinementPa}).
+     */
+    ConduitPressure drawn() {
+        return new ConduitPressure(depthM, pressurePa, feedPa, levelM, hole, true);
+    }
+
+    /**
+     * The feed's pressure at which a column standing in this hole has its top at {@code levelM} below the vent (Pa): the vent's,
+     * what stands in the hole over that depth, and the magma's weight under it. The inverse of {@link #standing}.
+     */
+    static double standingFeedPa(double ventPa, double lengthM, double densityKgPerM3, ConduitHole hole, double levelM) {
+        double h = Math.clamp(levelM, 0, lengthM);
+        return ventPa + (hole == null ? 0 : hole.loadPa(h)) + densityKgPerM3 * Magma.GRAVITY * (lengthM - h);
     }
 
     private static double gradient(double pressurePa, double friction, double density, double waterWt, double rt, double maxPorosity, Gas gas,
@@ -175,10 +199,10 @@ public final class ConduitPressure {
 
     /**
      * The pressure the ground's water pushes against at a depth below the vent (Pa): the magma's; over its level the water's in
-     * the hole ({@link ConduitHole#porePa}), at the vent's pressure where none stands there.
+     * the hole ({@link ConduitHole#porePa}), at the vent's pressure where none stands there or the hole is drawn ({@link #drawn}).
      */
     public double pressurePa(double depth) {
-        if (depth < levelM) return pressurePa[0] + (hole != null ? hole.porePa(Math.max(0, depth)) : 0);
+        if (depth < levelM) return pressurePa[0] + (hole != null && !drawn ? hole.porePa(Math.max(0, depth)) : 0);
         return profilePa(depth);
     }
 

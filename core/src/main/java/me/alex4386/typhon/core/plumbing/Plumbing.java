@@ -2793,7 +2793,8 @@ public final class Plumbing {
      * the vent, and where the vent's explosions dug a crater, the debris from the ground at the vent down to the deepest of
      * them fills it: what fell back into the crater, and the column they brecciated. The debris is taken as tuff, which the
      * ejecta land as ({@link RockTable}; flag: what stands over the crater's floor is not read by kind). Null where the table
-     * at the vent is not known.
+     * at the vent is not known. Flow runs through it (products wet-fill) while the conduit erupts or is held open: the mix carries
+     * its water up; else it is at rest.
      *
      * @param groundM the vent's ground (m): the top of its block
      */
@@ -2808,7 +2809,7 @@ public final class Plumbing {
         }
         return new me.alex4386.typhon.core.physics.ConduitHole(groundM - head, top, bottom,
                 RockTable.density(BlockKind.TUFF), RockTable.porosity(BlockKind.TUFF),
-                config.waterDensityKgPerM3);
+                config.waterDensityKgPerM3, c.heldOpen() || c.system.erupting);
     }
 
     /** The magma's pressure down a conduit at its feed's pressure now (one drain solve), or null where it has no magma. */

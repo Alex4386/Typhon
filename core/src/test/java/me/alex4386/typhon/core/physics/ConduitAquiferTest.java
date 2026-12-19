@@ -295,4 +295,68 @@ class ConduitAquiferTest {
         assertEquals(ambient + dryDensity * g * 5, flowing.confinementPa(0), 1e-9 * ambient);
         assertEquals(ambient, flowing.pressurePa(0), 1e-9 * ambient);
     }
+
+    /**
+     * The wet-fill state (products wet-fill): flow runs through a flooded hole whose magma stands under the table. The water the
+     * ground lets into the hole over the level, drawn to the vent's pressure, breaks up W / R* of magma there, R* the peak ratio
+     * at the water's confinement over the level: that is what flows, all of it broken up and carried up the hole. The same hole
+     * at rest takes no water and nothing flows. A deeper level takes more water and lets more magma through; a column whose top
+     * stands over the table, in the dry part of the hole, lets none.
+     */
+    @Test
+    void magmaRisingIntoTheFloodedHoleIsBrokenUpByTheWaterThere() {
+        double length = 1000, r = 2, table = 20;
+        Magma m = new Magma(50, 1150, 0.5, 0.05);
+        double rho = m.density(), crust = rho - 100, g = Magma.GRAVITY, ambient = C.atmosphericPressurePa;
+        ConduitInput in = new ConduitInput(length, r, crust, C);
+        Aquifer ground = ground(table, length, 1e-5);
+        VentEnvironment rest = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN).withHole(ConduitHole.flooded(table, RHO_W));
+        VentEnvironment drawn = rest.withHole(ConduitHole.flooded(table, RHO_W).withDrawn(true));
+
+        assertEquals(0, Conduit.solve(in, m, 0, rest).massRateKgPerS, "at rest it does not flow");
+        VentOutput o = Conduit.solve(in, m, 0, drawn);
+        ConduitPressure p = Conduit.pressure(in, m, 0, drawn);
+        double level = ((rho - crust) * length - RHO_W * table) / (rho - RHO_W);
+        assertEquals(level, p.levelM(), 1e-9 * level, "the level is the head balance's");
+
+        // the water: what the ground lets in over the level into a hole at the vent's pressure, meeting the magma at the level
+        assertTrue(o.aquiferKgPerS > 0, "the drawn hole takes water from the ground");
+        for (int i = 0; i < ground.size(); i++) {
+            if (ground.depthM()[i] < level) assertEquals(ground.weight(i, null, ambient, RHO_W), ground.weight(i, p, ambient, RHO_W), "an open hole over the level");
+            else assertEquals(0, ground.weight(i, p, ambient, RHO_W), "the magma holds it out under the level");
+        }
+        assertEquals(ground.inflow(p, r, ambient, RHO_W).kgPerS(), o.aquiferKgPerS, 1e-9 * o.aquiferKgPerS);
+        assertEquals(level, ground.inflow(p, r, ambient, RHO_W).depthM(), 1e-9 * level, "it meets the magma at the level");
+
+        // confined by the water standing over the level; the magma it breaks up is W / R* there
+        double confined = ambient + RHO_W * g * (level - table);
+        MagmaWater.Conditions at = new MagmaWater.Conditions(m.temperatureK(), C.clastHeatCapacityJPerKgK, Conduit.waterConditions(in, m,
+                drawn.withAquiferDepth(level), ambient, 0, 1, ambient, p).waterK(), confined, ambient).quantised();
+        MagmaWater.Peak peak = MagmaWater.peak(at);
+        assertTrue(peak.conversion() > 0, "the water does work at " + confined + " Pa");
+        assertEquals(o.aquiferKgPerS / peak.ratio(), o.massRateKgPerS, 1e-9 * o.massRateKgPerS);
+        assertEquals(o.massRateKgPerS, o.wetKgPerS, 1e-9 * o.wetKgPerS, "all of it broken up by the water");
+        assertEquals(o.massRateKgPerS, o.columnKgPerS, 1e-9 * o.columnKgPerS, "and carried up the hole");
+        assertEquals(0, o.lavaKgPerS);
+        assertEquals(0, o.bombKgPerS);
+        assertEquals(peak.mix().pressurePa(), o.steamPressurePa, 1e-9 * o.steamPressurePa);
+        assertEquals(level, o.fragmentationDepthM, 1e-9 * level);
+        assertTrue(o.wetWorkW > 0);
+        assertEquals(o.massRateKgPerS / rho, o.drainM3PerS, 1e-12);
+        assertEquals(o.drainM3PerS, Conduit.drain(in, m, 0, drawn).drainM3PerS, 1e-12, "the drain is the same");
+
+        // a lower feed: a deeper level, more water, more magma through
+        double lower = -(rho - RHO_W) * g * 100;
+        VentOutput deeper = Conduit.solve(in, m, lower, drawn);
+        assertEquals(level + 100, Conduit.pressure(in, m, lower, drawn).levelM(), 1e-6);
+        assertTrue(deeper.aquiferKgPerS > o.aquiferKgPerS && deeper.massRateKgPerS > o.massRateKgPerS,
+                "deeper: " + deeper.massRateKgPerS + " kg/s against " + o.massRateKgPerS);
+
+        // the column's top over the table stands in the dry part of the hole: nothing meets it
+        double over = Conduit.standingOverpressurePa(in, m, drawn, table / 2);
+        assertEquals(table / 2, Conduit.pressure(in, m, over, drawn).levelM(), 1e-6);
+        assertEquals(0, Conduit.solve(in, m, over, drawn).massRateKgPerS, "a dry top: nothing flows");
+        assertEquals(table, Conduit.wetTopM(in, drawn));
+        assertTrue(Double.isNaN(Conduit.wetTopM(in, rest)), "at rest the hole has no wet-fill state");
+    }
 }

@@ -44,7 +44,8 @@ public final class Conduit {
     /**
      * The conduit's drain alone: {@link VentOutput#drainM3PerS}, {@link VentOutput#massRateKgPerS},
      * {@link VentOutput#ascentSpeedMPerS} and {@link VentOutput#drivingPressurePa} as {@link #flow} gives them, without what
-     * external water does at the vent (its mix with the magma, the jet through standing water), which changes none of them.
+     * external water does at the vent (its mix with the magma, the jet through standing water), which changes none of them. A
+     * column in the wet-fill state ({@link #wetFill}) drains what its water breaks up: that is worked out here too.
      * The other rates are not {@link #flow}'s. For searches over the pressure that ask only whether and how much it drains.
      */
     public static VentOutput drain(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
@@ -59,6 +60,29 @@ public final class Conduit {
         ConduitPressure[] profile = new ConduitPressure[1];
         flow(in, m, overpressurePa, env, false, profile);
         return profile[0];
+    }
+
+    /**
+     * The depth under the vent from which water stands in the conduit's hole (m; {@link ConduitHole#waterFromM}): a column whose
+     * top stands deeper is in the wet-fill state ({@link #wetFill}). NaN where no water stands in it, none within the conduit, or
+     * the hole is at rest.
+     */
+    public static double wetTopM(ConduitInput in, VentEnvironment env) {
+        ConduitHole hole = env.hole();
+        if (hole == null || !hole.wet() || !hole.drawn()) return Double.NaN;
+        double top = hole.waterFromM();
+        return top < in.lengthM() ? top : Double.NaN;
+    }
+
+    /**
+     * The overpressure at which the conduit's column stands with its top {@code levelM} under the vent (Pa): the feed holds the
+     * magma's weight under that depth, what stands in the hole over it, and the vent's pressure ({@link ConduitPressure#standing}).
+     * A pipe's; a fissure's slots stand alike.
+     */
+    public static double standingOverpressurePa(ConduitInput in, Magma m, VentEnvironment env, double levelM) {
+        double g = Magma.GRAVITY, length = in.lengthM();
+        double ambient = env.air().pressurePa() + in.config().waterDensityKgPerM3 * g * Math.max(0, env.waterDepthM());
+        return ConduitPressure.standingFeedPa(ambient, length, m.density(), env.hole(), levelM) - ambient - in.crustDensityKgPerM3() * g * length;
     }
 
     private static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, boolean withWater) {
@@ -315,10 +339,7 @@ public final class Conduit {
         // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
         double drive = overpressurePa + (crust - rho) * g * length;
         double speed = speed(c, shape, eta, rho, drive / length);
-        if (speed <= 0) {
-            if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
-            return o;
-        }
+        if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
         // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
@@ -349,10 +370,7 @@ public final class Conduit {
                 drive = overpressurePa + (crust - rho) * g * viscousLength
                         + (crust - light) * g * fragmentationDepth;
                 speed = speed(c, shape, eta, rho, drive / viscousLength);
-                if (speed <= 0) {
-                    if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho, env.hole());
-                    return o;
-                }
+                if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
             }
             if (!(drainbackKgPerS > 0) || !fragmented || pass >= DRAINBACK_PASSES) break;
             double erupting = rho * area * speed * (1 - bubbleRise / (bubbleRise + speed) * coalesced);
@@ -592,26 +610,7 @@ public final class Conduit {
         o.domeCollapseKgPerS = pdc;
         o.fountainHeightM = jetSpeed * jetSpeed / (2 * g);
         o.h2oKgPerS = slugGas + main * gasFraction;
-        // CO2 is all but insoluble at the vent; sulfur leaves by its gas/melt partition into the gas that left.
-        // Flagged: only water drives the conduit dynamics above; the other species ride along.
-        double[] gasWt = new double[3];
-        m.exsolved(ambient, gasWt);
-        o.co2KgPerS = erupted * gasWt[1] / 100;
-        double sulfur = erupted * gasWt[2] / 100;
-        // above 400 °C the sulfur in the gas is SO2 (the share (T − 100)/300 of the fumarole fit)
-        double so2Share = Math.clamp((m.temperatureC() - 100) / 300, 0, 1);
-        o.so2KgPerS = sulfur * so2Share * 64.07 / 32.065;
-        o.h2sKgPerS = sulfur * (1 - so2Share) * 34.08 / 32.065;
-        // Cl and F leave the same way, by their fluid/melt partitions; at magmatic temperature they are HCl and HF
-        double[] halogenWt = new double[2];
-        m.exsolvedHalogens(ambient, halogenWt);
-        o.hclKgPerS = erupted * halogenWt[0] / 100 * HCL_PER_CL;
-        o.hfKgPerS = erupted * halogenWt[1] / 100 * HF_PER_F;
-        // Their hydrogen comes from the water that left: half a molecule of H2O per HCl or HF. The oxygen of that water
-        // stays in the melt, where it oxidises iron (flag), so the gas is lighter than the volatiles by that oxygen alone.
-        double hydrogenKmolPerS = o.hclKgPerS / HCL_MOLAR_MASS + o.hfKgPerS / HF_MOLAR_MASS;
-        o.h2oKgPerS = Math.max(0, o.h2oKgPerS - hydrogenKmolPerS / 2 * H2O_MOLAR_MASS);
-        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS;
+        species(o, m, erupted, ambient);
         o.magmaDensityKgPerM3 = rho;
         o.ascentSpeedMPerS = speed;
         o.drivingPressurePa = drive;
@@ -620,6 +619,129 @@ public final class Conduit {
         // pipe's diameter or the slot's width, the water at the air's temperature over it (flag, as for the magma's water)
         if (withWater && waterDepth > 0) submerge(o, c, 2 * r, waterDepth, ambient, air[0], rho);
         return o;
+    }
+
+    /**
+     * A conduit whose feed does not lift its column to the vent (products wet-fill). Its column stands on the feed with its top at
+     * the level the head balance puts it ({@link ConduitPressure#standing}), under what stands in the hole over it
+     * ({@link ConduitHole}). Where that top is dry, or the conduit has no hole, or no flow runs through the hole (at rest: its water
+     * at the table's head, none let in), nothing erupts, as before.
+     *
+     * <p>Where the top stands under the water table, in the flooded hole or the saturated diatreme fill, the water there breaks up
+     * the magma that rises to it (fuel–coolant interaction at the level; Valentine et al. 2017, read: magma intrudes the wet fill
+     * and explodes there; White &amp; Ross 2011, read: intra-diatreme fragmentation zones fed by a dike from below). The mix is
+     * carried up through the hole: the outlet is the level, not the vent.
+     * <ul>
+     * <li>The water is what the ground lets into the hole over the level ({@link Aquifer}): the hole drawn to the vent's
+     * pressure, the mix carrying its water up as fast as it comes ({@link ConduitPressure#drawn}; flag).</li>
+     * <li>It mixes at the level, confined by all that stands in the hole over it ({@link ConduitPressure#confinementPa}), as
+     * {@link MagmaWater} has it, and expands to the air.</li>
+     * <li>The water breaks up W / R* of magma at the peak ratio R* (the share {@link Wet} gives below the peak). That is what
+     * flows: the magma rises to the level as fast as the water there takes it up, all of it broken up. With more magma than
+     * that, its top would rise out of the water and the magma reach the vent (White &amp; Ross 2011, Valentine et al. 2017:
+     * a high supply overwhelms the water and the eruption turns magmatic); with less, the water would take its top down.</li>
+     * <li>Flags: the head the flow itself needs over the static level is left out (its wall friction; for basalt at these
+     * rates millimetres); the standing water over the vent does not take part (its weir would run into an empty hole, not
+     * onto a magma under water); a fissure's slot takes the ground's water by its share of the strike.</li>
+     * </ul>
+     */
+    private static VentOutput wetFill(ConduitInput in, Shape shape, Magma m, VentEnvironment env, double aquifer, double ambient, double chamber,
+                                      double cloudScale, boolean withWater, ConduitPressure[] profile) {
+        VentOutput o = new VentOutput();
+        ConduitConfig c = in.config();
+        double length = in.lengthM(), rho = m.density(), g = Magma.GRAVITY;
+        ConduitHole hole = env.hole();
+        ConduitPressure stand = ConduitPressure.standing(ambient, chamber, length, rho, hole);
+        double level = stand.levelM(), top = hole != null && hole.wet() && hole.drawn() ? hole.waterFromM() : Double.POSITIVE_INFINITY;
+        if (!(level > top) || !(level < length)) {
+            if (profile != null) profile[0] = stand;
+            return o;
+        }
+        ConduitPressure drawn = stand.drawn();
+        if (profile != null) profile[0] = drawn;
+        double air = env.air().pressurePa(), water;
+        if (env.aquifer() != null) water = env.aquifer().inflow(drawn, in.radiusM(), air, c.waterDensityKgPerM3).kgPerS() / Math.max(1, cloudScale);
+        else water = aquifer == aquifer ? Math.max(0, aquifer) : 0;
+        if (!(water > 0)) return o;
+        MagmaWater.Conditions at = waterConditions(in, m, env.withAquiferDepth(level), ambient, 0, water, air, drawn).quantised();
+        MagmaWater.Peak peak = MagmaWater.peak(at);
+        if (!(peak.conversion() > 0) || !(peak.ratio() > 0)) return o;
+        double erupted = water / peak.ratio();
+        o.massRateKgPerS = erupted;
+        o.drainM3PerS = erupted / rho;
+        o.magmaDensityKgPerM3 = rho;
+        o.ascentSpeedMPerS = erupted / (rho * shape.areaM2());
+        // what the feed lacks to lift the level to the water's top, where the state ends (flag: the pressure scale its
+        // relaxation is stepped on; the flow's own friction is left out)
+        o.drivingPressurePa = Math.max(1, rho * g * (level - top) - (hole.loadPa(level) - hole.loadPa(top)));
+        o.fragmentationDepthM = level;
+        o.waterMagmaRatio = peak.ratio();
+        o.aquiferKgPerS = withWater ? water : 0;
+        double dissolved = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient)), gas = (m.waterWt() - dissolved) / 100;
+        o.residualWaterWt = dissolved;
+        o.exitViscosityPaS = m.viscosity(dissolved);
+        o.exitTemperatureK = m.temperatureK();
+        o.exitGasFraction = gas;
+        o.porosity = 0;
+        o.grainMedianM = c.ashMedianM;
+        o.grainSigmaPhi = c.clastSigmaPhi;
+        o.bombDiameterM = c.fluidClastMedianM;
+        // all of it broken up by the water, carried up the hole with that water and its own gas (flag: the magma's gas all let
+        // out by the vent's pressure, as the flowing conduit's carried gas)
+        MagmaWater.Mix mix = peak.mix();
+        double liquid = water * mix.condensedShare(), steam = water - liquid, columnGas = erupted * gas;
+        o.wetKgPerS = erupted;
+        o.wetWorkW = erupted * peak.conversion() * at.magmaHeatCapacity() * (at.magmaK() - at.waterK());
+        o.steamPressurePa = mix.pressurePa();
+        o.steamTemperatureK = mix.temperatureK();
+        o.columnKgPerS = o.ashKgPerS = erupted;
+        o.columnGasKgPerS = columnGas;
+        o.columnWaterKgPerS = liquid;
+        o.columnSteamKgPerS = steam;
+        o.columnGrainMedianM = c.ashMedianM;
+        double cs = c.clastHeatCapacityJPerKgK, cv = Column.C_VAPOUR;
+        double heat = cs * erupted * (1 - gas) * mix.temperatureK() + cv * (columnGas * mix.temperatureK() + steam * mix.expandedK());
+        double capacity = cs * erupted * (1 - gas) + cv * (columnGas + steam);
+        o.columnTemperatureK = capacity > 0 ? heat / capacity : m.temperatureK();
+        // a steam-blast mixture leaves at its sound speed, choked at the vent, as the flowing conduit's wet column
+        double mixtureGas = (columnGas + steam) / (erupted + steam + liquid);
+        o.columnSpeedMPerS = Math.sqrt(mixtureGas * Magma.WATER_GAS_CONSTANT * o.columnTemperatureK);
+        o.h2oKgPerS = erupted * gas;
+        species(o, m, erupted, ambient);
+        double waterDepth = Math.max(0, env.waterDepthM());
+        if (withWater && waterDepth > 0) {
+            double[] airAt = new double[5];
+            env.air().at(0, airAt);
+            submerge(o, c, 2 * shape.a(), waterDepth, ambient, airAt[0], rho);
+        }
+        return o;
+    }
+
+    /**
+     * The gases other than the water the magma's flow drives ({@link VentOutput#h2oKgPerS} set before): what {@code eruptedKgPerS}
+     * of magma lets out at the vent's pressure, and the total.
+     */
+    private static void species(VentOutput o, Magma m, double eruptedKgPerS, double ambientPa) {
+        // CO2 is all but insoluble at the vent; sulfur leaves by its gas/melt partition into the gas that left.
+        // Flagged: only water drives the conduit dynamics above; the other species ride along.
+        double[] gasWt = new double[3];
+        m.exsolved(ambientPa, gasWt);
+        o.co2KgPerS = eruptedKgPerS * gasWt[1] / 100;
+        double sulfur = eruptedKgPerS * gasWt[2] / 100;
+        // above 400 °C the sulfur in the gas is SO2 (the share (T − 100)/300 of the fumarole fit)
+        double so2Share = Math.clamp((m.temperatureC() - 100) / 300, 0, 1);
+        o.so2KgPerS = sulfur * so2Share * 64.07 / 32.065;
+        o.h2sKgPerS = sulfur * (1 - so2Share) * 34.08 / 32.065;
+        // Cl and F leave the same way, by their fluid/melt partitions; at magmatic temperature they are HCl and HF
+        double[] halogenWt = new double[2];
+        m.exsolvedHalogens(ambientPa, halogenWt);
+        o.hclKgPerS = eruptedKgPerS * halogenWt[0] / 100 * HCL_PER_CL;
+        o.hfKgPerS = eruptedKgPerS * halogenWt[1] / 100 * HF_PER_F;
+        // Their hydrogen comes from the water that left: half a molecule of H2O per HCl or HF. The oxygen of that water
+        // stays in the melt, where it oxidises iron (flag), so the gas is lighter than the volatiles by that oxygen alone.
+        double hydrogenKmolPerS = o.hclKgPerS / HCL_MOLAR_MASS + o.hfKgPerS / HF_MOLAR_MASS;
+        o.h2oKgPerS = Math.max(0, o.h2oKgPerS - hydrogenKmolPerS / 2 * H2O_MOLAR_MASS);
+        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS;
     }
 
     /**

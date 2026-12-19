@@ -15,6 +15,10 @@ package me.alex4386.typhon.core.physics;
  * The water in the hole, and in the fill's pores, is at the table's head: {@link #porePa}. What the magma's top carries is the
  * whole load over it: {@link #loadPa} (flag: the total weight, not the fill's own strength or the walls' friction).
  *
+ * <p>That is the hole at rest. Where flow runs through it ({@code drawn}: an eruption under way, a conduit held open), magma
+ * rising into its water is broken up there and the mix carries the water up as fast as the ground lets it in: the wet-fill
+ * state ({@code Conduit}, products wet-fill).
+ *
  * @param tableDepthM the water table's depth under the vent (m); 0 or less: the hole floods from the vent; NaN: no water
  *        stands in the hole (dry ground)
  * @param debrisTopM the top of the debris over the vent's column (m): the ground there, negative where it stands over the vent
@@ -22,12 +26,24 @@ package me.alex4386.typhon.core.physics;
  * @param debrisDensityKgPerM3 the debris's dry bulk density, (1 − n) ρs
  * @param debrisPorosity the debris's porosity n
  * @param waterDensityKgPerM3 the water's density
+ * @param drawn whether flow runs through the hole: its water is carried up with what the magma meets there, not at rest
  */
 public record ConduitHole(double tableDepthM, double debrisTopM, double debrisBottomM, double debrisDensityKgPerM3, double debrisPorosity,
-                          double waterDensityKgPerM3) {
-    /** Water only, from {@code tableDepthM} down: no debris. */
+                          double waterDensityKgPerM3, boolean drawn) {
+    /** A hole at rest. */
+    public ConduitHole(double tableDepthM, double debrisTopM, double debrisBottomM, double debrisDensityKgPerM3, double debrisPorosity,
+                       double waterDensityKgPerM3) {
+        this(tableDepthM, debrisTopM, debrisBottomM, debrisDensityKgPerM3, debrisPorosity, waterDensityKgPerM3, false);
+    }
+
+    /** Water only, from {@code tableDepthM} down: no debris; at rest. */
     public static ConduitHole flooded(double tableDepthM, double waterDensityKgPerM3) {
         return new ConduitHole(tableDepthM, 0, 0, 0, 0, waterDensityKgPerM3);
+    }
+
+    /** This hole with flow running through it, or at rest. */
+    public ConduitHole withDrawn(boolean drawn) {
+        return new ConduitHole(tableDepthM, debrisTopM, debrisBottomM, debrisDensityKgPerM3, debrisPorosity, waterDensityKgPerM3, drawn);
     }
 
     /** Whether water stands in the hole. */
@@ -40,8 +56,11 @@ public record ConduitHole(double tableDepthM, double debrisTopM, double debrisBo
         return debrisBottomM > debrisTopM && debrisDensityKgPerM3 > 0;
     }
 
-    /** The depth the water stands from (m): the table's, not over the vent; +∞ where none stands. */
-    private double waterFromM() {
+    /**
+     * The depth the water stands from (m): the table's, not over the vent; +∞ where none stands. Under it the hole is flooded or
+     * its fill saturated: magma whose top stands there meets the water ({@link Conduit}'s wet-fill state).
+     */
+    public double waterFromM() {
         return wet() ? Math.max(0, tableDepthM) : Double.POSITIVE_INFINITY;
     }
 

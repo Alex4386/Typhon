@@ -17,6 +17,10 @@ import me.alex4386.typhon.core.physics.VentOutput;
  * flow and the level of its magma follow physics: the flow relaxes towards the supply, a body under the
  * pressure that lifts the column to the vent erupts nothing, and its magma stands under the vent.</li>
  * </ul>
+ * Where water stands in the conduit's hole, two pressures can carry a flux: one whose column stands with its top under the
+ * water, which breaks up what rises to it (the wet-fill state, {@code Conduit}), and a higher one whose column reaches the vent.
+ * The pressure hold takes the lower where it exists: a body pressurising from below reaches it first (flag). Of the wet
+ * states it takes the shallowest level whose water breaks up the flux, found by scanning the levels down.
  * Either way the conduit is held open: the eruption cannot end by freezing; {@code stop} ends it, and the
  * body keeps the state it has. The pressure solved ({@link #overpressurePa}) is the steady state of both.
  */
@@ -61,6 +65,20 @@ public final class ManualHold {
     private VentEnvironment solvingEnv;
     private double lo, hi, solvingAgeS;
     private int bisections;
+    /**
+     * The wet-fill state's search: the water's top (m under the vent; NaN: none), the next level scanned (past
+     * {@link #SCAN_LEVELS}: done), whether a level carries the flux, and the bracket bisected (m under the vent).
+     */
+    private double wetTop = Double.NaN;
+    private int scan;
+    private boolean wetLevel;
+    private double levelLo, levelHi;
+
+    /** The k-th level scanned: (k / n)² of the way from the water's top to the conduit's base, short of it. */
+    private double scanLevel(ConduitInput in, int k) {
+        double s = (double) k / SCAN_LEVELS, bottom = in.lengthM() * (1 - DEEPEST_LEVEL);
+        return wetTop + (bottom - wetTop) * s * s;
+    }
 
     /**
      * Begins {@link #solve}; {@link #step} goes on with it.
@@ -103,18 +121,56 @@ public final class ManualHold {
             }
             lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM();
             hi = MAX_OVERPRESSURE_PA;
-            matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
-            bisections = matched ? 0 : BISECTIONS;
+            wetLevel = false;
+            wetTop = Conduit.wetTopM(in, env);
+            // the wet-fill state first: its levels are scanned down from the water's top (below); the column standing with its
+            // top at the water's carries nothing either way, so the flow to the vent is bisected over the pressures above it
+            if (wetTop == wetTop) lo = Conduit.standingOverpressurePa(in, magma, env, wetTop);
+            if (wetTop == wetTop) {
+                scan = 1;
+                bisections = 0;
+            } else {
+                scan = SCAN_LEVELS + 1;
+                matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
+                bisections = matched ? 0 : BISECTIONS;
+            }
+            if (stop.getAsBoolean()) return false;
+        }
+        // the shallowest level whose water breaks up the flux: what the water breaks up does not grow evenly with the depth
+        // (a shallow aquifer over tight rock), so the levels are scanned down, graded as the ground's samples, and the first
+        // that carries the flux is bisected against the one over it
+        while (scan <= SCAN_LEVELS) {
+            double h = scanLevel(in, scan);
+            if (Conduit.drain(in, magma, Conduit.standingOverpressurePa(in, magma, env, h), env).drainM3PerS >= fluxM3PerS) {
+                wetLevel = true;
+                levelLo = scanLevel(in, scan - 1);
+                levelHi = h;
+                scan = SCAN_LEVELS + 1;
+            } else {
+                scan++;
+            }
+            if (scan > SCAN_LEVELS && !wetLevel) {
+                matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
+                bisections = matched ? 0 : BISECTIONS;
+            } else if (wetLevel) {
+                matched = true;
+            }
             if (stop.getAsBoolean()) return false;
         }
         while (bisections < BISECTIONS) {
-            double mid = 0.5 * (lo + hi);
-            if (Conduit.drain(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
-            else lo = mid;
+            if (wetLevel) {
+                double mid = 0.5 * (levelLo + levelHi);
+                if (Conduit.drain(in, magma, Conduit.standingOverpressurePa(in, magma, env, mid), env).drainM3PerS >= fluxM3PerS) levelHi = mid;
+                else levelLo = mid;
+            } else {
+                double mid = 0.5 * (lo + hi);
+                if (Conduit.drain(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
+                else lo = mid;
+            }
             bisections++;
             if (bisections < BISECTIONS && stop.getAsBoolean()) return false;
         }
-        pressurePa = hi;
+        pressurePa = wetLevel ? Conduit.standingOverpressurePa(in, magma, env, levelHi) : hi;
         VentOutput o = Conduit.drain(in, magma, pressurePa, env);
         effectiveFluxM3PerS = matched ? fluxM3PerS : o.drainM3PerS;
         freezesInS = freezesIn(in, o, solvingAgeS);
@@ -133,8 +189,12 @@ public final class ManualHold {
         return Math.max(0, in.freezingAgeS() - ageS);
     }
 
-    /** Halvings of the bracket of overpressure: 3e8 Pa to below a micropascal. */
+    /** Halvings of the bracket of overpressure: 3e8 Pa to below a micropascal; of the level, a conduit's length to below a nanometre. */
     private static final int BISECTIONS = 60;
+    /** The deepest level tried, short of the conduit's base by this share of its length (numerical: the base holds no column). */
+    static final double DEEPEST_LEVEL = 1e-9;
+    /** Levels scanned for the wet-fill state (numerical): a 5 km conduit's first is 1.2 m under the water's top. */
+    static final int SCAN_LEVELS = 64;
 
     /** The overpressure the body is held at (Pa); under a supply hold, the one its flow settles at. */
     public double overpressurePa() {
