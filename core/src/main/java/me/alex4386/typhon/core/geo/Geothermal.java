@@ -975,6 +975,7 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                     continue;
                 }
                 if (reads.water(x, z) > 0) continue;
+                if (Feature.get(f.spike, p.column(x, z))) continue; // a spike stands on the floor the water would take
                 boolean contained = true;
                 for (int d = 0; d < 4; d++) {
                     int ny = floor(p, x + DX[d], z + DZ[d]);
@@ -1201,6 +1202,13 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                         if (y == f.dugBedY) {
                             bedsDug++;
                             f.dugBedY = HostWorld.UNKNOWN;
+                        }
+                        if (level == 0 && Feature.get(f.crust, p.column(x, z))) {
+                            // the water took the crust's block: its sulfur lies under the pool, in the ground again
+                            Feature.set(f.crust, p.column(x, z), false);
+                            if (Feature.count(f.crust) == 0) f.crust = null;
+                            sulfurBlocks--;
+                            p.sulfurTakenKg -= gas.returnSulfurKg(x, z, sulfurBlockKg(displayM, p.blockAreaM2));
                         }
                     } else {
                         // not dug: the ground keeps its water
