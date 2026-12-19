@@ -5485,6 +5485,53 @@ As built, aseismic-sediment (2026-12-19): loose ground slips without quakes.
   conditionally stable field and hot rock above about 300 °C are not modelled; the relaxed
   stress is not passed on.
 
+As built, maar-confinement (2026-12-19): what confines the mix at the magma's level.
+
+- Owner decision 2 (2026-12-19): build both confinements of the hole over a magma level under
+  the vent. Before, the hole was open at the vent's pressure, where the water does no work.
+- Papers (D39): Valentine et al. 2017 (read in full): the diatreme fill is an aquifer, kept
+  saturated by the ground around it, and the jets' fallback recycles water into it. White & Ross
+  2011 and Lorenz 2003 (read before): no pressure balance. Valentine & White 2012 and Lorenz
+  1986: still no open copy (REQUESTS.md, **verify**).
+- The law (`physics/ConduitHole`):
+  - Flooding: under the table the hole fills with water up to the table, ρw g (z − t).
+  - Diatreme fill: where the vent's explosions dug a crater, debris fills the hole from the
+    ground at the vent down to the crater's depth or the deepest explosion. Dry over the table,
+    (1 − n) ρs g a metre; saturated under it, plus n ρw g. Taken as `TUFF` from `RockTable`.
+  - The column's top carries the whole load: the level is where P_feed − ρ g (L − h) =
+    P_vent + load(h) (`ConduitPressure.standing`, bisection).
+  - Water that meets the magma at the level mixes at the vent's pressure plus that load
+    (`ConduitPressure.confinementPa`, `Conduit.waterConditions`).
+  - The water in the hole and in the fill's pores is at the table's head
+    (`ConduitPressure.pressurePa` over the level). So the ground gives no water over the level.
+  - Standing water over a vent mixes under the debris over the vent too. A flowing conduit's
+    own balance does not carry that debris (flag).
+- `Plumbing.hole` builds it for each conduit from the table at the vent, the crater and the
+  deepest explosion (`WetBlasts`). Where the table is not known the hole stays open, as before.
+- What the physics says now, for `MaarLandformTest`'s groundwater vent (L 5.1 km, ρ 2697,
+  ρc 2632 kg/m³, the table 18.1 m down):
+  - At the lithostatic feed the flooded column stands 185 m under the vent (122 m open). The
+    water over it confines a mix there at 1.6 MPa, where MagmaWater converts more than 10 %.
+  - But a column that does not flow does no wet work: `Conduit.through` returns nothing when
+    the magma does not rise. And the flooded hole takes no water from the ground.
+  - Under the pressure hold the feed is held at +3.229 MPa and the column reaches the vent:
+    nothing stands over it, and the coherent magma holds the water out as before.
+  - Under the supply hold the steady state is the same; the level is under the vent only while
+    the body fills, and then the column does not flow.
+  - So the model has no state where magma flows and its top stays under the table. A maar needs
+    one: magma rising into the water-filled hole or the fill and fragmented there, its outlet at
+    the level, not the vent (Valentine et al. 2017: intrusions rise through the wet fill). That
+    is a step of its own and an owner decision.
+- `MaarLandformTest` (long) still fails its first assertion. Not changed; it runs under the
+  default (pressure) hold: its setup asks for the flux the vent erupts. Groundwater run: 0
+  explosions, a spire 272 m high. Standing-water run: 0 explosions, no crater (so no debris),
+  liquid water 6.0 kg per kg of solids.
+- Tick guard `maar` (run alone, ceilings unchanged): fails its own check, "the explosions did
+  not repeat", 0 explosions, the table at the vent 44 m. No overrun reported before it.
+- Tests (`ConduitAquiferTest`): `aHoleUnderTheTableFloodsAndItsWaterConfinesTheMixAtTheLevel`,
+  `debrisFillingTheHoleConfinesTheMixByItsWeight`. The open-hole tests are unchanged.
+- Thresholds: the row marked "maar-confinement" in `docs/ai/subsurface-design.md` 2.12.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.
