@@ -7068,6 +7068,22 @@ Fix round 1 after the build (2026-12-20), against `002eee0f`. Each failure was c
   fails. `PlumbingChamberTest` at `ece54a97`, `d0830a7c^`, `d0830a7c` and the two runs above.
   The other long tests, the tick guard and the game tests were not run again.
 
+Fix round 2 after the build (2026-12-20), against `02946a72`. No code changed.
+
+- The failures listed in fix round 1 stand as they were. Each is either an owner decision
+  (the chamber test, the loose-bomb cone) or older than this stage's last steps (Mauna Ulu,
+  the coalescing reach, the maar).
+- The tick guard stops at "maar", so the scenarios after it were run one at a time
+  (`typhon.tickguard.only`, with `--rerun`, since the property is not an input of the task):
+  - "surtsey", "fissure eruption", "exact sprint", "coarse sprint", "forecast" and "lava with
+    radiant heat" pass.
+  - "save during sprint and reload" fails in two of three runs at the head, on the products
+    engine "after open" (4–9 ms). The stall is `DepositGround.read` under
+    `DepositLedger.drain`, the region reads after an open listed in the table above.
+  - At `ece54a97` the same scenario passed once with the same overrun (4.6 ms, under the
+    allowed count). No commit after `ece54a97` touches the deposits or the store, so it is
+    left as before.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
