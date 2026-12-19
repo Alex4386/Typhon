@@ -7,12 +7,16 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.CellGrid;
 import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.field.RockTable;
+import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Where the rock around one volcano breaks, and the quakes that is (design, "Fracture comes from
@@ -68,29 +72,34 @@ import java.util.function.Consumer;
  * GSI, c about 1.5–4 MPa for the hard rocks), so first ruptures drop the 1–10 MPa of Kanamori &amp;
  * Anderson (1975) a few km down.
  *
- * <h2>Loose and hot ground slips without quakes</h2>
+ * <h2>Loose ground slips and hot rock creeps without quakes</h2>
  *
  * <p>Earthquakes are a stick–slip instability, and only ground whose friction is velocity weakening
  * can be unstable. Unconsolidated sediment and gouge are velocity strengthening: their slip is stable,
  * no quake nucleates in them, and a rupture that runs into them meets a negative stress drop and stops
  * (Scholz 1998, box 2; Marone &amp; Scholz 1988; Marone 1998). So is rock hotter than the onset of
  * crystal plasticity of its most ductile mineral, about 300 °C with quartz and 450 °C without
- * (Scholz 1998, fig. 1; {@link CrustColumn#plasticOnsetCAt}), read from the heat field ({@link Heat}).
- * Where the ground is velocity strengthening ({@link CrustColumn#velocityStrengtheningAt}) or that hot,
- * a cell past failure therefore slips stably: its stress relaxes to its sliding friction μ σ_n' (not the
- * residual a quake overshoots to), an opening cell's tension to zero. It is no rupture and nobody is
- * told of it.
+ * (Scholz 1998, fig. 1; {@link CrustColumn#plasticOnsetCAt}, quartz read from the rock's silica), read
+ * from the heat field ({@link Heat}). A cell past failure there gives up its stress down to its sliding
+ * friction μ σ_n' (not the residual a quake overshoots to), an opening cell's tension to zero. It is no
+ * rupture and nobody is told of it. The stress it is to give up is kept on the cell as pending
+ * ({@link StressCells.Cell#pending}) and given up by the world's clock ({@link #relax}):
  *
- * <p>The stress it relaxes is afterslip's: it goes on, all of it, to the cells next to it along its
- * plane (along strike and dip, both ways), a quarter each, whether they broke before or not, as stable
- * slip carries the load over the slipping patch to its edges (Marone 1998: afterslip relaxes the stress a
- * rupture left on the velocity-strengthening ground; Scholz 1998, p. 40). Only a way that reaches the
- * air, the bottom of the world or magma gives its quarter to {@link #notPassed}. The cells it reached are
- * tested once the ruptures under way have run out: afterslip is slow, and takes no part in them. Flagged:
- * its time course (a fast start and a logarithmic decay, half the first year's afterslip in the first
- * fortnight, Marone 1998) is not followed; the stress is on the cells at once and they are tested after
- * the ruptures, in the same step while the budget lasts. A cell of rock next to it still breaks and sheds
- * as before; what it sheds into loose or hot ground creeps there and goes on as afterslip.
+ * <ul>
+ *   <li>Loose ground ({@link CrustColumn#velocityStrengtheningAt}) slips on a plane, and the stress it
+ *   relaxes is afterslip's: it goes on, all of it, to the cells next to it along its plane (along strike
+ *   and dip, both ways), a quarter each, whether they broke before or not, as stable slip carries the
+ *   load over the slipping patch to its edges (Marone 1998; Scholz 1998, p. 40). Only a way that reaches
+ *   the air, the bottom of the world or magma gives its quarter to {@link #notPassed}. It follows the
+ *   logarithmic course of afterslip, half the first year's in the first fortnight
+ *   ({@link #afterslipShare}). The cells it reached are tested once the ruptures under way have run out.</li>
+ *   <li>Rock past its plastic onset creeps and does not break: no damage is marked, and the stress it
+ *   gives up relaxes in place over its Maxwell time at its temperature ({@link #maxwellS}, Jellinek &amp;
+ *   DePaolo 2003). It is passed to no cell.</li>
+ * </ul>
+ *
+ * <p>A cell of rock next to them still breaks and sheds as before. An update without the clock (the
+ * quasi-static limit) gives all of it up at once.
  *
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
  * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
@@ -224,6 +233,13 @@ public final class Seismicity {
     private final Surface surface;
     private Weakness weakness = Weakness.NONE;
     private Heat heat = Heat.NONE;
+    /** SiO2 (wt%) of a kind for the world's settings: whether the rock carries quartz ({@link RockTable#plasticOnsetC}). */
+    private ToDoubleFunction<BlockKind> silica = k -> RockTable.silicaWt(k, Settings.ROCK_CRUST_SILICA.builtIn.value(null, null),
+            Settings.ROCK_DEEP_CRUST_SILICA.builtIn.value(null, null));
+    /** The world's clock of the update under way (s); +∞ for an update without one, where slow deformation runs to its end. */
+    private double clockS = Double.POSITIVE_INFINITY;
+    /** Cells with stress pending ({@link StressCells.Cell#relaxing}), by key, relaxed in turn while the budget lasts. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet relaxing = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
     /** Cells afterslip loaded, by key, in the order it reached them: tested once the ruptures under way have run out. */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet afterslip = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
     /** Columns of cells (by their origin block) whose rock was weakened: their tracked cells are tested again. */
@@ -259,12 +275,14 @@ public final class Seismicity {
 
     private final StressField.Sample sample = new StressField.Sample();
     private final StressTensor scratch = new StressTensor(), effective = new StressTensor(), drop = new StressTensor();
+    /** What a cell gives up of its pending stress in one relaxation ({@link #relax}). */
+    private final StressTensor given = new StressTensor();
     private final double[] values = new double[3], vectors = new double[9];
 
     /**
      * Cells tested, failures (the quakes), walks, and stable slips since this was made. A stable slip is a
-     * failure of velocity-strengthening ground ({@link CrustColumn#velocityStrengtheningAt}) or of rock past
-     * its plastic onset ({@link CrustColumn#plasticOnsetCAt}): no quake.
+     * failure of velocity-strengthening ground ({@link CrustColumn#velocityStrengtheningAt}), or rock past its
+     * plastic onset ({@link CrustColumn#plasticOnsetCAt}) starting to creep: no quake.
      */
     public long tests, failures, walks, slips;
     /**
@@ -313,16 +331,20 @@ public final class Seismicity {
         this.weakness = weakness;
     }
 
-    /** Where the temperature of the rock is read from: rock hotter than its {@link CrustColumn#plasticOnsetCAt} slips stably. */
+    /** Where the temperature of the rock is read from: rock hotter than its {@link CrustColumn#plasticOnsetCAt} creeps. */
     public void heat(Heat heat) {
         this.heat = heat;
     }
 
-    /** Whether the cell whose origin block is x, y, z slips stably: velocity-strengthening ground, or rock past its plastic onset. */
-    private boolean creepsAt(int x, int y, int z, double elevationM) {
-        if (crust.velocityStrengtheningAt(elevationM)) return true;
+    /** Where the silica of a kind is read from (the world's {@code rock.crustSilica} and {@code rock.deepCrustSilica}). */
+    public void silica(ToDoubleFunction<BlockKind> silicaWt) {
+        this.silica = silicaWt;
+    }
+
+    /** Whether the rock of the cell whose origin block is x, y, z is past its plastic onset: it creeps. */
+    private boolean hotAt(int x, int y, int z, double elevationM) {
         double t = heat.temperatureC(x, y, z);
-        return t >= crust.plasticOnsetCAt(elevationM);
+        return t >= crust.plasticOnsetCAt(elevationM, silica);
     }
 
     /** The rock of the column holding block x, z was weakened (or healed): its tracked cells are tested again, within the budget. */
@@ -368,6 +390,11 @@ public final class Seismicity {
     /** Cells waiting to be tested, those afterslip reached in the last step among them. */
     public int queuedCells() {
         return queue.size() + afterslip.size();
+    }
+
+    /** Cells with stress still to give up by afterslip or creep. */
+    public int relaxingCells() {
+        return relaxing.size();
     }
 
     /** The margin a tracked cell was left with (Pa), NaN where it is not tracked. For tests and inspection. */
@@ -525,10 +552,22 @@ public final class Seismicity {
      * Brings the field to the bodies as they are now, charges and queues the cells the changes can
      * break, and tests queued cells while the budget lasts.
      *
+     * <p>Without the world's clock: the bodies are taken to change slower than afterslip and creep, which
+     * run to their end within the update (the quasi-static limit).
+     *
      * @param now every body of the volcano, in a fixed order
      * @param out told of each failure, in the order they happen
      */
     public void update(List<? extends Body> now, StepBudget budget, Consumer<Rupture> out) {
+        update(now, Double.POSITIVE_INFINITY, budget, out);
+    }
+
+    /**
+     * As {@link #update(List, StepBudget, Consumer)}, at the world's clock {@code clockS} (s): stress
+     * pending from afterslip and creep is given up as far as the clock has come ({@link #relax}).
+     */
+    public void update(List<? extends Body> now, double clockS, StepBudget budget, Consumer<Rupture> out) {
+        this.clockS = clockS;
         this.budget = budget;
         sources(now);
         double linear = diff();
@@ -549,6 +588,7 @@ public final class Seismicity {
         // the pore pressures queue what they can break, then the queue is tested; the rest goes on next step
         chargePore(budget);
         weak(budget);
+        relaxing(budget);
         // the ruptures run out first; then the cells the afterslip reached are tested, and what they break or
         // slip runs out in turn, while the budget lasts
         while (!budget.spent()) {
@@ -1216,13 +1256,16 @@ public final class Seismicity {
         if (cell != null) {
             cell.offset(scratch);
             sample.stress.add(scratch);
+            // stress pending from before (a save, or another instance): it goes on relaxing
+            if (cell.relaxing != StressCells.NONE) relaxing.add(k);
         }
         double pore = sample.porePa;
         t.pore = pore;
         effective.set(sample.stress).addIsotropic(pore);
         boolean broken = cell != null && cell.damage > 0;
-        // loose or hot ground (velocity strengthening) slips stably: it creeps to its strength, with no quake and no rupture front
-        boolean creeps = creepsAt(x, y, z, elevation);
+        // loose ground (velocity strengthening) slips stably, as afterslip; rock past its plastic onset creeps in place.
+        // Neither makes a quake or a rupture front
+        boolean loose = crust.velocityStrengtheningAt(elevation), hot = !loose && hotAt(x, y, z, elevation), creeps = loose || hot;
         double[] n = new double[3];
         Failure.Mode mode;
         double margin, strike, dip;
@@ -1271,6 +1314,12 @@ public final class Seismicity {
         // floor: without it a plane held at its residual by a rising load fails on every change, however small). A creeping
         // cell keeps the same floor: the least change followed, so a rising load does not re-test it on every change
         if (!(margin < (broken ? -TRIGGER_FLOOR_PA : 0))) {
+            // below its strength: nothing above it is left to relax
+            if (margin >= 0 && cell != null && cell.relaxing != StressCells.NONE) {
+                cell.settle();
+                cells.stressed(x, y, z);
+                relaxing.remove(k);
+            }
             t.marginLeft = margin;
             t.base = charged;
             note(t);
@@ -1317,22 +1366,51 @@ public final class Seismicity {
             moment = Math.PI * r * r * slip * Math.sqrt((l2 * l2 + 2 * lambda * lambda) / 2);
             rake = Double.NaN;
         }
-        if (creeps) slips++;
-        else failures++;
         if (cell == null) cell = cells.make(x, y, z);
-        cell.damage = Math.min(255, cell.damage + 1);
-        cell.plane(strike, dip, rake);
-        if (mode == Failure.Mode.SHEAR) cell.shearSlipM += (float) slip;
-        else cell.openingM += (float) slip;
-        cell.open = mode == Failure.Mode.TENSILE;
-        cell.addOffset(drop, 1);
-        cells.changed(x, y, z);
-        if (creeps) {
-            // stable slip: no quake is told; the stress it relaxes goes on to the cells next to it as afterslip
-            afterslip(x, y, z, xc, zc, elevation, n, strike);
+        if (hot) {
+            // creep: the rock does not break; the stress above its strength relaxes in place over its Maxwell time
+            if (cell.relaxing != StressCells.CREEP) {
+                slips++;
+                if (cell.relaxing == StressCells.AFTERSLIP) cell.settle();
+                cell.relaxing = StressCells.CREEP;
+                cell.relaxedS = clockS;
+            }
+            effective.principal(values, vectors);
+            cell.flowPa = (float) (values[2] - values[0]);
+            pend(cell, x, y, z, k);
         } else {
-            shed(x, y, z, xc, zc, elevation, n, strike);
-            out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
+            // a slip already under way is not a new one: only the load added since counts as slip; its plane stays
+            boolean going = creeps && cell.relaxing == StressCells.AFTERSLIP;
+            double added = going ? Math.max(0, 1 - norm(cell.pending) / Math.max(norm(drop), Double.MIN_NORMAL)) : 1;
+            if (!going) {
+                if (creeps) slips++;
+                else failures++;
+                cell.damage = Math.min(255, cell.damage + 1);
+                cell.plane(strike, dip, rake);
+                cell.open = mode == Failure.Mode.TENSILE;
+            }
+            if (mode == Failure.Mode.SHEAR) cell.shearSlipM += (float) (added * slip);
+            else cell.openingM += (float) (added * slip);
+            cells.changed(x, y, z);
+            if (creeps) {
+                // stable slip: no quake is told; the stress it relaxes goes on to the cells next to it as afterslip, over time
+                if (!going) {
+                    cell.settle();
+                    cell.relaxing = StressCells.AFTERSLIP;
+                    cell.startS = cell.relaxedS = clockS;
+                }
+                pend(cell, x, y, z, k);
+            } else {
+                // a quake takes the cell's stress down at once: what was pending from creep is gone with it
+                if (cell.relaxing != StressCells.NONE) {
+                    cell.settle();
+                    relaxing.remove(k);
+                }
+                cell.addOffset(drop, 1);
+                cells.stressed(x, y, z);
+                shed(x, y, z, xc, zc, elevation, n, strike);
+                out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
+            }
         }
         // what is left on its own plane, by friction alone
         effective.add(drop);
@@ -1394,12 +1472,12 @@ public final class Seismicity {
     }
 
     /**
-     * Gives all the stress a cell relaxed by stable slip ({@link #drop}, negated) to the cells next to it
+     * Gives the stress a cell relaxed by stable slip ({@code drop}, negated: what the cell took off itself) to the cells next to it
      * along its plane, along strike and along dip both ways, a quarter each, broken or not. A way that
      * reaches the air, the bottom of the world or a body's magma gives its quarter to {@link #notPassed}.
      * The cells are tested once the ruptures under way have run out ({@link #afterslip}).
      */
-    private void afterslip(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike) {
+    private void afterslip(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike, StressTensor drop) {
         double ste = Math.cos(strike), stn = -Math.sin(strike);
         double de = n[2] * stn, dn = -n[2] * ste, du = -(n[0] * stn - n[1] * ste); // down dip = −(n × strike)
         double kept = 0;
@@ -1434,6 +1512,148 @@ public final class Seismicity {
         notPassed.en += drop.en * kept;
         notPassed.eu += drop.eu * kept;
         notPassed.nu += drop.nu * kept;
+    }
+
+    /**
+     * The stress a cell has to give up now ({@link #drop}) becomes its pending stress, in place of what
+     * was pending: the cell's stress as tested holds what was given up so far, so the new drop is what
+     * is left of the old one and the new load. It is relaxed as far as the clock has come.
+     */
+    private void pend(StressCells.Cell cell, int x, int y, int z, long k) {
+        cell.pending[0] = (float) drop.ee;
+        cell.pending[1] = (float) drop.nn;
+        cell.pending[2] = (float) drop.uu;
+        cell.pending[3] = (float) drop.en;
+        cell.pending[4] = (float) drop.eu;
+        cell.pending[5] = (float) drop.nu;
+        cells.stressed(x, y, z);
+        if (relax(x, y, z, cell)) relaxing.remove(k);
+        else relaxing.add(k);
+    }
+
+    /** Frobenius norm of a tensor stored as six components (ee, nn, uu, en, eu, nu). */
+    private static double norm(float[] t) {
+        double a = t[0], b = t[1], c = t[2];
+        return Math.sqrt(a * a + b * b + c * c + 2 * ((double) t[3] * t[3] + (double) t[4] * t[4] + (double) t[5] * t[5]));
+    }
+
+    private static double norm(StressTensor t) {
+        return Math.sqrt(t.ee * t.ee + t.nn * t.nn + t.uu * t.uu + 2 * (t.en * t.en + t.eu * t.eu + t.nu * t.nu));
+    }
+
+    /** Relaxes the cells with stress pending, each in turn, while the budget lasts; one lap at most. */
+    private void relaxing(StepBudget budget) {
+        for (int i = relaxing.size(); i > 0 && !relaxing.isEmpty() && !budget.spent(); i--) {
+            long k = relaxing.removeFirstLong();
+            int x = Keys.sectionX(k) + originX, y = Keys.sectionY(k), z = Keys.sectionZ(k) + originZ;
+            StressCells.Cell c = cells.get(x, y, z);
+            budget.work(8);
+            if (c == null || relax(x, y, z, c)) continue;
+            relaxing.add(k);
+        }
+    }
+
+    /**
+     * Gives up the part of a cell's pending stress that is due by the clock, and returns whether
+     * nothing is left. Without a clock (+∞) all of it.
+     *
+     * <ul>
+     *   <li>Afterslip of loose ground: the share given up by an age t since the slip follows the
+     *   logarithmic course of afterslip, ln(1 + t/t_c) over its value at {@link #AFTERSLIP_S}
+     *   ({@link #afterslipShare}). The cell gives it up and passes it on to its neighbours along its
+     *   plane ({@link #afterslip}).</li>
+     *   <li>Creep of hot rock: the pending stress decays over the Maxwell time of the rock at its
+     *   temperature and flow stress ({@link #maxwellS}); what it gives up is dissipated in place, to
+     *   {@link #notPassed}, and passed to nobody.</li>
+     * </ul>
+     */
+    private boolean relax(int x, int y, int z, StressCells.Cell c) {
+        if (c.relaxing == StressCells.NONE) return true;
+        double now = clockS;
+        if (now != now) return false; // the world's clock has not started
+        double share;
+        if (now == Double.POSITIVE_INFINITY) share = 1;
+        else if (c.relaxing == StressCells.CREEP) {
+            double dt = now - c.relaxedS;
+            if (!(dt > 0)) return false;
+            double tau = maxwellS(c.flowPa, heat.temperatureC(x, y, z), 2 * shearModulus * (1 + poisson));
+            share = tau > 0 ? -Math.expm1(-dt / tau) : 0;
+        } else {
+            double before = afterslipShare(c.relaxedS - c.startS), after = afterslipShare(now - c.startS);
+            share = before >= 1 ? 1 : Math.max(0, (after - before) / (1 - before));
+        }
+        c.relaxedS = now;
+        if (share >= 1) share = 1;
+        if (!(share > 0)) return false;
+        given.ee = share * c.pending[0];
+        given.nn = share * c.pending[1];
+        given.uu = share * c.pending[2];
+        given.en = share * c.pending[3];
+        given.eu = share * c.pending[4];
+        given.nu = share * c.pending[5];
+        c.addOffset(given, 1);
+        cells.stressed(x, y, z);
+        if (c.relaxing == StressCells.CREEP) {
+            notPassed.ee += given.ee;
+            notPassed.nn += given.nn;
+            notPassed.uu += given.uu;
+            notPassed.en += given.en;
+            notPassed.eu += given.eu;
+            notPassed.nu += given.nu;
+        } else {
+            double strike = c.strikeRad(), dip = c.dipRad();
+            double[] n = new double[3];
+            normal(strike, dip, n);
+            afterslip(x, y, z, x + size / 2.0, z + size / 2.0, scale.elevationM(y + 0.5), n, strike, given);
+        }
+        if (share >= 1) {
+            c.settle();
+            return true;
+        }
+        for (int i = 0; i < 6; i++) c.pending[i] *= (float) (1 - share);
+        return false;
+    }
+
+    /** Half the first year's afterslip comes in the first fortnight (Marone 1998, fig. 13). */
+    static final double FORTNIGHT_S = 14 * 86400.0;
+    /**
+     * Age at which a slip's afterslip is taken to be over (s): one year. Flagged: Marone (1998) shows the
+     * first year's afterslip, and records whose afterslip goes on past it; the year is where the record
+     * the time course is read from ends.
+     */
+    static final double AFTERSLIP_S = 365.25 * 86400;
+    /**
+     * Time constant t_c of the logarithmic course u ∝ ln(1 + t/t_c) (Marone et al. 1991, as Marone 1998,
+     * fig. 16: u_p = α ln(βt/α + 1), t_c = α/β), set so that half the first year's afterslip comes in the
+     * first fortnight: (1 + f/t_c)² = 1 + Y/t_c gives t_c = f²/(Y − 2f), about 0.58 days.
+     */
+    static final double AFTERSLIP_TC_S = FORTNIGHT_S * FORTNIGHT_S / (AFTERSLIP_S - 2 * FORTNIGHT_S);
+
+    /** Share of a slip's afterslip done by the age {@code ageS} (s) since it began: 0 to 1. */
+    static double afterslipShare(double ageS) {
+        if (!(ageS > 0)) return 0;
+        if (ageS >= AFTERSLIP_S) return 1;
+        return Math.log1p(ageS / AFTERSLIP_TC_S) / Math.log1p(AFTERSLIP_S / AFTERSLIP_TC_S);
+    }
+
+    /**
+     * Power-law creep of wet Westerly granite (0.1 wt% water), Hansen &amp; Carter 1983 as Jellinek &amp;
+     * DePaolo (2003, eq. 19) use it for magma-chamber wall rock: dε/dt = A exp(−G/RT) σ^n, A in MPa^−n s^−1,
+     * G the activation energy (J/mol). Measured at 546–740 °C.
+     */
+    static final double CREEP_A = 2e-4, CREEP_ACTIVATION = 141e3, CREEP_N = 1.9, GAS_CONSTANT = 8.314;
+
+    /**
+     * Maxwell time of hot rock (s), t = η/E (Jellinek &amp; DePaolo 2003, eq. 12), with the effective
+     * viscosity of the power law at the rock's flow stress, η = σ/(3 dε/dt) ({@link #CREEP_A}). +∞ where
+     * there is no stress or no temperature. Flagged: the granite law is used for every rock past its
+     * onset, and below the 546 °C it was measured at; the flow stress is the differential stress the cell
+     * had when it was last tested.
+     */
+    static double maxwellS(double flowPa, double temperatureC, double youngPa) {
+        if (!(flowPa > 0) || temperatureC != temperatureC) return Double.POSITIVE_INFINITY;
+        double rate = CREEP_A * Math.exp(-CREEP_ACTIVATION / (GAS_CONSTANT * (temperatureC + 273.15))) * Math.pow(flowPa / 1e6, CREEP_N);
+        return flowPa / (3 * youngPa * rate);
     }
 
     /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */

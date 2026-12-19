@@ -343,31 +343,38 @@ public final class RockTable {
     public static final double QUARTZ_PLASTIC_C = 300;
     /** Onset of crystal plasticity of feldspar (°C), the most ductile mineral of a rock without quartz: Scholz (1998), about 450 °C. */
     public static final double FELDSPAR_PLASTIC_C = 450;
+    /**
+     * Least SiO2 (wt%) of a rock taken to carry quartz of its own: the Pinatubo dacite, 64.5 wt%, has
+     * quartz phenocrysts; its hybrid andesite (59–60 wt%) and basalt carry quartz only as grains taken from
+     * the dacite (Pallister et al. 1996). Flagged: the boundary lies between those two in that source; the
+     * dacite's silica is taken. The TAS boundary of andesite and dacite (63 wt%, Le Bas et al. 1986) is not
+     * read (verify).
+     */
+    public static final double QUARTZ_BEARING_SILICA_WT = 64.5;
 
     /**
-     * Temperature (°C) above which the kind's friction is velocity strengthening, so that it slips stably
-     * and makes no earthquake: the onset of crystal plasticity in its most ductile major mineral (Scholz
-     * 1998, fig. 1 and p. 39). Rocks with quartz turn at about 300 °C (the quartz of granite, the
-     * representative rock of the continental crust); rocks without it at about 450 °C, where feldspar turns
+     * Temperature (°C) above which the rock's friction is velocity strengthening, so that it no longer
+     * breaks in quakes but creeps: the onset of crystal plasticity in its most ductile major mineral (Scholz
+     * 1998, fig. 1 and p. 39). A rock with quartz turns at about 300 °C (the quartz of granite, the
+     * representative rock of the continental crust); a rock without it at about 450 °C, where feldspar turns
      * plastic (the basalt of the oceanic crust). NaN for a void kind.
      *
-     * <p>Quartz-bearing here: granite, microgranite, granodiorite, rhyolite, dacite, quartzite, sediment
-     * (sandstone) and the crust's own rock (ROCK, ore, built blocks, hornfels, tuff), which is upper
-     * continental crust. Without quartz: the basalts, andesite, the diorites, dolerite, gabbro,
-     * hyaloclastite, the lower crust (DENSE_ROCK) and massive ore. The loose kinds are velocity
-     * strengthening at any temperature ({@link #velocityStrengthening}); they keep the quartz row. Flagged
-     * in the design's table: the sorting by kind (a block keeps no mineralogy, and rock.crustSilica can
-     * make the crust mafic), obsidian sorted with rhyolite (a glass, not crystals), and the strain rate:
-     * the transition is for faults at geological rates, and a faster rate raises it (Boettcher et al. 2007,
-     * abstract only: olivine 1000 °C in the laboratory, 600 °C in nature; not read in full, not used).
+     * <p>Quartz-bearing is read from the rock's silica ({@link #silicaWt}): at or above
+     * {@link #QUARTZ_BEARING_SILICA_WT}. So the crust's own rock (ROCK, ore, built blocks, hornfels, tuff)
+     * follows {@code rock.crustSilica} and the lower crust {@code rock.deepCrustSilica}. Massive ore keeps
+     * the feldspar row: its silica stands in for the phase laws, and the sulfides and oxides it is made of
+     * carry no quartz. The loose kinds are velocity strengthening at any temperature
+     * ({@link #velocityStrengthening}). Flagged in the design's table: obsidian (a glass) is sorted by its
+     * silica, and the strain rate: the transition is for faults at geological rates, and a faster rate
+     * raises it (Boettcher et al. 2007, abstract only: olivine 1000 °C in the laboratory, 600 °C in nature;
+     * not read in full, not used).
+     *
+     * @param silicaWt the rock's SiO2 (wt%), as {@link #silicaWt} gives it for the world's settings
      */
-    public static double plasticOnsetC(BlockKind kind) {
+    public static double plasticOnsetC(BlockKind kind, double silicaWt) {
         if (VOID[kind.ordinal()]) return Double.NaN;
-        return switch (kind) {
-            case BASALT, LAVA, MOLTEN_CRUST, PILLOW, ANDESITE, DOLERITE, MICRODIORITE, DIORITE, GABBRO, DENSE_ROCK, HYALOCLASTITE,
-                    MASSIVE_ORE -> FELDSPAR_PLASTIC_C;
-            default -> QUARTZ_PLASTIC_C;
-        };
+        if (kind == BlockKind.MASSIVE_ORE) return FELDSPAR_PLASTIC_C;
+        return silicaWt >= QUARTZ_BEARING_SILICA_WT ? QUARTZ_PLASTIC_C : FELDSPAR_PLASTIC_C;
     }
 
     /**

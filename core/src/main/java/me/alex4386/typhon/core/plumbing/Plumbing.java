@@ -2498,7 +2498,8 @@ public final class Plumbing {
         seismicity(domain);
         // a field being rebuilt reads its ground first; it takes over once it has
         if (building != null && building.step(work)) install();
-        seismicity.update(now, work, r -> quake(r, true, domain));
+        // afterslip and the creep of hot rock go on by the world's clock
+        seismicity.update(now, world.clockS(), work, r -> quake(r, true, domain));
     }
 
     /**
@@ -2651,8 +2652,10 @@ public final class Plumbing {
         s.field.surface(b.cx0, b.cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, b.ground, b.rings, b.ringM);
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));
-        // rock past the plastic onset of its minerals slips stably: its temperature is the heat field's
+        // rock past the plastic onset of its minerals creeps: its temperature is the heat field's, and whether
+        // it carries quartz is read from its silica, the world's for the crust's own rock
         s.heat(world.heat::temperatureC);
+        s.silica(k -> world.heat.silicaWt(k.ordinal()));
         if (world.water != null) {
             s.weakness(world.water::alteration);
             s.field.pore((x, elevation, z) -> {

@@ -28,6 +28,10 @@ import java.io.IOException;
  *   <li>{@code offset}: the stress its own failures took off it and its neighbours' failures put on it
  *   (6 components, Pa, tension positive, as {@link StressTensor}). The stress field is a sum of closed
  *   forms of the bodies; this is what the cascade changed on top of it.</li>
+ *   <li>{@code pending}: stress the cell still has to give up by slow deformation ({@code relaxing}):
+ *   the afterslip of loose ground, passed on to its neighbours over its logarithmic time course, or the
+ *   creep of hot rock, relaxed in place. With it the world's clock its relaxation began at and has
+ *   reached, and the flow stress of the hot rock ({@link Seismicity}).</li>
  * </ul>
  */
 public final class StressCells {
@@ -38,6 +42,22 @@ public final class StressCells {
         public float shearSlipM, openingM;
         public boolean open;
         public final float[] offset = new float[6];
+        /** Stress still to be given up by slow deformation (Pa, as {@link #offset}); what it is, {@link #relaxing}. */
+        public final float[] pending = new float[6];
+        /** {@link #NONE}, {@link #AFTERSLIP} or {@link #CREEP}. */
+        public byte relaxing;
+        /** The world's clock (s) the afterslip began at, and the clock the pending stress was relaxed up to. */
+        public double startS, relaxedS;
+        /** Differential stress the hot rock flows under (Pa), as it was last tested. */
+        public float flowPa;
+
+        /** Ends the relaxation: nothing is pending. */
+        void settle() {
+            relaxing = NONE;
+            java.util.Arrays.fill(pending, 0);
+            startS = relaxedS = 0;
+            flowPa = 0;
+        }
 
         public double strikeRad() {
             return (strike & 255) * (2 * Math.PI / 256);
@@ -79,8 +99,13 @@ public final class StressCells {
     }
 
     static final int TENSILE = 255;
-    /** Bytes per cell on disk: key, damage, strike, dip, rake, open, slip, opening, six offsets. */
-    static final int RECORD = 4 + 4 + 4 + 4 + 4 + 6 * 4;
+    /** What a cell's pending stress is: none, afterslip of loose ground, creep of hot rock. */
+    public static final byte NONE = 0, AFTERSLIP = 1, CREEP = 2;
+    /**
+     * Bytes per cell on disk: key, damage, strike, dip, rake, open, slip, opening, six offsets, then
+     * relaxing, six pending, start, relaxed, flow stress.
+     */
+    static final int RECORD = 4 + 4 + 4 + 4 + 4 + 6 * 4 + 1 + 6 * 4 + 8 + 8 + 4;
 
     static final class Region {
         final long key;
@@ -99,7 +124,7 @@ public final class StressCells {
 
         @Override
         public int version() {
-            return 3;
+            return 4;
         }
 
         @Override
@@ -125,7 +150,9 @@ public final class StressCells {
             int n = keys.length;
             int[] damage = new int[n];
             byte[] bytes = new byte[4 * n];
-            float[] floats = new float[8 * n];
+            float[] floats = new float[8 * n], pending = new float[7 * n];
+            byte[] relaxing = new byte[n];
+            double[] times = new double[2 * n];
             for (int i = 0; i < n; i++) {
                 Cell c = r.cells.get(keys[i]);
                 damage[i] = c.damage;
@@ -136,6 +163,11 @@ public final class StressCells {
                 floats[8 * i] = c.shearSlipM;
                 floats[8 * i + 1] = c.openingM;
                 System.arraycopy(c.offset, 0, floats, 8 * i + 2, 6);
+                relaxing[i] = c.relaxing;
+                System.arraycopy(c.pending, 0, pending, 7 * i, 6);
+                pending[7 * i + 6] = c.flowPa;
+                times[2 * i] = c.startS;
+                times[2 * i + 1] = c.relaxedS;
             }
             return new Payload() {
                 @Override
@@ -146,12 +178,17 @@ public final class StressCells {
                         out.writeInt(damage[i]);
                         for (int b = 0; b < 4; b++) out.writeByte(bytes[4 * i + b]);
                         for (int f = 0; f < 8; f++) out.writeFloat(floats[8 * i + f]);
+                        out.writeByte(relaxing[i]);
+                        for (int f = 0; f < 6; f++) out.writeFloat(pending[7 * i + f]);
+                        out.writeDouble(times[2 * i]);
+                        out.writeDouble(times[2 * i + 1]);
+                        out.writeFloat(pending[7 * i + 6]);
                     }
                 }
 
                 @Override
                 public long size() {
-                    return 4 + 44L * n;
+                    return 4 + (long) RECORD * n;
                 }
             };
         }
@@ -172,6 +209,11 @@ public final class StressCells {
                 out.writeFloat(c.shearSlipM);
                 out.writeFloat(c.openingM);
                 for (float f : c.offset) out.writeFloat(f);
+                out.writeByte(c.relaxing);
+                for (float f : c.pending) out.writeFloat(f);
+                out.writeDouble(c.startS);
+                out.writeDouble(c.relaxedS);
+                out.writeFloat(c.flowPa);
             }
         }
 
@@ -196,6 +238,16 @@ public final class StressCells {
                     c.offset[j] = in.readFloat();
                     if (!Float.isFinite(c.offset[j])) throw new IOException("a stress offset that is not a number");
                 }
+                c.relaxing = in.readByte();
+                if (c.relaxing < NONE || c.relaxing > CREEP) throw new IOException("a stress cell relaxing as " + c.relaxing);
+                for (int j = 0; j < 6; j++) {
+                    c.pending[j] = in.readFloat();
+                    if (!Float.isFinite(c.pending[j])) throw new IOException("a pending stress that is not a number");
+                }
+                c.startS = in.readDouble();
+                c.relaxedS = in.readDouble();
+                c.flowPa = in.readFloat();
+                if (c.startS != c.startS || c.relaxedS != c.relaxedS || !Float.isFinite(c.flowPa)) throw new IOException("a relaxation time that is not a number");
                 r.cells.put(k, c);
             }
             return r;
@@ -257,6 +309,11 @@ public final class StressCells {
         Region r = region(Keys.regionOf(x, y, z));
         layer.markDirty(r.key);
         return r.cells.computeIfAbsent(local(x, y, z), k -> new Cell());
+    }
+
+    /** Only the cell's stress changed (its offset or pending stress): it is written by the next save; nobody is told. */
+    void stressed(int x, int y, int z) {
+        layer.markDirty(Keys.regionOf(x, y, z));
     }
 
     /** The cell changed: it is written by the next save. */

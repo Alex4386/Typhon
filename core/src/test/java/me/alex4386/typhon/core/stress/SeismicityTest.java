@@ -296,6 +296,152 @@ class SeismicityTest {
         return new int[] {quakes, (int) s.slips};
     }
 
+    /**
+     * Owner decision (hot-rock-relax): rock past its plastic onset creeps and does not break. Its stress
+     * relaxes in place and is passed to no other cell: no cell is marked broken, and what every cell holds
+     * sums to what was dissipated ({@code notPassed}).
+     */
+    @Test
+    void hotRockCreepsInPlaceAndPassesNothingOn() {
+        StressCells cells = new StressCells(null);
+        Seismicity s = seismicity(cells, GRID, CrustColumn.uniform(0, BlockKind.GRANITE));
+        s.heat((x, y, z) -> 500);
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        int quakes = update(s, body).size();
+        assertEquals(0, quakes, "no quake in rock past its onset");
+        assertTrue(s.slips > 0, "the rock crept: " + s.slips);
+        assertEquals(0, s.relaxingCells(), "without a clock the creep runs to its end");
+        double[] sum = new double[6], size = {0};
+        int[] broken = {0};
+        cells.forEach((x, y, z, c) -> {
+            if (c.damage > 0) broken[0]++;
+            for (int i = 0; i < 6; i++) {
+                sum[i] += c.offset[i];
+                size[0] += Math.abs(c.offset[i]);
+            }
+        });
+        assertEquals(0, broken[0], "creep breaks no cell");
+        assertTrue(size[0] > 0, "the creeping cells gave up stress");
+        double[] lost = {s.notPassed.ee, s.notPassed.nn, s.notPassed.uu, s.notPassed.en, s.notPassed.eu, s.notPassed.nu};
+        for (int i = 0; i < 6; i++) assertEquals(lost[i], sum[i], 1e-5 * size[0], "component " + i);
+    }
+
+    /** Afterslip follows its logarithmic course: half the first year's afterslip comes in the first fortnight (Marone 1998). */
+    @Test
+    void halfTheYearsAfterslipComesInTheFirstFortnight() {
+        assertEquals(0, Seismicity.afterslipShare(0));
+        assertEquals(0.5, Seismicity.afterslipShare(14 * 86400.0), 1e-9);
+        assertEquals(1, Seismicity.afterslipShare(Seismicity.AFTERSLIP_S));
+        assertTrue(Seismicity.afterslipShare(86400) > 1.0 / 365, "a fast start");
+    }
+
+    /**
+     * With the world's clock the afterslip of wet gravel is not passed on at once: at the slip no cell that
+     * never slipped holds stress; a day later some do, and the slipping cells still have some to give up.
+     */
+    @Test
+    void afterslipIsPassedOnOverTime() {
+        StressCells cells = new StressCells(null);
+        Seismicity s = seismicity(cells, GRID, CrustColumn.uniform(0, BlockKind.GRAVEL));
+        s.field.pore((x, elevation, z) -> elevation < 0 ? 1000 * 9.81 * -elevation : 0);
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        s.update(body, 0, StepBudget.unlimited(), r -> { });
+        assertTrue(s.slips > 0, "the gravel slipped");
+        assertTrue(s.relaxingCells() > 0, "its afterslip is still to come");
+        assertEquals(0, intactStress(cells), "nothing passed on at the slip itself");
+        s.update(body, 86400, StepBudget.unlimited(), r -> { });
+        assertTrue(intactStress(cells) > 0, "a day later the afterslip has loaded cells that never slipped");
+        assertTrue(s.relaxingCells() > 0, "and is not over");
+    }
+
+    /**
+     * Pending afterslip is kept across a save: reopened, the cells hold the pending stress, and a new
+     * instance that tests them again goes on giving it up by the clock, from where the save left it.
+     */
+    @Test
+    void pendingAfterslipOutlivesASave(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws java.io.IOException {
+        me.alex4386.typhon.core.store.StoreIo io = me.alex4386.typhon.core.store.StoreIo.inline((level, message) -> { });
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        double pendingBefore;
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            StressCells cells = new StressCells(store);
+            Seismicity s = gravel(cells);
+            s.update(body, 0, StepBudget.unlimited(), r -> { });
+            assertTrue(s.relaxingCells() > 0, "afterslip is pending");
+            pendingBefore = pending(cells);
+            store.save();
+        }
+        assertTrue(pendingBefore > 0);
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            StressCells cells = new StressCells(store);
+            assertEquals(pendingBefore, pending(cells), 1e-6 * pendingBefore, "the pending stress is read back");
+            Seismicity s = gravel(cells);
+            double held = offsets(cells);
+            s.update(body, 0, StepBudget.unlimited(), r -> { });
+            assertTrue(s.relaxingCells() > 0, "the new instance finds the pending cells as it tests them");
+            assertEquals(held, offsets(cells), 1e-6 * held, "at the clock of the save nothing more is given up");
+            s.update(body, 14 * 86400.0, StepBudget.unlimited(), r -> { });
+            assertTrue(Math.abs(offsets(cells) - held) > 1e-3 * held, "a fortnight later the afterslip has gone on");
+        }
+    }
+
+    private static Seismicity gravel(StressCells cells) {
+        Seismicity s = seismicity(cells, GRID, CrustColumn.uniform(0, BlockKind.GRAVEL));
+        s.field.pore((x, elevation, z) -> elevation < 0 ? 1000 * 9.81 * -elevation : 0);
+        return s;
+    }
+
+    private static double offsets(StressCells cells) {
+        double[] sum = {0};
+        cells.forEach((x, y, z, c) -> {
+            for (int i = 0; i < 6; i++) sum[0] += Math.abs(c.offset[i]);
+        });
+        return sum[0];
+    }
+
+    private static double pending(StressCells cells) {
+        double[] sum = {0};
+        cells.forEach((x, y, z, c) -> {
+            for (int i = 0; i < 6; i++) sum[0] += Math.abs(c.pending[i]);
+        });
+        return sum[0];
+    }
+
+    private static double intactStress(StressCells cells) {
+        double[] intact = {0};
+        cells.forEach((x, y, z, c) -> {
+            if (c.damage == 0) for (int i = 0; i < 6; i++) intact[0] += Math.abs(c.offset[i]);
+        });
+        return intact[0];
+    }
+
+    /** Hot rock relaxes over a Maxwell time that falls steeply with temperature (Jellinek &amp; DePaolo 2003: 1e17–1e22 Pa s at 300–600 °C). */
+    @Test
+    void hotterRockRelaxesFaster() {
+        double e = 2 * MU * (1 + NU);
+        double at400 = Seismicity.maxwellS(10e6, 400, e), at600 = Seismicity.maxwellS(10e6, 600, e);
+        assertTrue(at600 < at400 / 100, at600 + " s at 600 °C, " + at400 + " s at 400 °C");
+        double year = 365.25 * 86400;
+        assertTrue(at600 > 86400 && at600 < year, "months at 600 °C: " + at600);
+        assertEquals(Double.POSITIVE_INFINITY, Seismicity.maxwellS(0, 600, e));
+    }
+
+    /** Whether rock carries quartz follows its silica: the crust's own rock by rock.crustSilica. */
+    @Test
+    void thePlasticOnsetFollowsTheCrustsSilica() {
+        assertEquals(me.alex4386.typhon.core.field.RockTable.QUARTZ_PLASTIC_C, me.alex4386.typhon.core.field.RockTable.plasticOnsetC(BlockKind.ROCK, 66));
+        assertEquals(me.alex4386.typhon.core.field.RockTable.FELDSPAR_PLASTIC_C, me.alex4386.typhon.core.field.RockTable.plasticOnsetC(BlockKind.ROCK, 52));
+        assertEquals(me.alex4386.typhon.core.field.RockTable.FELDSPAR_PLASTIC_C, me.alex4386.typhon.core.field.RockTable.plasticOnsetC(BlockKind.MASSIVE_ORE, 66));
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6));
+        Seismicity felsic = seismicity(new StressCells(null), GRID, CrustColumn.uniform(0, BlockKind.ROCK));
+        felsic.heat((x, y, z) -> 400);
+        assertEquals(0, update(felsic, body).size(), "a crust of 66 wt% silica creeps at 400 °C");
+        Seismicity mafic = seismicity(new StressCells(null), GRID, CrustColumn.uniform(0, BlockKind.ROCK));
+        mafic.heat((x, y, z) -> 400);
+        mafic.silica(k -> me.alex4386.typhon.core.field.RockTable.silicaWt(k, 52, 52));
+        assertTrue(update(mafic, body).size() > 0, "a crust of 52 wt% silica still quakes at 400 °C");
+    }
+
     @Test
     void theNextCellTakesSneddonsShareOfTheDrop() {
         // (2/π)[q/√(1 − q²) − arcsin q] at q = 1/2

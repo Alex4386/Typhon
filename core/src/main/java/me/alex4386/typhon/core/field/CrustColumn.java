@@ -103,9 +103,15 @@ public final class CrustColumn {
         return RockTable.velocityStrengthening(kindAt(elevationM));
     }
 
-    /** Temperature above which the rock at an elevation slips stably, without quakes (°C): {@link RockTable#plasticOnsetC}. */
-    public double plasticOnsetCAt(double elevationM) {
-        return RockTable.plasticOnsetC(kindAt(elevationM));
+    /**
+     * Temperature above which the rock at an elevation creeps instead of breaking in quakes (°C):
+     * {@link RockTable#plasticOnsetC}.
+     *
+     * @param silicaWt SiO2 (wt%) of a kind for the world's settings ({@link RockTable#silicaWt})
+     */
+    public double plasticOnsetCAt(double elevationM, java.util.function.ToDoubleFunction<BlockKind> silicaWt) {
+        BlockKind k = kindAt(elevationM);
+        return RockTable.plasticOnsetC(k, silicaWt.applyAsDouble(k));
     }
 
     /** Lithostatic pressure at an elevation (Pa), 0 at and above the surface. */
