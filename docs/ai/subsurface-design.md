@@ -1624,7 +1624,8 @@ above 1 ppm, or spring discharge), when a shallow value changes by a quantum. On
 Placement inside the cell is deterministic and uses block-level data, so features do not line up
 with the cell grid: the shallow fields are interpolated bilinearly between cell centres to each
 block column; springs, pools and geysers go to the column where interpolated head minus the real
-floor is largest, fumaroles to the column where interpolated steam flux × the surface kind's K is
+floor is largest (not under a sulfur spike; a crust block the water takes goes back to the
+ground's sulfur), fumaroles to the column where interpolated steam flux × the surface kind's K is
 largest. Only exact ties fall back to coordinate order (flagged closure).
 A scaled block is thousands of m³, so "one block of sulfur = one block volume of sulfur" would need
 thousands of tonnes and never appear; a real fumarole crust is centimetres thick, hence the display
@@ -2411,7 +2412,7 @@ Everything not derived. Material properties and published law coefficients are n
 | two spike segments (`SPIKE_SEGMENTS`) | sulfur crust (S5) | vanilla | the game's own spike length; it does not grow a standing spike |
 | features near a player within 64 blocks (`VIEW_BLOCKS`) puff and alter their ground | `Geothermal.viewers` (S5) | performance / presentation | what no player is near is not drawn; the fields go on |
 | a pool's blocks read back 100 steps after writing; a refused feature retries after 100 steps; a player gets a cue at most every 40 steps | `CHECK_STEPS`, `RETRY_STEPS`, `CUE_STEPS` (S5) | numerical | lets the host's writes land before they are checked |
-| a spring carries off at most 0.2 of the heat its top cell holds above the air per look | `DISCHARGE_SHARE` (S5) | numerical | keeps an explicit step stable |
+| a spring carries off at most 0.2 of the heat its top cell holds above the air per look | `DISCHARGE_SHARE` (S5) | numerical | keeps an explicit step stable. Taken wherever water seeps out of a warm column, whatever the column is named (a name that took the heat would undo itself) |
 | at most 4096 effects queued, 4 sulfur blocks per pass, 8 columns per sweep step | `Geothermal` (S5) | performance | spreads work over ticks; dropped effects are counted |
 | sulfur crust log10 K −4, porosity 0.30 | `RockTable` (S5) | uncertain coefficient | a friable crust of crystals; tighter numbers sealed pools |
 | plants: 60 °C; wood: 300 °C; burns: above 120 °C, 2 fire ticks per K, at most 100; spawns: above 50 °C; cooking: above 70 °C | `EffectRules` (S5) | gameplay thresholds | 60 and 300 °C as in 2.10; the rest from the legacy plugin's feel |

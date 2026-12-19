@@ -6343,6 +6343,56 @@ only; no result changes, no ceiling raised, no stall added to the known list.
   `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked`.
   `:core:longTest` and the game tests were not run.
 
+Step dike-features (2026-12-19), owner decision: `DikeFeaturesTest` (long) failed before
+this stage's steps too (fix rounds above). At day 400 after the freeze, `WARM_GROUND` 574, 4
+springs, a fumarole and a geyser were left, and springs and fumaroles went on and off every
+hour. Three causes; the test's checks are unchanged.
+
+- The rig gave up the heat field's work at the shore.
+  - `GeoRig.hours` ticked an hour in one call. A section fed every call (by the hydrothermal
+    pass) with a 256 s step was 3600 s behind at each call, past `maxLagS` (600 s), so it
+    gave the whole hour up: no conduction inside it, and no loss to the air. The dike's own
+    cells stayed at 5300 °C for 400 days.
+  - Only the lateral water flow and the cross-section faces moved heat there. The top cells
+    at the shore warmed from 60 to 130 °C between days 330 and 380, over 25 °C ground.
+  - Giving up a long call's time is the heat field's contract (`HeatFieldTest` jumps 3e9 s
+    and expects it), so the field is unchanged. The rig now ticks the hour in calls of 100
+    ticks (360 s), under `maxLagS`. `DikeFeaturesTest` takes 430 s instead of 125 s,
+    `GeothermalTest` 100 s instead of 35 s.
+  - A server's call is one tick, so this never happens there. Other rigs that tick more
+    than 600 s a call lose heat-field time the same way; they were not checked.
+- A spring's pool fed itself.
+  - When the table fell a few millimetres under the ground, the pool drained back at the unit
+    gradient (360 t an hour). That lifted the table 0.45 m over the ground, and it seeped out
+    as a spring again. Without the pool the table stood under the ground: no spring.
+  - Fixed (`Geothermal.drain`, `Groundwater.roomKg`): a pool seeps no more than the drained
+    pores between the table and the ground hold.
+- A spring's water took heat only while the column was named a hot spring.
+  - At 37 °C the name took the heat (`discharge`), the column fell to 33 °C and lost the
+    name, then warmed back. Now the water that seeps out carries its heat whatever the column
+    is named.
+- Found on the way (`GeothermalTest`, with the rig's new trajectory): a pool's water took a
+  crust block as its top level, and the feature still counted the crust (144 against 143
+  blocks in the world). Now the water that takes a crust block clears it, and its sulfur goes
+  back to the ground (`GasField.returnSulfurKg`), where a pool's bed is drawn from. A pool
+  does not anchor under a spike.
+- Result: all retired by day 231 after the freeze; last seen geysers day 179, springs 205,
+  fumaroles 230. In the traces, feature changes over the whole run fell from 18,700 to
+  2,500 (with the heat field stepping and the two `Geothermal` fixes).
+- Tests: `:core:test` 1034 tests, all pass. `DikeFeaturesTest` passes. The other long tests,
+  the tick guard and the game tests were not run (`GeoRig` is used only by the geo tests).
+- Still flickering, not fixed here (seen in the traces, before the rig's change, with the
+  heat field stepping):
+  - Fumaroles in the dry upper slope: the steam leaving a column is 3e-2 kg/m²/s one hour and
+    0 the next (the hydrothermal pass boils a cell down to its boiling point in one step).
+    `STEAM_AVERAGE_S` (4096 s) is about one step of the rig, so the average does not smooth
+    it. It stops as the ground cools, before the springs retire.
+  - A fumarole that turns into a continuous geyser and back at the shore (x 62, z 2): its
+    steam average jumps from 9e-4 to 1.2e-2 kg/m²/s within an hour.
+  - A spring's pool still fills a whole block (4,200 t at the rig's scale) from the ground
+    under it at once, which drops the table 5.3 m. A pool fed by its spring's discharge would
+    not. That changes how pools fill, so it is left for a step of its own.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
