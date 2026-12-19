@@ -7383,6 +7383,45 @@ Tests (`:core:test`, 1073 tests, 7 fail):
   fix above (with no tail the eruption would end at the fountain's end).
 - The tick guard, the long tests and the game tests were not run.
 
+Step reopen-reads (2026-12-20): the region reads after a world opens are taken within the budget.
+
+- Owner rule: never block the server. Tick guard "save during sprint and reload" failed on the
+  products engine "after open" (4–9 ms): regions read and parsed whole on the world's thread.
+- Changed:
+  - `DepositGround`, `WaterLayer` and `GasLayer` read a region in pieces
+    (`RegionLayer.readInPieces`): a column, or a row of cells, at a time. The file is read and
+    inflated off the thread as before (`LayerStore.request`); `takeRead` parses it within the
+    engine's budget. A whole read is the same pieces at once.
+  - A bomb plan's flight that meets ground whose surface patch is still on disk is thrown away
+    and flown again once the read is in (`BombField.World.onDisk`). Before, `Launcher.fly` read
+    and inflated the patch on the world's thread (`SurfaceModel.read`, up to 11 ms).
+- Not changed: a region taken through `LayerStore.region` without a request first is still read
+  whole on the caller. Seen after the open: `DepositLedger.lavaFroze` (lava engine), the water
+  read in a serve, the gas field's elevations (`Terrain.knownY`). All are known stalls with their
+  own ceiling.
+- Tests: new `DepositGroundSnapshotTest.aReadInPiecesReadsWhatTheWholeReads`,
+  `PermeabilityTest.aPatchReadInPiecesReadsWhatTheWholeReads`,
+  `GasFieldTest.aPatchReadInPiecesReadsWhatTheWholeReads`.
+- Tick guard, each scenario alone (`typhon.tickguard.only`):
+  - "save during sprint and reload", three runs: the products engine "after open" has no
+    overrun (before: one of 4.5–11.4 ms in every run). One run passed. Two failed on plain ticks
+    before the reopen: `Tephra.addInto` 10.2 ms, a `HeatSection` allocation 11.7 ms, and the first
+    call of a lambda in `Pdc.step` (5.8 ms; run alone, the warm-up does not always reach it).
+  - "maar", four runs: its own check failed in three ("the explosions did not repeat": once
+    0 craters and 256 contained, before the water, gas and bomb changes; twice 1 crater and 0
+    contained). One run passed the check and the timing.
+  - "surtsey": fails on plain ticks, `BombField.cell` in a plan (6.5 ms) and
+    `Groundwater.step` (11.7 ms).
+  - "fissure eruption": fails on plain ticks, `Terrain$Round.<init>` (6.8 ms), `GasField.publish`
+    (5.3 ms) and two of 8.3–10.0 ms with no stack.
+  - "exact sprint", "coarse sprint", "forecast", "gaia pre-aged volcano" and "lava with radiant
+    heat" pass ("lava with radiant heat" failed once before the water, gas and bomb changes, on a
+    `TerrainTile.<init>` tick of 9.7 ms).
+  - The failures other than the reload's are in engines and calls this step did not touch, most
+    at allocation sites. Reported, not fixed.
+- `:core:test`: 1076 tests, the same 7 fail as after step fountain-duration. The long tests and
+  the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
