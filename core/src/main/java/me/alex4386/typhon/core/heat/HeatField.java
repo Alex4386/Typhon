@@ -452,8 +452,18 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         int sy = Keys.sectionY(key), floor = bottomY.getAsInt(), ceiling = ceilingY.getAsInt();
         if (floor != HostWorld.UNKNOWN && (sy << 4) + 15 < floor) return null;
         if (ceiling != HostWorld.UNKNOWN && sy << 4 >= ceiling) return null;
+        // nothing but air, as guess() would make it: not worth a section, and none is made to find that out (36 KiB a
+        // section at scale 1, thrown away; performance, the same sections)
+        int layer = domain.grid.layer;
+        if (shapeTop.length < layer) shapeTop = new short[layer];
+        tops(domain, Keys.sectionX(key), Keys.sectionZ(key), shapeTop);
+        int lo = sy << 4, hi = lo + 15;
+        if (floor != HostWorld.UNKNOWN) lo = Math.max(lo, floor);
+        boolean solid = false;
+        for (int c = 0; c < layer && !solid; c++) solid = lo <= Math.min(hi, shapeTop[c]);
+        if (!solid) return null;
         HeatSection sec = new HeatSection(key, domain);
-        tops(sec);
+        System.arraycopy(shapeTop, 0, sec.top, 0, layer);
         guess(sec, null);
         sec.surfC = surface.climateC((sec.sx << 4) + 8, (sec.sz << 4) + 8);
         background(sec);
@@ -602,6 +612,16 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         return changed;
     }
 
+    /** The tops {@link #tops(HeatSection)} gives a section of {@code domain} at section column sx, sz, into {@code out}. */
+    private void tops(ScaleDomain domain, int sx, int sz, short[] out) {
+        CellGrid grid = domain.grid;
+        int n = grid.side, half = (1 << grid.shift) >> 1, datum = domain.scale.datumY();
+        for (int zc = 0; zc < n; zc++)
+            for (int xc = 0; xc < n; xc++)
+                out[zc * n + xc] = (short) Math.clamp(surface.topY((sx << 4) + (xc << grid.shift) + half, (sz << 4) + (zc << grid.shift) + half, datum),
+                        Short.MIN_VALUE, Short.MAX_VALUE);
+    }
+
     /**
      * The materials of a section nobody has read: the generic crust up to the top of each column, void
      * above it and below the melt-source level. With {@code before} (the tops as they were), cells
@@ -679,12 +699,22 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         }
     }
 
+    /** {@link #shape}'s lists before they are cut to length, kept from call to call (world thread). */
+    private int[] shapeList = new int[0];
+    private boolean[] shapeWet = new boolean[0];
+    /** The tops of a section {@link #allocate} may make, before it is made. */
+    private short[] shapeTop = new short[0];
+
     /** Derives what stepping needs from the materials and tops: exposed faces, the stability limit, the count of rock cells. */
     private void shape(HeatSection sec) {
         CellGrid grid = sec.domain.grid;
         int layer = grid.layer, n = grid.side, solid = 0, exposed = 0;
-        int[] list = new int[layer];
-        boolean[] wet = new boolean[layer];
+        if (shapeList.length < layer) {
+            shapeList = new int[layer];
+            shapeWet = new boolean[layer];
+        }
+        int[] list = shapeList;
+        boolean[] wet = shapeWet;
         double dx = grid.dxM(), limit = Double.POSITIVE_INFINITY;
         int half = (1 << grid.shift) >> 1;
         for (int c = 0; c < layer; c++) {
