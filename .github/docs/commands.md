@@ -33,6 +33,9 @@ instead and the body's pressure follows physics (see [settings](settings.md)).
 A guided start without `kg/s` stays inside the range of mass rates observed for that style, as
 close as the conduit allows.
 
+The duration counts the time the vent shows the style you asked for: a Hawaiian eruption's is its
+fountain's. After that the vent may still wane for a while before physics ends it.
+
 ## Forecast
 `/volcano <v> forecast [vent]` says what the volcano is expected to do. It changes nothing.
 

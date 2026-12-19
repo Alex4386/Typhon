@@ -146,7 +146,7 @@ public final class Reports {
         String style = c.guidedStyle != null ? "asked " + low(c.guidedStyle) + ", observed " + low(seen) : "observed " + low(seen);
         String target = c.guidedStyle == null || c.guidedTargetS != c.guidedTargetS ? ""
                 : Double.isInfinite(c.guidedTargetS) ? (c.repeats() ? ", repeating" : ", until stopped")
-                : ", ends in about " + Durations.text(Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS));
+                : ", " + low(c.guidedStyle) + " for about " + Durations.text(Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS)) + " more";
         return f("vent %s: %s on %s, %s%s; erupted %.3g m3 in %s", c.vent, c.system.erupting ? "erupting" : "open", feed, style, target,
                 c.system.eruptedM3, Durations.text(c.system.eruptionElapsedS));
     }

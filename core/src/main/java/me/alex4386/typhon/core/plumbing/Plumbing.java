@@ -1048,8 +1048,11 @@ public final class Plumbing {
         StyleSolver.Result result = StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.solveMagma);
         if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null, null, Double.NaN);
         ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config(), plan.conditions.fissure());
-        // the decline ends as the runtime ends it when the eruption asked for ends, at the age the conduit then has
-        Decline decline = new Decline(in, solution.magma(), plan.env, solution.overpressurePa(), plan.conditions.ageS());
+        // the decline ends as the runtime ends it when the eruption asked for ends, at the age the conduit then has; the time
+        // asked counts while the vent shows the style (owner decision 11: a Hawaiian's is its fountain's); an indefinite or
+        // repeating one is sized by its whole decline
+        Decline decline = new Decline(in, solution.magma(), plan.env, solution.overpressurePa(), plan.conditions.ageS(),
+                plan.indefinite ? null : plan.style);
         double drainEnd = decline.endPa() >= decline.startPa() && in.slotted()
                 ? Decline.drainEndPa(in, solution.magma(), plan.env, solution.overpressurePa()) : Double.NaN;
         return new GuidedSolve(result, decline, StyleSolver.holds(plan.style, plan.cause, in, solution.magma(), solution.overpressurePa(), plan.env),
@@ -1097,8 +1100,8 @@ public final class Plumbing {
                 interval = StyleSolver.repeatIntervalS(style);
                 expected = decline.durationS(capacity, recharge);
             } else {
-                recharge = decline.rechargeFor(capacity, target);
-                expected = decline.durationS(capacity, recharge);
+                recharge = decline.rechargeForStyle(capacity, target, 0);
+                expected = decline.styleDurationS(capacity, recharge, 0);
                 if (recharge == 0 && expected > 1.5 * target)
                     note = "the reservoir holds more than that: physics will run it for about " + Durations.text(expected)
                             + " unless you stop it (a real body is not drained faster)";
@@ -1151,7 +1154,7 @@ public final class Plumbing {
                             + " unless you stop it";
             } else {
                 recharge = 0;
-                feed.capacityM3PerPa = decline.capacityFor(target, 0);
+                feed.capacityM3PerPa = decline.capacityForStyle(target, 0, 0);
                 expected = target;
             }
             if (!(feed.capacityM3PerPa > 0)) feed.capacityM3PerPa = 1e-6; // a decline with no length: it ends at once
@@ -1208,7 +1211,8 @@ public final class Plumbing {
         double age = c.heldAgeS() + durationS; // the conduit's age when the time asked for is up (infinite for an indefinite one)
         // from now, its vent's crust as old as it is: a crusting vent still runs down to where the crust ends it
         double crustAge = c.system.crustAgeS;
-        Decline decline = new Decline(in, m, env, Math.max(now, Decline.lowestPressure(in, m, env, now, age)), age);
+        Decline decline = new Decline(in, m, env, Math.max(now, Decline.lowestPressure(in, m, env, now, age)), age,
+                Double.isInfinite(durationS) ? null : c.guidedStyle);
         if (c.feed instanceof GuidedFeed gf) {
             gf.plannedRadiusM = c.radiusM; // sized again below at the radius of now
             gf.replan = null;
@@ -1230,13 +1234,13 @@ public final class Plumbing {
         } else {
             c.guidedPlugPa = Double.NaN;
             if (c.feed instanceof GuidedFeed solved) {
-                solved.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(durationS, 0, crustAge));
+                solved.capacityM3PerPa = Math.max(1e-6, decline.capacityForStyle(durationS, 0, crustAge));
                 recharge = 0;
                 remaining = durationS;
             } else {
                 double capacity = c.feed.capacityM3PerPa();
-                recharge = decline.rechargeFor(capacity, durationS, crustAge);
-                remaining = decline.durationS(capacity, recharge, crustAge);
+                recharge = decline.rechargeForStyle(capacity, durationS, crustAge);
+                remaining = decline.styleDurationS(capacity, recharge, crustAge);
                 if (recharge == 0 && remaining > 1.5 * durationS)
                     note = "the reservoir's pressure needs about " + Durations.text(remaining) + " to fall; it is not drained faster";
             }
@@ -1296,7 +1300,9 @@ public final class Plumbing {
      * for the time left when the search began (flag: it ends within a few steps).
      */
     private void followRadius(ConduitState c, GuidedFeed feed, VentEnvironment env, java.util.function.BooleanSupplier stop) {
-        if (!c.system.erupting || c.repeats() || !Double.isFinite(c.guidedTargetS) || !(c.radiusM > 0)) {
+        // past the time asked there is nothing left to size: the vent wanes by physics
+        if (!c.system.erupting || c.repeats() || !Double.isFinite(c.guidedTargetS) || !(c.radiusM > 0)
+                || !(c.guidedTargetS > c.system.eruptionElapsedS)) {
             feed.replan = null;
             feed.resize = null;
             return;
@@ -1311,7 +1317,8 @@ public final class Plumbing {
             ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
             double now = feed.overpressurePa;
             // ended as the runtime ends it, at the age the conduit has when the time asked for is up
-            feed.replan = new Decline.Build(in, feed.magma, env, now, c.ageS() + Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS));
+            feed.replan = new Decline.Build(in, feed.magma, env, now, c.ageS() + Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS),
+                    c.guidedStyle);
             feed.replanRadiusM = c.radiusM;
         }
         if (!feed.replan.step(stop)) return;
@@ -1320,7 +1327,7 @@ public final class Plumbing {
         feed.plannedRadiusM = feed.replanRadiusM;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
         if (!(left > 0)) return;
-        feed.resize = decline.capacitySearch(left, feed.rechargeM3PerS, c.system.crustAgeS);
+        feed.resize = decline.styleCapacitySearch(left, feed.rechargeM3PerS, c.system.crustAgeS);
         if (!stop.getAsBoolean()) resize(feed, stop);
     }
 
@@ -1353,11 +1360,12 @@ public final class Plumbing {
                     c.fissure(), c.ageS() + (c.guidedTargetS - c.system.eruptionElapsedS));
             Magma magma = feed.magma;
             double length = c.lengthM, crust = c.crustDensityKgPerM3;
+            EruptionClassifier.Style sized = Double.isInfinite(c.guidedTargetS) ? null : style;
             resolveLater(c, env, () -> {
                 StyleSolver.Result r = StyleSolver.solve(style, null, intensity, env, conditions, magma);
                 if (!(r instanceof StyleSolver.StyleSolution s)) return new Resolved(r, null, null);
                 ConduitInput in = new ConduitInput(length, s.radiusM(), crust, copy, conditions.fissure());
-                return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa(), conditions.ageS()),
+                return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa(), conditions.ageS(), sized),
                         StyleSolver.holds(style, null, in, s.magma(), s.overpressurePa(), env));
             });
             return;
@@ -1379,7 +1387,7 @@ public final class Plumbing {
             else c.guidedPlugPa = feed.overpressurePa;
         } else if (left > 0) {
             // searched within the budget by followRadius, which steps next (flag: for the time left now)
-            feed.resize = decline.capacitySearch(left, feed.rechargeM3PerS, 0);
+            feed.resize = decline.styleCapacitySearch(left, feed.rechargeM3PerS, 0);
         }
     }
 

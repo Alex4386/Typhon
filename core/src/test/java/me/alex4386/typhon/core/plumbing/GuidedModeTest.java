@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
@@ -20,7 +21,8 @@ import java.io.IOException;
 
 /**
  * The guided mode: the site is supplied but no body erupts by itself; a user starts an eruption by
- * naming a style, the solver sizes it, and physics ends it after about the time asked for.
+ * naming a style, the solver sizes it, and physics ends it. The time asked counts while the vent shows the style (owner decision 11:
+ * a Hawaiian's is its fountain's).
  */
 class GuidedModeTest {
     private static PlumbingRig rig() {
@@ -31,19 +33,24 @@ class GuidedModeTest {
         return p.budget().get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
     }
 
-    /** Runs until the vent's eruption ended or {@code limitS} passed; returns how long it erupted (s). */
-    private static double runToEnd(PlumbingRig rig, String vent, double dtS, double limitS) {
+    /**
+     * Runs until the vent's eruption ended or {@code limitS} passed; returns how long the vent showed {@code style} (s): the
+     * eruption's time at the last step its vent did.
+     */
+    private static double runShowing(PlumbingRig rig, String vent, Style style, double dtS, double limitS) {
         Plumbing p = rig.plumbing;
-        ConduitState c = p.conduit(vent);
-        double t = 0, erupting = 0;
+        double t = 0, erupting = 0, showing = 0;
         while (t < limitS) {
             rig.tick(dtS);
             t += dtS;
             ConduitState now = p.conduit(vent);
-            if (now != null && now.system.erupting) erupting = now.system.eruptionElapsedS;
+            if (now != null && now.system.erupting) {
+                erupting = now.system.eruptionElapsedS;
+                if (EruptionClassifier.style(now.lastOutput) == style) showing = erupting;
+            }
             if (now == null || !now.system.erupting && erupting > 0) break;
         }
-        return c == null ? 0 : Math.max(erupting, c.system.eruptionElapsedS);
+        return showing;
     }
 
     @Test
@@ -89,8 +96,8 @@ class GuidedModeTest {
                     Plumbing.defaultSupply());
             assertNotNull(start.conduit(), "Hawaiian is feasible here: " + start.solution());
             assertInstanceOf(GuidedFeed.class, start.conduit().feed);
-            double ran = runToEnd(rig, "main", 30, 10 * hours * 3600);
-            assertEquals(hours * 3600, ran, 0.15 * hours * 3600, "physics ends it after about " + hours + " h, not at a timer");
+            double fountain = runShowing(rig, "main", Style.HAWAIIAN, 30, 10 * hours * 3600);
+            assertEquals(hours * 3600, fountain, 0.15 * hours * 3600, "physics ends its fountain after about " + hours + " h, not at a timer");
             assertTrue(erupted(p) > 0);
             // what the solved feed erupted was imposed: it entered the books as held and left them as erupted
             assertEquals(erupted(p), p.budget().get(MagmaBudget.HELD_IN, MagmaBudget.VOLUME), 1e-9 * erupted(p));
@@ -229,8 +236,8 @@ class GuidedModeTest {
         rig.run(60, 60); // an hour
         Plumbing.Extension e = p.extend("main", 2 * 3600);
         assertTrue(e.ok());
-        double ran = runToEnd(rig, "main", 30, 48 * 3600);
-        assertEquals(3 * 3600, ran, 0.2 * 3 * 3600, "an hour, then about two from the extend");
+        double fountain = runShowing(rig, "main", Style.HAWAIIAN, 30, 48 * 3600);
+        assertEquals(3 * 3600, fountain, 0.2 * 3 * 3600, "an hour of fountain, then about two from the extend");
         assertFalse(p.extend("nowhere", 3600).ok(), "no guided eruption there");
     }
 
@@ -247,6 +254,35 @@ class GuidedModeTest {
         ConduitState c = p.conduit("main");
         assertEquals(Style.HAWAIIAN, c.guidedStyle);
         assertInstanceOf(GuidedFeed.class, c.feed);
+    }
+
+    /**
+     * The time asked for a Hawaiian is its fountain's (owner decision 11): the decline built for the style finds where the vent
+     * stops showing it, above where the decline ends, and the capacity sized for the style's time gives that time down to there.
+     */
+    @Test
+    void theTimeAskedCountsWhileTheVentShowsTheStyle() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, 2 * 3600,
+                Plumbing.defaultSupply());
+        assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
+        StyleSolver.StyleSolution s = (StyleSolver.StyleSolution) start.solution();
+        ConduitState c = start.conduit();
+        ConduitInput in = new ConduitInput(c.lengthM, s.radiusM(), c.crustDensityKgPerM3, p.conduitConfig());
+        Decline d = new Decline(in, s.magma(), VentEnvironment.DRY, s.overpressurePa(), 2 * 3600, Style.HAWAIIAN);
+        assertTrue(d.styleEndPa() < d.startPa() && d.styleEndPa() > d.lowestPa(), "the fountain ends inside the decline: " + d.styleEndPa());
+        assertEquals(Style.HAWAIIAN, EruptionClassifier.style(Conduit.solve(in, s.magma(), d.styleEndPa(), VentEnvironment.DRY)));
+        assertNotEquals(Style.HAWAIIAN, EruptionClassifier.style(Conduit.solve(in, s.magma(), d.styleEndPa() - 1e-3 * (d.startPa() - d.styleEndPa()),
+                VentEnvironment.DRY)), "below its end the vent is no longer Hawaiian");
+        double capacity = d.capacityForStyle(2 * 3600, 0, 0);
+        assertEquals(2 * 3600, d.styleDurationS(capacity, 0, 0), 1e-6 * 2 * 3600);
+        assertTrue(d.durationS(capacity, 0, 0) > d.styleDurationS(capacity, 0, 0), "the vent wanes on after its fountain");
+        // without a style the two are the same
+        Decline whole = new Decline(in, s.magma(), VentEnvironment.DRY, s.overpressurePa(), 2 * 3600);
+        assertTrue(Double.isNaN(whole.styleEndPa()));
+        assertEquals(whole.durationS(capacity, 0, 0), whole.styleDurationS(capacity, 0, 0));
     }
 
     /** The decline integral against the closed form of a conduit whose flux is linear in pressure. */

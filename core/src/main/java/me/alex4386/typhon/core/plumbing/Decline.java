@@ -2,6 +2,8 @@ package me.alex4386.typhon.core.plumbing;
 
 import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
@@ -13,12 +15,15 @@ import me.alex4386.typhon.core.physics.VentSurface;
  * longer stay open, by the same ends ({@code MagmaSystem}): the flow stops, rises too slowly to keep the
  * conduit molten at the age it has when the eruption ends ({@link ConduitInput#freezingSpeedMPerS(double)}),
  * or brings less heat than the crust over its free surface at the vent loses at the crust's age ({@link VentSurface}).
- * Used to size a guided eruption so that physics ends it after about the time asked for: its duration is
- * {@code C ∫ dP / (Q(P) − q)} over that range.
+ * Used to size a guided eruption: its duration is {@code C ∫ dP / (Q(P) − q)} over that range.
  *
  * <p>The crust starts where the flow falls below what keeps the surface molten, and its loss falls as it ages, so where the
  * crust ends the flow depends on how fast the pressure falls, that is on the capacity and the recharge: {@link #end} walks
  * the samples down with the clock. The samples reach down to where the conduit would end with no free surface.
+ *
+ * <p>A guided eruption's time counts only while the vent shows the style asked for (owner decision 11: a Hawaiian's time is
+ * its fountain's). A decline built for a style finds the pressure below which the steady vent no longer shows it
+ * ({@link #styleEndPa}); {@link #styleDurationS} is the time down to there, and the decline runs on below it to its end.
  */
 public final class Decline {
     /**
@@ -33,6 +38,11 @@ public final class Decline {
     private final Magma magma;
     private final VentEnvironment env;
     private final double startPa, endPa, lowestPa, startFlow, endFlow, ageS, surfaceM3PerS;
+    /**
+     * The overpressure below which the steady vent no longer shows the style the decline was built for (Pa); NaN where none
+     * was asked, the start does not show it, or it holds down to the lowest sample.
+     */
+    private final double styleEndPa;
     /**
      * Where the recharge holds the flow up before an end: when the conduit, held there, freezes (s from the start), once it
      * has cooled ({@link #followed}); NaN where it is held for good.
@@ -59,6 +69,14 @@ public final class Decline {
         this(new Build(in, magma, env, startPa, ageAtEndS).all());
     }
 
+    /**
+     * As {@link #Decline(ConduitInput, Magma, VentEnvironment, double, double)}, with the pressure where the vent stops
+     * showing {@code style} found ({@link #styleEndPa}); null for none.
+     */
+    public Decline(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS, Style style) {
+        this(new Build(in, magma, env, startPa, ageAtEndS, style).all());
+    }
+
     private Decline(Build b) {
         this.in = b.in;
         this.magma = b.magma;
@@ -69,6 +87,7 @@ public final class Decline {
         this.heldEndS = Double.NaN;
         this.endPa = b.openEnd;
         this.lowestPa = b.lowest;
+        this.styleEndPa = b.styleEnd;
         System.arraycopy(b.p, 0, p, 0, SAMPLES);
         System.arraycopy(b.w, 0, w, 0, SAMPLES);
         System.arraycopy(b.q, 0, q, 0, SAMPLES);
@@ -81,14 +100,18 @@ public final class Decline {
     /**
      * A decline worked out a flow at a time ({@link #step}), so that it can be spread over steps within a
      * budget: the lowest end's bisection (no free surface), the uncrusted surface's end's, then the samples, then the
-     * start's flow. The same numbers as the constructor's.
+     * start's flow, then, for a style, where the vent stops showing it. The same numbers as the constructor's.
      */
     public static final class Build {
         private final ConduitInput in;
         private final Magma magma;
         private final VentEnvironment env;
         private final double startPa, ageS, surfaceM3PerS, floorPa;
+        private final Style style;
         private double lo, hi, lowest, openEnd, x0, dx, startFlow;
+        /** The style's search: -1 the start not tried; then the bisection over the samples; then that of the pressure. */
+        private int styleAt = -1, styleBisections, styleLow, styleHigh;
+        private double styleGood, styleBad = Double.NaN, styleEnd = Double.NaN;
         private final double[] p = new double[SAMPLES], w = new double[SAMPLES], q = new double[SAMPLES];
         /**
          * -1: the lowest pressure not tried yet; 0..59 the bisection of the end with no free surface; 60: its lowest tried
@@ -103,6 +126,12 @@ public final class Decline {
         }
 
         public Build(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS) {
+            this(in, magma, env, startPa, ageAtEndS, null);
+        }
+
+        /** @param style the style whose end to find ({@link Decline#styleEndPa}); null for none */
+        public Build(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double ageAtEndS, Style style) {
+            this.style = style;
             this.in = in;
             this.magma = magma;
             this.env = env;
@@ -191,11 +220,58 @@ public final class Decline {
                 at++;
                 return;
             }
-            startFlow = flow(in, magma, env, startPa, ageS, surfaceM3PerS);
-            at++;
-            done = new Decline(this);
+            if (at == SAMPLING + SAMPLES) {
+                startFlow = flow(in, magma, env, startPa, ageS, surfaceM3PerS);
+                at++;
+                if (style == null) done = new Decline(this);
+                return;
+            }
+            if (styleStep()) done = new Decline(this);
+        }
+
+        /**
+         * One conduit solve of the style's search; true once it is done. The start first: where it does not show the style,
+         * none is found. Then a bisection over the samples for the highest that does not show it, below the lowest that does
+         * (flag: the style is taken to hold above its end and not below, as a waning feed shows it), and the bisection of the
+         * pressure between the two.
+         */
+        private boolean styleStep() {
+            if (styleAt == -1) {
+                if (!shows(startPa)) return true;
+                styleAt = 0;
+                styleLow = 0;
+                while (styleLow < SAMPLES && !(w[styleLow] > 0)) styleLow++;
+                if (styleLow == SAMPLES) return true; // no samples: a decline with no length
+                styleLow--; // below the lowest sample: taken as not showing it until a sample says
+                styleHigh = SAMPLES; // the start, which shows it
+                return false;
+            }
+            if (styleBad != styleBad) {
+                if (styleHigh - styleLow > 1) {
+                    int mid = (styleLow + styleHigh) >>> 1;
+                    if (shows(p[mid])) styleHigh = mid;
+                    else styleLow = mid;
+                    return false;
+                }
+                if (styleLow < 0 || !(w[styleLow] > 0)) return true; // it holds down to the lowest sample
+                styleGood = styleHigh == SAMPLES ? startPa : p[styleHigh];
+                styleBad = p[styleLow];
+            }
+            double mid = 0.5 * (styleGood + styleBad);
+            if (shows(mid)) styleGood = mid;
+            else styleBad = mid;
+            if (++styleBisections < STYLE_BISECTIONS) return false;
+            styleEnd = styleGood;
+            return true;
+        }
+
+        private boolean shows(double pa) {
+            return EruptionClassifier.style(Conduit.solve(in, magma, pa, env)) == style;
         }
     }
+
+    /** Bisection steps of the style's end (numerical): 2^-24 of a sample's span. */
+    private static final int STYLE_BISECTIONS = 24;
 
     /** The overpressure below which no magma rises through the conduit, whatever it is (Pa): −(ρ_crust − ρ) g L. */
     static double floorPa(ConduitInput in, Magma magma) {
@@ -340,6 +416,57 @@ public final class Decline {
         return end(capacityM3PerPa, rechargeM3PerS, crustAgeS).durationS();
     }
 
+    /**
+     * The overpressure below which the steady vent no longer shows the style the decline was built for (Pa); NaN where none
+     * was asked, the start does not show it, or it holds down to the lowest sample.
+     */
+    public double styleEndPa() {
+        return styleEndPa;
+    }
+
+    /**
+     * How long the vent shows the style the decline was built for (s): the time down to {@link #styleEndPa}, or the whole
+     * decline where that comes first or none was found ({@link #durationS(double, double, double)}). Infinite where the
+     * recharge holds the flow up before.
+     */
+    public double styleDurationS(double capacityM3PerPa, double rechargeM3PerS, double crustAgeS) {
+        double whole = durationS(capacityM3PerPa, rechargeM3PerS, crustAgeS);
+        if (styleEndPa != styleEndPa) return whole;
+        return Math.min(whole, timeDownToS(styleEndPa, capacityM3PerPa, rechargeM3PerS));
+    }
+
+    /**
+     * The time the feed takes from the start down to {@code pa} (s), C ∫ dP / (Q − q) over the samples above it, the sample
+     * that holds it by its share above it; infinite where the recharge holds the flow up before.
+     */
+    private double timeDownToS(double pa, double capacityM3PerPa, double rechargeM3PerS) {
+        double floor = floorPa(in, magma), t = 0;
+        for (int i = SAMPLES - 1; i >= 0; i--) {
+            if (!(w[i] > 0)) continue;
+            double net = q[i] - rechargeM3PerS;
+            if (!(net > 0)) return Double.POSITIVE_INFINITY;
+            // the samples are even in ln(P − P₀), each w = (P − P₀) dx wide about its pressure
+            double over = p[i] - floor, half = 0.5 * w[i] / over;
+            double upper = floor + over * Math.exp(half), lower = floor + over * Math.exp(-half);
+            double share = lower >= pa ? 1 : Math.clamp((upper - pa) / (upper - lower), 0, 1);
+            t += capacityM3PerPa * w[i] * share / net;
+            if (share < 1) return t;
+        }
+        return t;
+    }
+
+    /** The capacity at which the vent shows the style for {@code durationS} ({@link #styleDurationS}; m³/Pa); NaN where none does. */
+    public double capacityForStyle(double durationS, double rechargeM3PerS, double crustAgeS) {
+        CapacitySearch search = styleCapacitySearch(durationS, rechargeM3PerS, crustAgeS);
+        search.step(() -> false);
+        return search.capacity();
+    }
+
+    /** {@link #capacityForStyle} a walk of the samples at a time, to spread over steps within a budget. */
+    public CapacitySearch styleCapacitySearch(double durationS, double rechargeM3PerS, double crustAgeS) {
+        return new CapacitySearch(durationS, rechargeM3PerS, crustAgeS, true);
+    }
+
     /** The capacity at which the decline lasts {@code durationS} with that recharge (m³/Pa), from an uncrusted surface. */
     public double capacityFor(double durationS, double rechargeM3PerS) {
         return capacityFor(durationS, rechargeM3PerS, 0);
@@ -358,18 +485,21 @@ public final class Decline {
 
     /** {@link #capacityFor(double, double, double)} a walk of {@link #end} at a time, to spread over steps within a budget. */
     public CapacitySearch capacitySearch(double durationS, double rechargeM3PerS, double crustAgeS) {
-        return new CapacitySearch(durationS, rechargeM3PerS, crustAgeS);
+        return new CapacitySearch(durationS, rechargeM3PerS, crustAgeS, false);
     }
 
     /** {@link #capacityFor(double, double, double)} a walk of {@link #end} at a time: the same numbers. */
     public final class CapacitySearch {
         private final double durationS, recharge, crustAgeS;
+        /** Whether the time asked is the style's ({@link #styleDurationS}), not the whole decline's. */
+        private final boolean style;
         private double hi = Double.NaN, lo;
         private int grow, bisections;
         private boolean bracketed, done;
         private double capacity = Double.NaN;
 
-        private CapacitySearch(double durationS, double rechargeM3PerS, double crustAgeS) {
+        private CapacitySearch(double durationS, double rechargeM3PerS, double crustAgeS, boolean style) {
+            this.style = style;
             this.durationS = durationS;
             this.recharge = rechargeM3PerS;
             this.crustAgeS = crustAgeS;
@@ -388,23 +518,27 @@ public final class Decline {
         private void one() {
             if (hi != hi) {
                 // first a capacity that lasts longer, by doubling from the one of the decline with no crust
-                double unit = durationS(1, recharge, crustAgeS);
+                double unit = lasts(1);
                 hi = Double.isFinite(unit) && unit > 0 ? durationS / unit : 1;
                 return;
             }
             if (!bracketed) {
-                if (durationS(hi, recharge, crustAgeS) >= durationS) bracketed = true;
+                if (lasts(hi) >= durationS) bracketed = true;
                 else if (++grow > CAPACITY_DOUBLINGS) done = true;
                 else hi *= 2;
                 return;
             }
             double mid = 0.5 * (lo + hi);
-            if (durationS(mid, recharge, crustAgeS) < durationS) lo = mid;
+            if (lasts(mid) < durationS) lo = mid;
             else hi = mid;
             if (++bisections < CAPACITY_BISECTIONS) return;
             double c = 0.5 * (lo + hi);
             capacity = c > 0 ? c : Double.NaN;
             done = true;
+        }
+
+        private double lasts(double capacity) {
+            return style ? styleDurationS(capacity, recharge, crustAgeS) : durationS(capacity, recharge, crustAgeS);
         }
 
         /** The capacity (m³/Pa), once done; NaN where none lasts that long. */
@@ -432,6 +566,25 @@ public final class Decline {
         for (int i = 0; i < 80; i++) {
             double mid = 0.5 * (lo + hi);
             if (durationS(capacityM3PerPa, mid, crustAgeS) < durationS) lo = mid;
+            else hi = mid;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    /** As {@link #rechargeFor(double, double, double)}, for the time the vent shows the style ({@link #styleDurationS}). */
+    public double rechargeForStyle(double capacityM3PerPa, double durationS, double crustAgeS) {
+        if (styleDurationS(capacityM3PerPa, 0, crustAgeS) >= durationS) return 0;
+        // a recharge at the least flow over the style's span holds it there for good
+        double least = endFlow;
+        if (styleEndPa == styleEndPa) {
+            least = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < SAMPLES; i++) if (w[i] > 0 && p[i] >= styleEndPa) least = Math.min(least, q[i]);
+            if (!Double.isFinite(least)) least = endFlow;
+        }
+        double lo = 0, hi = least;
+        for (int i = 0; i < 80; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (styleDurationS(capacityM3PerPa, mid, crustAgeS) < durationS) lo = mid;
             else hi = mid;
         }
         return 0.5 * (lo + hi);
@@ -569,6 +722,7 @@ public final class Decline {
         this.surfaceM3PerS = d.surfaceM3PerS;
         this.lowestPa = Math.max(d.lowestPa, endPa);
         this.endPa = Math.max(d.endPa, endPa);
+        this.styleEndPa = d.styleEndPa;
         double least = Double.POSITIVE_INFINITY;
         for (int i = 0; i < SAMPLES; i++) {
             p[i] = d.p[i];
