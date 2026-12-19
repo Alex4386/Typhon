@@ -276,13 +276,29 @@ public final class DenseLayer {
     public record Steam(float[] peakKgPerM2S, float[] peakRatio, float[] blastS, float[] blastKgPerM2S, float[] blastCriticalKgPerM2S,
                         float[] blastThicknessM) {}
 
-    /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
+    /**
+     * How many cells of the dense layer alone one cell counts for, for {@link Lanes#MIN_CELLS}, in a step part where the
+     * surge works too: a cell of the surge costs about 10 to 100 times one of the dense layer alone (terminal speeds,
+     * air, heat). Chosen with {@link Lanes#MIN_CELLS}: 16 and 64 ran alike, 1 left the surge on one thread.
+     */
+    static final long SURGE_WORK = 16;
+
+    /**
+     * Solves one phase until the flow has stopped or {@link Input#maxS} has passed. A large flow's steps are worked over
+     * rows and columns on the density currents' own threads ({@link Lanes#shared}); the result is the same bit for bit as on
+     * one thread.
+     */
     public static Result solve(Input in) {
+        return solve(in, Lanes.shared());
+    }
+
+    /** {@link #solve(Input)} on the given lanes. */
+    static Result solve(Input in, Lanes lanes) {
         final int nx = in.nx, nz = in.nz, n = nx * nz;
         final double dx = in.cellM, area = dx * dx, rho = in.bulkDensity;
         final double t0 = in.retardingStressPa / rho, zeta = in.velocityCoeff;
         final DiluteLayer.Input sin = in.surge;
-        final DiluteLayer surge = new DiluteLayer(nx, nz, dx, sin, in.temperatureC);
+        final DiluteLayer surge = new DiluteLayer(nx, nz, dx, sin, in.temperatureC, lanes.lanes);
 
         // ground slope: sin α per axis and cos α of the steepest slope, central differences (one-sided at edges)
         double[] sx = new double[n], sz = new double[n], cosA = new double[n];
@@ -348,9 +364,6 @@ public final class DenseLayer {
         double loftedM3 = 0, loftStartS = Double.NaN, loftEndS = Double.NaN;
         float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n], sCAt = new float[n];
         float[] sWAt = new float[n], sDAt = new float[n];
-        double[] suspension = new double[2];
-        // a face's two fluxes (flux's scratch)
-        final double[] fl = new double[3], frr = new double[3];
         Arrays.fill(sCAt, Float.NaN);
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
@@ -374,37 +387,70 @@ public final class DenseLayer {
         // a step never outruns a layer as deep as a cell is long (numerical bound for a still, filling source)
         final double dtMax = CFL * Math.sqrt(dx / G);
 
+        // what each row (or column) of a step adds up, summed in order after the step's part: the same sums whatever thread
+        // works a row (see Lanes)
+        final int span = Math.max(nx, nz);
+        final double[] rowSpeed = new double[span], rowLeft = new double[span], rowSurgeLeft = new double[span], rowCarriedLeft = new double[span];
+        final double[] colLeft = new double[span], colSurgeLeft = new double[span], colCarriedLeft = new double[span];
+        final boolean[] rowMoving = new boolean[span], rowAloft = new boolean[span], rowLifted = new boolean[span];
+        // per row of the exchange: air taken in, carried lofted, air lofted, heat and heat capacity lofted, volume and mass lofted
+        final int sumsOf = 7;
+        final double[][] rowSums = new double[sumsOf][span];
+        final double[] rowUnder = new double[span];
+        final int[] rowHeldLo = new int[span], rowHeldHi = new int[span];
+        final int laneCount = lanes.lanes;
+        final double[][] flOf = new double[laneCount][3], frOf = new double[laneCount][3];
+
         while (true) {
-            boolean sourceOn = t < in.durationS && anySource;
+            final boolean sourceOn = t < in.durationS && anySource;
             double smax = sourceOn ? Math.max(in.solidsKgPerS > 0 ? in.entrySpeedMPerS : 0, sin.sourceKgPerS() > 0 ? sin.entrySpeedMPerS() : 0) : 0;
             box.around(held, sourceOn ? ringBox : null);
-            boolean moving = false;
-            for (int k = box.k0; k <= box.k1; k++)
+            final long cells = box.i0 > box.i1 ? 0 : (long) (box.i1 - box.i0 + 1) * (box.k1 - box.k0 + 1);
+            lanes.each(box.k0, box.k1, cells, (k, l) -> {
+                double s = 0;
+                boolean mv = false, al = false;
                 for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
                     rest[c] = qx[c] == 0 && qz[c] == 0;
                     if (!rest[c]) {
-                        moving = true;
+                        mv = true;
                         double u = Math.hypot(qx[c], qz[c]) / h[c];
-                        smax = Math.max(smax, u + Math.sqrt(G * Math.max(0, h[c]) * cosA[c]));
+                        s = Math.max(s, u + Math.sqrt(G * Math.max(0, h[c]) * cosA[c]));
                     }
+                    if (surge.hs[c] != 0 || surge.m[c] != 0) al = true;
                 }
-            boolean aloft = surge.any(box);
+                rowSpeed[k] = s;
+                rowMoving[k] = mv;
+                rowAloft[k] = al;
+            });
+            boolean moving = false, anyAloft = false;
+            for (int k = box.k0; k <= box.k1; k++) {
+                smax = Math.max(smax, rowSpeed[k]);
+                moving |= rowMoving[k];
+                anyAloft |= rowAloft[k];
+            }
+            final boolean aloft = anyAloft;
+            final long work = aloft ? cells * SURGE_WORK : cells;
             if (!sourceOn && !moving && !aloft) break;
             if (t >= in.maxS) break;
-            if (aloft) smax = Math.max(smax, surge.maxSpeed(in.ground, h, box));
+            if (aloft) {
+                lanes.each(box.k0, box.k1, work, (k, l) -> rowSpeed[k] = surge.maxSpeedRow(in.ground, h, box, k));
+                for (int k = box.k0; k <= box.k1; k++) smax = Math.max(smax, rowSpeed[k]);
+            }
             double dt = smax > 0 ? Math.min(dtMax, CFL * dx / smax) : dtMax;
             if (sourceOn && t + dt > in.durationS) dt = in.durationS - t;
             if (t + dt > in.maxS) dt = in.maxS - t;
-            double r = dt / dx;
+            final double stepS = dt, r = dt / dx;
 
-            box.clear(dh);
-            box.clear(dqx);
-            box.clear(dqz);
-            box.clear(dtr);
-            for (double[] d : ddk) box.clear(d);
-            // x faces, west edge to east edge
-            for (int k = box.k0; k <= box.k1; k++) {
-                int row = k * nx;
+            // x faces, west edge to east edge, row by row: a row's faces change only its cells
+            lanes.each(box.k0, box.k1, work, (k, l) -> {
+                int row = k * nx, from = box.i0 + row, to = box.i1 + 1 + row;
+                Arrays.fill(dh, from, to, 0);
+                Arrays.fill(dqx, from, to, 0);
+                Arrays.fill(dqz, from, to, 0);
+                Arrays.fill(dtr, from, to, 0);
+                for (double[] d : ddk) Arrays.fill(d, from, to, 0);
+                double[] fl = flOf[l], frr = frOf[l];
+                double left = 0;
                 for (int f = box.faceX0(), fEnd = box.faceX1(); f <= fEnd; f++) {
                     int lc = f > 0 ? row + f - 1 : -1, rc = f < nx ? row + f : -1;
                     double fh, fn, ft, fr;
@@ -434,14 +480,13 @@ public final class DenseLayer {
                         int c = lc >= 0 ? lc : rc;
                         double out = lc >= 0 ? qx[c] : -qx[c]; // outward normal momentum
                         if (out > 0 && !rest[c]) {
-                            double[] fc = fl;
-                            flux(h[c], qx[c], qz[c], cosA[c], fc);
-                            fh = fc[0];
-                            fn = fc[1];
-                            ft = fc[2];
+                            flux(h[c], qx[c], qz[c], cosA[c], fl);
+                            fh = fl[0];
+                            fn = fl[1];
+                            ft = fl[2];
                             fr = fh * share(tr[c], h[c]);
                             for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
-                            leftKg += rho * Math.abs(fh) * dt * dx;
+                            left += rho * Math.abs(fh) * stepS * dx;
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
@@ -463,9 +508,19 @@ public final class DenseLayer {
                         dtr[rc] += fr;
                     }
                 }
-            }
-            // z faces, north edge to south edge; the normal is z, the tangent x
-            for (int i = box.i0; i <= box.i1; i++) {
+                rowLeft[k] = left;
+                if (aloft) {
+                    DiluteLayer.Lane sl = surge.lane(l);
+                    surge.clearRow(box, k);
+                    sl.carriedLeft = 0;
+                    rowSurgeLeft[k] = surge.facesX(box, k, stepS, sl);
+                    rowCarriedLeft[k] = sl.carriedLeft;
+                }
+            });
+            // z faces, north edge to south edge, column by column; the normal is z, the tangent x
+            lanes.each(box.i0, box.i1, work, (i, l) -> {
+                double[] fl = flOf[l], frr = frOf[l];
+                double left = 0;
                 for (int f = box.faceZ0(), fEnd = box.faceZ1(); f <= fEnd; f++) {
                     int lc = f > 0 ? i + (f - 1) * nx : -1, rc = f < nz ? i + f * nx : -1;
                     double fh, fn, ft, fr;
@@ -495,14 +550,13 @@ public final class DenseLayer {
                         int c = lc >= 0 ? lc : rc;
                         double out = lc >= 0 ? qz[c] : -qz[c];
                         if (out > 0 && !rest[c]) {
-                            double[] fc = fl;
-                            flux(h[c], qz[c], qx[c], cosA[c], fc);
-                            fh = fc[0];
-                            fn = fc[1];
-                            ft = fc[2];
+                            flux(h[c], qz[c], qx[c], cosA[c], fl);
+                            fh = fl[0];
+                            fn = fl[1];
+                            ft = fl[2];
                             fr = fh * share(tr[c], h[c]);
                             for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
-                            leftKg += rho * Math.abs(fh) * dt * dx;
+                            left += rho * Math.abs(fh) * stepS * dx;
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
@@ -524,28 +578,49 @@ public final class DenseLayer {
                         dtr[rc] += fr;
                     }
                 }
-            }
-            // gravity along the ground, from the old thickness
-            for (int k = box.k0; k <= box.k1; k++)
-                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                colLeft[i] = left;
+                if (aloft) {
+                    DiluteLayer.Lane sl = surge.lane(l);
+                    sl.carriedLeft = 0;
+                    colSurgeLeft[i] = surge.facesZ(box, i, stepS, sl);
+                    colCarriedLeft[i] = sl.carriedLeft;
+                }
+            });
+            // gravity along the ground, from the old thickness; the surge's slope and update, over the old state of both
+            // layers; then the dense layer's update
+            lanes.each(box.k0, box.k1, work, (k, l) -> {
+                int from = box.i0 + k * nx, end = box.i1 + k * nx;
+                for (int c = from; c <= end; c++) {
                     if (h[c] <= 0) continue;
                     dqx[c] -= dx * G * h[c] * sx[c];
                     dqz[c] -= dx * G * h[c] * sz[c];
                 }
-            // the surge's step, over the old state of both layers
-            if (aloft) leftKg += surge.step(dt, box);
-            // update
-            for (int k = box.k0; k <= box.k1; k++)
-                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                if (aloft) surge.updateRow(box, k, stepS);
+                for (int c = from; c <= end; c++) {
                     h[c] += r * dh[c];
                     qx[c] += r * dqx[c];
                     qz[c] += r * dqz[c];
                     tr[c] += r * dtr[c];
                 }
-            for (int j = 0; j < nk; j++) {
-                double[] v = dk[j], d = ddk[j];
-                for (int k = box.k0; k <= box.k1; k++)
-                    for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) v[c] += r * d[c];
+                for (int j = 0; j < nk; j++) {
+                    double[] v = dk[j], d = ddk[j];
+                    for (int c = from; c <= end; c++) v[c] += r * d[c];
+                }
+            });
+            for (int k = box.k0; k <= box.k1; k++) leftKg += rowLeft[k];
+            for (int i = box.i0; i <= box.i1; i++) leftKg += colLeft[i];
+            if (aloft) {
+                double surgeLeft = 0, carriedLeft = 0;
+                for (int k = box.k0; k <= box.k1; k++) {
+                    surgeLeft += rowSurgeLeft[k];
+                    carriedLeft += rowCarriedLeft[k];
+                }
+                for (int i = box.i0; i <= box.i1; i++) {
+                    surgeLeft += colSurgeLeft[i];
+                    carriedLeft += colCarriedLeft[i];
+                }
+                leftKg += surgeLeft;
+                surge.carriedLeftKg += carriedLeft;
             }
             // sources
             if (sourceOn) {
@@ -569,135 +644,182 @@ public final class DenseLayer {
             }
             t += dt;
             steps++;
+            final double now = t;
             // the layers trade mass; the surge's drag and lift-off; its peaks
-            for (int k = box.k0; k <= box.k1; k++) for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
-                surge.exchange(c, dt, h, qx, qz, tr, rho);
-                if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
-                surge.drag(c, dt);
-                if (surge.lifts(c)) {
-                    // the classes too coarse to rise with the cloud fall out where it lifts
-                    surge.fallOut(c, h, qx, qz, tr, rho);
-                    double carried = surge.g[c] * area;
-                    carriedLoftedKg += carried;
-                    airLoftedKg += surge.a[c] * area;
-                    loftedHeat += surge.q[c] * area;
-                    loftedCap += surge.capacityOf(c) * area;
-                    loftedM3 += Math.max(0, surge.hs[c]) * area;
-                    double kg = surge.remove(c) * area;
-                    lofted[c] += kg;
-                    loftedT[c] += kg * t;
-                    loftedKg += kg;
-                    loftedSolids[c] += kg - carried;
-                    if (Double.isNaN(loftStartS)) loftStartS = t - dt;
-                    loftEndS = t;
-                    continue;
-                }
-                double hsc = surge.hs[c];
-                if (hsc >= INUNDATED_M) {
-                    double ms = surge.m[c], rs = ms / hsc;
-                    boolean first = Float.isNaN(sArrival[c]);
-                    if (first) sArrival[c] = (float) t;
-                    sPassEnd[c] = (float) t;
-                    if (rs > sRho[c]) sRho[c] = (float) rs;
-                    if (hsc > sH[c]) sH[c] = (float) hsc;
-                    double vx = surge.px[c] / ms, vz = surge.pz[c] / ms;
-                    double p = 0.5 * rs * (vx * vx + vz * vz);
-                    if (p > sPeakP[c] || first) {
-                        sPeakP[c] = (float) p;
-                        sX[c] = (float) vx;
-                        sZ[c] = (float) vz;
-                        sRhoAt[c] = (float) rs;
-                        sHAt[c] = (float) hsc;
-                        sCAt[c] = (float) (surge.temperatureK(c) - 273.15);
-                        surge.suspension(c, suspension);
-                        sWAt[c] = (float) suspension[0];
-                        sDAt[c] = (float) suspension[1];
+            lanes.each(box.k0, box.k1, work, (k, l) -> {
+                DiluteLayer.Lane sl = surge.lane(l);
+                sl.entrained = 0;
+                double carriedL = 0, airL = 0, heatL = 0, capL = 0, m3L = 0, kgL = 0;
+                boolean lifted = false;
+                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                    surge.exchange(c, stepS, h, qx, qz, tr, rho, sl);
+                    if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
+                    surge.drag(c, stepS);
+                    if (surge.lifts(c)) {
+                        // the classes too coarse to rise with the cloud fall out where it lifts
+                        surge.fallOut(c, h, qx, qz, tr, rho, sl);
+                        double carried = surge.g[c] * area;
+                        carriedL += carried;
+                        airL += surge.a[c] * area;
+                        heatL += surge.q[c] * area;
+                        capL += surge.capacityOf(c) * area;
+                        m3L += Math.max(0, surge.hs[c]) * area;
+                        double kg = surge.remove(c) * area;
+                        lofted[c] += kg;
+                        loftedT[c] += kg * now;
+                        kgL += kg;
+                        loftedSolids[c] += kg - carried;
+                        lifted = true;
+                        continue;
+                    }
+                    double hsc = surge.hs[c];
+                    if (hsc >= INUNDATED_M) {
+                        double ms = surge.m[c], rs = ms / hsc;
+                        boolean first = Float.isNaN(sArrival[c]);
+                        if (first) sArrival[c] = (float) now;
+                        sPassEnd[c] = (float) now;
+                        if (rs > sRho[c]) sRho[c] = (float) rs;
+                        if (hsc > sH[c]) sH[c] = (float) hsc;
+                        double vx = surge.px[c] / ms, vz = surge.pz[c] / ms;
+                        double p = 0.5 * rs * (vx * vx + vz * vz);
+                        if (p > sPeakP[c] || first) {
+                            sPeakP[c] = (float) p;
+                            sX[c] = (float) vx;
+                            sZ[c] = (float) vz;
+                            sRhoAt[c] = (float) rs;
+                            sHAt[c] = (float) hsc;
+                            sCAt[c] = (float) (surge.temperatureK(c) - 273.15);
+                            surge.suspension(c, sl.suspension);
+                            sWAt[c] = (float) sl.suspension[0];
+                            sDAt[c] = (float) sl.suspension[1];
+                        }
                     }
                 }
+                rowSums[0][k] = sl.entrained;
+                rowSums[1][k] = carriedL;
+                rowSums[2][k] = airL;
+                rowSums[3][k] = heatL;
+                rowSums[4][k] = capL;
+                rowSums[5][k] = m3L;
+                rowSums[6][k] = kgL;
+                rowLifted[k] = lifted;
+            });
+            boolean lifted = false;
+            for (int k = box.k0; k <= box.k1; k++) {
+                surge.entrainedKg += rowSums[0][k];
+                carriedLoftedKg += rowSums[1][k];
+                airLoftedKg += rowSums[2][k];
+                loftedHeat += rowSums[3][k];
+                loftedCap += rowSums[4][k];
+                loftedM3 += rowSums[5][k];
+                loftedKg += rowSums[6][k];
+                lifted |= rowLifted[k];
             }
-            // retarding stress, plastic yield; water; peaks
-            for (int kb = box.k0; kb <= box.k1; kb++) for (int c = box.i0 + kb * nx, end = box.i1 + kb * nx; c <= end; c++) {
-                double hc = h[c];
-                if (in.water[c]) {
-                    if (shore != null && hc > 0) {
-                        // the steam of what entered over this step, against the critical rate under the layer running in
-                        int i = c % nx, k = c / nx;
-                        double hIn = 0;
-                        if (i > 0 && !in.water[c - 1]) hIn = Math.max(hIn, h[c - 1]);
-                        if (i < nx - 1 && !in.water[c + 1]) hIn = Math.max(hIn, h[c + 1]);
-                        if (k > 0 && !in.water[c - nx]) hIn = Math.max(hIn, h[c - nx]);
-                        if (k < nz - 1 && !in.water[c + nx]) hIn = Math.max(hIn, h[c + nx]);
-                        double traced = Math.clamp(tr[c], 0, hc);
-                        double rate = rho * ((hc - traced) * shore.steamPerKg() + traced * shore.tracedSteamPerKg(surge.settledK(c) - 273.15)) / dt;
-                        if (rate > stPeak[c]) stPeak[c] = (float) rate;
-                        if (hIn >= INUNDATED_M) {
-                            double crit = shore.critical(c, hIn), ratio = rate / crit;
-                            if (ratio > stRatio[c]) stRatio[c] = (float) ratio;
-                            if (ratio >= 1 && Float.isNaN(blastS[c])) {
-                                blastS[c] = (float) t;
-                                blastRate[c] = (float) rate;
-                                blastCrit[c] = (float) crit;
-                                blastH[c] = (float) hIn;
+            if (lifted) {
+                if (Double.isNaN(loftStartS)) loftStartS = t - dt;
+                loftEndS = t;
+            }
+            // retarding stress, plastic yield; water; peaks; then the cells either layer holds now, all inside the box the
+            // step worked on. A water cell reads the dense layer on its land neighbours, which this part does not change.
+            final float[] stPeakF = stPeak, stRatioF = stRatio, blastSF = blastS, blastRateF = blastRate, blastCritF = blastCrit, blastHF = blastH;
+            lanes.each(box.k0, box.k1, cells, (kb, l) -> {
+                double underRow = 0;
+                int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+                for (int c = box.i0 + kb * nx, end = box.i1 + kb * nx; c <= end; c++) {
+                    double hc = h[c];
+                    peak:
+                    {
+                        if (in.water[c]) {
+                            if (shore != null && hc > 0) {
+                                // the steam of what entered over this step, against the critical rate under the layer running in
+                                int i = c % nx, k = c / nx;
+                                double hIn = 0;
+                                if (i > 0 && !in.water[c - 1]) hIn = Math.max(hIn, h[c - 1]);
+                                if (i < nx - 1 && !in.water[c + 1]) hIn = Math.max(hIn, h[c + 1]);
+                                if (k > 0 && !in.water[c - nx]) hIn = Math.max(hIn, h[c - nx]);
+                                if (k < nz - 1 && !in.water[c + nx]) hIn = Math.max(hIn, h[c + nx]);
+                                double traced = Math.clamp(tr[c], 0, hc);
+                                double rate = rho * ((hc - traced) * shore.steamPerKg() + traced * shore.tracedSteamPerKg(surge.settledK(c) - 273.15)) / stepS;
+                                if (rate > stPeakF[c]) stPeakF[c] = (float) rate;
+                                if (hIn >= INUNDATED_M) {
+                                    double crit = shore.critical(c, hIn), ratio = rate / crit;
+                                    if (ratio > stRatioF[c]) stRatioF[c] = (float) ratio;
+                                    if (ratio >= 1 && Float.isNaN(blastSF[c])) {
+                                        blastSF[c] = (float) now;
+                                        blastRateF[c] = (float) rate;
+                                        blastCritF[c] = (float) crit;
+                                        blastHF[c] = (float) hIn;
+                                    }
+                                }
+                            }
+                            if (hc != 0) {
+                                underRow += rho * area * hc;
+                                under[c] += hc;
+                                underSurge[c] += tr[c];
+                                if (Float.isNaN(arrival[c])) arrival[c] = (float) now;
+                                passEnd[c] = (float) now;
+                                h[c] = 0;
+                            }
+                            qx[c] = 0;
+                            qz[c] = 0;
+                            tr[c] = 0;
+                            for (double[] v : dk) v[c] = 0;
+                            break peak;
+                        }
+                        if (hc < MIN_FLOWING_M) {
+                            qx[c] = 0;
+                            qz[c] = 0;
+                            break peak;
+                        }
+                        double q = Math.hypot(qx[c], qz[c]);
+                        if (q > 0) {
+                            double u = q / hc;
+                            double stop = stepS * (t0 + zeta * u * u);
+                            if (q <= stop) {
+                                qx[c] = 0;
+                                qz[c] = 0;
+                            } else {
+                                double keep = 1 - stop / q;
+                                qx[c] *= keep;
+                                qz[c] *= keep;
+                            }
+                        }
+                        if (hc >= INUNDATED_M) {
+                            if (Float.isNaN(arrival[c])) {
+                                arrival[c] = (float) now;
+                                peakC[c] = (float) in.temperatureC;
+                                passEnd[c] = (float) now;
+                                peakH[c] = (float) hc;
+                            }
+                            if (qx[c] != 0 || qz[c] != 0) passEnd[c] = (float) now;
+                            double ux = qx[c] / hc, uz = qz[c] / hc;
+                            double p = 0.5 * rho * (ux * ux + uz * uz);
+                            if (p > peakP[c]) {
+                                peakP[c] = (float) p;
+                                flowX[c] = (float) ux;
+                                flowZ[c] = (float) uz;
+                                peakH[c] = (float) hc;
                             }
                         }
                     }
-                    if (hc != 0) {
-                        underKg += rho * area * hc;
-                        under[c] += hc;
-                        underSurge[c] += tr[c];
-                        if (Float.isNaN(arrival[c])) arrival[c] = (float) t;
-                        passEnd[c] = (float) t;
-                        h[c] = 0;
-                    }
-                    qx[c] = 0;
-                    qz[c] = 0;
-                    tr[c] = 0;
-                    for (double[] v : dk) v[c] = 0;
-                    continue;
-                }
-                if (hc < MIN_FLOWING_M) {
-                    qx[c] = 0;
-                    qz[c] = 0;
-                    continue;
-                }
-                double q = Math.hypot(qx[c], qz[c]);
-                if (q > 0) {
-                    double u = q / hc;
-                    double stop = dt * (t0 + zeta * u * u);
-                    if (q <= stop) {
-                        qx[c] = 0;
-                        qz[c] = 0;
-                    } else {
-                        double keep = 1 - stop / q;
-                        qx[c] *= keep;
-                        qz[c] *= keep;
+                    if (h[c] != 0 || qx[c] != 0 || qz[c] != 0 || tr[c] != 0 || surge.holds(c)) {
+                        int i = c - kb * nx;
+                        if (i < lo) lo = i;
+                        if (i > hi) hi = i;
                     }
                 }
-                if (hc >= INUNDATED_M) {
-                    if (Float.isNaN(arrival[c])) {
-                        arrival[c] = (float) t;
-                        peakC[c] = (float) in.temperatureC;
-                        passEnd[c] = (float) t;
-                        peakH[c] = (float) hc;
-                    }
-                    if (qx[c] != 0 || qz[c] != 0) passEnd[c] = (float) t;
-                    double ux = qx[c] / hc, uz = qz[c] / hc;
-                    double p = 0.5 * rho * (ux * ux + uz * uz);
-                    if (p > peakP[c]) {
-                        peakP[c] = (float) p;
-                        flowX[c] = (float) ux;
-                        flowZ[c] = (float) uz;
-                        peakH[c] = (float) hc;
-                    }
+                rowUnder[kb] = underRow;
+                rowHeldLo[kb] = lo;
+                rowHeldHi[kb] = hi;
+            });
+            held.clear();
+            for (int k = box.k0; k <= box.k1; k++) {
+                underKg += rowUnder[k];
+                if (rowHeldLo[k] <= rowHeldHi[k]) {
+                    held.include(rowHeldLo[k], k);
+                    held.include(rowHeldHi[k], k);
                 }
             }
-            // the cells either layer holds now, all inside the box the step worked on
-            held.clear();
-            for (int k = box.k0; k <= box.k1; k++)
-                for (int i = box.i0; i <= box.i1; i++) {
-                    int c = i + k * nx;
-                    if (h[c] != 0 || qx[c] != 0 || qz[c] != 0 || tr[c] != 0 || surge.holds(c)) held.include(i, k);
-                }
         }
 
         // what rests is deposit, its traced part from the surge; what still moves when time ran out is flowing
@@ -825,11 +947,6 @@ public final class DenseLayer {
             if (o == null || o.i0 > o.i1) return;
             include(o.i0, o.k0);
             include(o.i1, o.k1);
-        }
-
-        /** Zeroes an array's cells in the box. */
-        void clear(double[] v) {
-            for (int k = k0; k <= k1; k++) Arrays.fill(v, i0 + k * nx, i1 + 1 + k * nx, 0);
         }
 
         /**
