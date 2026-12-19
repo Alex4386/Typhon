@@ -3383,6 +3383,56 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - So within the hour no rise speed freezes this fissure; the premise holds on that.
     - Coalesced share: 0.549 at 100 kg s⁻¹ m⁻¹ against 0.590 at 500.
     - Wilson & Head's steady limit is still 129 against the case's 100 (printed only).
+- Solver water (owner decisions 7-9 of 2026-12-19, step "solver-water"). The style solver keeps choosing
+  the magma's water by default. Keeping the vent's water is an option, and the scoring asks for each
+  style's own traits.
+  - Setting `guided.water` (live, per volcano): `free` (default) or `magma`. With `magma` a guided start
+    keeps the water of the magma it is given (the vent's `magma.water`, or the site's `source.water`),
+    up to what dissolves at the feed. The solver then chooses only silica, crystals, overpressure and
+    radius (`StyleSolver.Conditions.fixedWater`). A guided re-solve follows the same setting.
+  - The uncommitted attempt that always kept the water was not taken; its `fixedWater` flag was.
+  - Free water stays in the solver's own box (0.01–8 wt%), inside `source.water`'s range (0–10).
+  - Traits (`StyleSolver.traitMargin`), checked after the classifier names the point:
+    - Hawaiian: the fountain is 3–580 m high (`HAWAIIAN_FOUNTAIN_M`). Low end: a 3–5 m fissure
+      fountain feeding a channel on Kilauea's east rift (Flynn 1992). High end: 1,900 ft at Kilauea
+      Iki 1959 (Richter et al. 1970). Flag: higher fountains elsewhere (Izu-Oshima 1986) not read.
+    - Plinian: part of the column stays buoyant and spreads (`Column.Result.buoyant`).
+    - The traits bound the search; the classifier's margin still ranks the points inside them. The
+      reported margin is the smaller of the two.
+    - Tried first: the trait inside the score. It pulled the guided Hawaiian of `GuidedModeTest` to
+      5.7e3 kg/s through a 0.7 m conduit that ended at 9.8 h of the 12 asked (35 340 s); bounds only
+      give 1.45e5 kg/s, a 1.0 m conduit, and an end at 42 840 s.
+  - What the old scoring picked: the deepest Hawaiian of the default case was 1.0 wt% H2O with a
+    2.1 km fountain; Baugur's (3e5 kg/s, 2 km) had 0.06 wt% and no fountain. Now the default case
+    is 0.30 wt% H2O with a 382 m fountain.
+  - Tests that reproduce eruptions keep measured water:
+    - Baugur: 0.55 wt% H2O, Holuhraun's undegassed carrier melt (Hartley et al. 2018, CMP 173:10,
+      read; H2O/Ce 253 times the tephra glass's Ce). `GuidedFissureTest.HOLUHRAUN_MAGMA` with
+      `guided.water magma`. Bali et al. 2018 (the volatile paper) is behind a paywall: REQUESTS.md.
+    - Mauna Ulu: unchanged, Kilauea's whole magma kept.
+  - Kept-water Plinian tests use the 1991 Pinatubo dacite: melt 6.4 wt% H2O, 780 °C, 35 vol%
+    crystals (Rutherford & Devine 1996, read; bulk 64.5 wt% SiO2, Pallister et al. 1996, read).
+  - New tests: `StyleSolverTest` (a Hawaiian fountains within the heights, a Plinian column stays
+    buoyant, the kept water is the magma's, a dry magma's kept water gives no Plinian and says why),
+    `GuidedModeTest.aGuidedStartKeepsTheMagmasWaterWhenTheSettingSaysSo`.
+  - Results:
+    - `:core:test`, the guided, solver, campaign, control, bombs, tephra, PDC, ash, display, forecast,
+      pond, command-tree and settings-doc classes (134 tests): all pass but two that failed the same
+      way before this step, with the same numbers: `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`
+      (4.07e7 of 1.12e8 kg in the air) and `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`
+      (18.9°). Neither changed with the solver: the first keeps Kilauea's magma, the second's Plinian pick did not move.
+    - `:core:longTest`, `GuidedFissureTest` and `GuidedModeTest`: Baugur passes, 41.1 along against 8.3
+      across (5.0 to 1, 2.4 needed); its solved magma 47.7 wt% SiO2, 0.55 wt% H2O, 30 % crystals, a 576 m
+      fountain at the start (Holuhraun's were up to 133 m, Witt et al. 2018) and none left at the hour.
+      The coalescing case passes as before. Both Mauna Ulu cases fail as before, with the same numbers
+      (21.5 against 5.1; clots coalescing out to 150 m): their magma is kept, so the solver change does
+      not reach them.
+    - Tick guard, "hawaiian fountain" only (it is a guided Hawaiian): fails before and after, differently.
+      Before, its 2.1 km fountain threw 1.4e9 kg and no bombs pass finished. Now it throws 2.7e8 kg and
+      the passes finish (2.7e8 deposited, under 2e4 kg in the air), but ticks overrun 4.9–10.9 ms in
+      engines this step did not touch: `GasField.settle`, `Tephra.Layer.absorb`, `AshRaster.remove`,
+      terrain, water, serve and close. Over three runs the stacks moved each time. Reported, not fixed.
+    - Not run: the whole `:core:test`, the other tick-guard scenarios, the game tests.
 
 ### P11: PDC dense layer
 
