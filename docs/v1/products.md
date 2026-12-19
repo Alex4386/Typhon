@@ -5387,6 +5387,7 @@ As built, maar-level (2026-12-19): the magma's level in the conduit.
 - Owner decisions:
   - Whether a manual hold should let its body's head fall: hold the supply, not the
     pressure that makes the column reach the vent. Under the hold the level stays at the vent.
+    Decided 2026-12-19: both, as a setting (hold-modes below).
   - What confines the mix at the level. An open conduit's gas is at the vent's pressure,
     where the water does no work. An open hole under the table floods: water standing over the
     magma up to the table would confine it at ρw g (h − t), about 1 MPa for the 122 m level
@@ -5395,6 +5396,57 @@ As built, maar-level (2026-12-19): the magma's level in the conduit.
 - Tick guard `maar` (run alone, ceilings unchanged): fails its own check, "the explosions did
   not repeat", 0 explosions, the table at the vent 40 m. No overrun reported before it.
 - Thresholds: the row marked "maar-level" in `docs/ai/subsurface-design.md` 2.12.
+
+As built, hold-modes (2026-12-19): the manual hold holds the pressure or the supply.
+
+- Owner decision 1 (2026-12-19): two modes of the manual hold, as a setting. Both are physical
+  boundary conditions, so both are offered.
+- Setting `manual.hold` (choice, live, volcano): `pressure` (default) or `supply`.
+- `pressure`: as before. The body is held at the overpressure that gives the flux; what erupts
+  comes in from below (`ManualHold`, imposed flux in `MagmaSystem`).
+- `supply`: the asked flux S comes in from below and the body is not held.
+  - The conduit is no longer an imposed flux. `ConduitState` passes the body's own pressure,
+    withdrawal and inflow through, and `MagmaSystem` relaxes C dp/dt = S − Q(p) as for any feed.
+  - The deep source takes S as its supply (`MeltSource.supply`, booked as `manualIn`).
+  - A reservoir takes S as the conduit's inflow. While the conduit flows its volume is in the
+    relaxed pressure, and it mixes in as replacement (`ReservoirFinder.replace`); the rest of the
+    step it is recharge (`ReservoirFinder.recharge`). Booked as `manualIn`.
+  - A body at its rupture limit takes no S, as the deep source takes no site supply there.
+  - The conduit stays held open: no freezing end. `stop` ends it.
+  - With no flux asked, S is the flux the pressure hold would erupt (10 MPa).
+- What follows from the physics:
+  - The steady state is the same in both modes: Q(p) = S at the pressure the hold solves.
+  - Under `supply` a body below the pressure that lifts its column to the vent erupts nothing.
+    Its magma stands under the vent by the head it lacks (`ConduitPressure.standing`), and the
+    groundwater sees that level. It erupts after V β ΔP / S.
+  - A body whose own pressure changes (cooling, crystals, gas, cells lost) drives the flow
+    beside S. Under `pressure` the hold hides that.
+- Why `pressure` stays the default: the vent erupts the asked flux from the first step. Under
+  `supply` a body reaches the steady state only after its fill or relaxation time, C / (dQ/dp)
+  or V β ΔP / S, which is long for a large body.
+- Switching during an eruption takes effect at the next step. To `supply`: the body is let go at
+  the held pressure (booked as held, as `stop` does). To `pressure`: solved and held again.
+- Saved: the conduit's `manual` object gets `supply` and `fluxNowM3PerS`.
+- Integrator fix in `MagmaSystem.untilEnd`: a held-open conduit with an inflow now halves its
+  sub-steps towards the coherent floor, as the free-surface case already did.
+  - Without it, the steep flow of a wide conduit near its floor (5 m³/s within 80 Pa in the
+    test) was overshot to no flow in the first sub-step. The eruption then stopped and started
+    in every step, at the step size.
+  - Imposed-flux conduits (the pressure hold) do not reach this code. Conduits that are not held
+    open are unchanged. With no inflow the halving would not end, so it is not applied.
+- Tests (`PlumbingControlTest`):
+  - `aSupplyHoldFillsTheSourceFromBelowAndItsMagmaLevelFollows`: a source too weak to lift its
+    column. Its level stands (floor − p) / ρ g under the vent and rises; it erupts after
+    V β ΔP / S (to a step); the flow settles at S and the pressure at the hold's; `manualIn` is
+    S t; the books close; nothing comes in after `stop`.
+  - `theManualHoldFollowsItsSettingOnAReservoir`: pressure is the default; switched to supply
+    the reservoir is let go, S comes in per step, the books close; the mode is saved; switched
+    back it is held again at the solved pressure.
+- Seen in the reservoir test: the young sill's own cell changes add about 64 000 m³ every
+  second step. Under the supply hold that drives a flow far above S. Not changed here.
+- Not done: the maar runs still use the default. Whether `MaarLandformTest` or the tick guard's
+  `maar` scenario should run under `supply` is the owner's call.
+- No new chosen constants.
 
 As built, aseismic-sediment (2026-12-19): loose ground slips without quakes.
 

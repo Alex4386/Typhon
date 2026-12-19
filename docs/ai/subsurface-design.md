@@ -228,8 +228,11 @@ leaves. It no longer creates magma at the vent.
 - If the held reservoir merges into a larger one and loses its id, the eruption follows the heir
   with its hold and is solved again (`ReservoirFinder.heirs`, `Plumbing.followHeirs`). It ends only
   where the heir is another volcano's or under a user hold.
-- Saved as the conduit's `manual` object (flux, held pressure, style, keepStyle) and the body's
-  hold (`pressureHeld` on the reservoir or the source).
+- Saved as the conduit's `manual` object (flux, held pressure, style, keepStyle, the hold's mode,
+  the flux solved) and the body's hold (`pressureHeld` on the reservoir or the source).
+- A second mode, the supply hold (setting `manual.hold`, products step hold-modes, 2026-12-19):
+  the asked flux comes in from below and the body is not held. The pressure solved above is then
+  only the steady state the body settles at. See `docs/v1/products.md`, "As built, hold-modes".
 
 **Duration of a guided eruption, and forecasts (owner, 2026-12-11).**
 
