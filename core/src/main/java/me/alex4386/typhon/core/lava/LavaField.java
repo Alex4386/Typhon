@@ -225,7 +225,7 @@ public final class LavaField {
             double droppedM3, long placedBlocks, long waitingBlocks, int waitingCells, int cells, int activeCells,
             int sleepingCells,
             double lengthM, double areaM2, double seconds, double lagSeconds, double steamKgPerS,
-            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds) {}
+            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds, double drainedM3) {}
 
     public final LavaWorld lava;
     /** Uid of the volcano and the field's name in it: what region files call this field. */
@@ -260,6 +260,8 @@ public final class LavaField {
     private final Long2ObjectOpenHashMap<Source> sourceIndex = new Long2ObjectOpenHashMap<>();
 
     private double seconds, debt, skippedS, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
+    /** Lava that drained back into its vent ({@link #drain}), m³: taken off {@link #eruptedM3} as it goes. */
+    private double drainedM3;
     /** Heat this field's lava has given to the ground since the field was made (J): what the world's heat field receives. */
     private double groundLossJ;
     /** Sum of the thickness of every molten cell (m). */
@@ -1322,7 +1324,7 @@ public final class LavaField {
         return new Stats(eruptedM3, pending, (standingM + expectedM) * area, solidifiedM3, residualM3, droppedM3,
                 placedBlocks, waitingBlocks + expectedBlocks, waitingCells + expectedFrozen, cells, active.size(),
                 liveCells - active.size(), lengthM,
-                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS);
+                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS, drainedM3);
     }
 
     /**
@@ -1356,6 +1358,40 @@ public final class LavaField {
     public double standingM(int x, int z) {
         Cell cell = lava.columns.get(Keys.column(x, z));
         return cell == null || cell.field != this || cell.rock >= 0 ? 0 : cell.h;
+    }
+
+    /**
+     * Melt standing in a column under its crust (m), 0 where there is none: as {@link #standingM}, reading changes nothing.
+     */
+    public double meltM(int x, int z) {
+        Cell cell = lava.columns.get(Keys.column(x, z));
+        return cell == null || cell.field != this || cell.rock >= 0 ? 0 : Math.max(0, cell.h - cell.crust);
+    }
+
+    /**
+     * Takes the melt under the crust of a column back into the vent under it (m³ taken): a pond draining back into its
+     * vent. The crust left behind freezes there as rock (Swanson et al. 1979: "leaving a glaze on the ramparts"); the
+     * neighbours standing higher flow into the hole. What is taken leaves the books as if it had never erupted.
+     */
+    public double drain(int x, int z) {
+        Cell cell = molten(x, z);
+        if (cell == null) return 0;
+        double melt = cell.h - cell.crust;
+        if (!(melt > 0)) return 0;
+        cell.h -= melt;
+        standingM -= melt;
+        double m3 = melt * area;
+        eruptedM3 -= m3;
+        drainedM3 += m3;
+        if (cell.asleep) wake(cell);
+        double head = cell.base * block + cell.above();
+        for (int k = 0; k < 8; k++) {
+            Cell other = cell.neighbours[k];
+            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
+        }
+        if (!cell.region.dirty) lava.touch(cell.region);
+        show(cell);
+        return m3;
     }
 
     /** Crust over the lava in a column (m). */
@@ -1582,6 +1618,7 @@ public final class LavaField {
         totals.addProperty("solidifiedM3", solidifiedM3);
         totals.addProperty("residualM3", residualM3);
         totals.addProperty("droppedM3", droppedM3);
+        totals.addProperty("drainedM3", drainedM3);
         totals.addProperty("lengthM", lengthM);
         totals.addProperty("placedBlocks", placedBlocks);
         o.add("totals", totals);
@@ -1623,7 +1660,7 @@ public final class LavaField {
         if (Json.int32(origin, "x") != originX || Json.int32(origin, "z") != originZ)
             throw new IOException("lava field: saved with another origin");
         JsonObject totals = Json.object(o, "totals");
-        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "lengthM", "placedBlocks");
+        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "drainedM3", "lengthM", "placedBlocks");
         ArrayList<Source> read = new ArrayList<>();
         for (JsonElement e : Json.array(o, "sources")) {
             if (!e.isJsonObject()) throw new IOException("lava field: a source is not an object");
@@ -1643,7 +1680,7 @@ public final class LavaField {
         double clock = Json.number(o, "clockS"), owed = Json.number(o, "debtS");
         double erupted = Json.number(totals, "eruptedM3"), solidified = Json.number(totals, "solidifiedM3");
         double residual = Json.number(totals, "residualM3"), dropped = Json.number(totals, "droppedM3");
-        double length = Json.number(totals, "lengthM");
+        double length = Json.number(totals, "lengthM"), drained = Json.number(totals, "drainedM3");
         long placed = Json.integer(totals, "placedBlocks");
         seconds = clock;
         debt = owed;
@@ -1652,6 +1689,7 @@ public final class LavaField {
         solidifiedM3 += solidified;
         residualM3 += residual;
         droppedM3 += dropped;
+        drainedM3 = drained;
         placedBlocks += placed;
         lengthM = length;
         sources.addAll(read);

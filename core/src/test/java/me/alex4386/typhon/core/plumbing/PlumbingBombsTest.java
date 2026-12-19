@@ -37,6 +37,12 @@ class PlumbingBombsTest {
         /** Columns lava was poured on, packed; and the splashed mass while the eruption ran (kg). */
         final java.util.Set<Long> splashColumns = new java.util.HashSet<>();
         double splashedWhileErupting;
+        /**
+         * Whether to follow how far from the vent the fountain's clots coalesce ({@link BombField#coalescingReachM}), and the
+         * farthest it got while the eruption ran (m).
+         */
+        boolean trackReach;
+        double coalescingReachM;
         /** Work units the bombs get per step, as a server's slice would give them; 0: unlimited. */
         long unitsPerStep;
         /**
@@ -125,6 +131,8 @@ class PlumbingBombsTest {
                 bombs.step(clock, unitsPerStep > 0 ? StepBudget.ofUnits(unitsPerStep) : StepBudget.unlimited());
                 stepLava(dt);
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
+                double coalescing = trackReach ? bombs.coalescingReachM(PlumbingRig.UID, "main", BombField.JET) : Double.NaN;
+                if (coalescing == coalescing) coalescingReachM = Math.max(coalescingReachM, coalescing);
             }
             splashedWhileErupting = bombs.splashedKg;
             // the last passes land what is still owed (a budgeted run is read as it stands)
@@ -153,6 +161,16 @@ class PlumbingBombsTest {
         @Override
         public double clockS() {
             return clock;
+        }
+
+        @Override
+        public double pondM(long uid, String vent, int x, int z) {
+            return lava == null ? 0 : lava.meltM(x, z);
+        }
+
+        @Override
+        public double drain(long uid, String vent, int x, int z) {
+            return lava == null ? 0 : lava.drain(x, z);
         }
 
         /** Deposit over the flat ground per column (m), in a square around the vent. */
@@ -249,6 +267,69 @@ class PlumbingBombsTest {
         assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
         System.out.printf("coalesced %.3g of %.3g kg thrown (%.3f), welded %.3g%n", b.splashedKg, b.launchedKg,
                 b.splashedKg / b.launchedKg, b.weldedKg);
+    }
+
+    /**
+     * Once the fountain stops, the pond it fed over its vent drains back in (owner decision 4 of 2026-12-19; Swanson et al.
+     * 1979: Mauna Ulu's pools "drained back as the fountains stopped"), also while the waning conduit still trickles less
+     * than keeps its opening molten: the field's books close with what drained taken off what erupted.
+     */
+    @Test
+    void aStoppedFountainsPondDrainsBackIntoItsVent() {
+        Run run = new Run(rig -> {}).withLava();
+        run.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        assertTrue(run.lava.stats().eruptedM3() > 0, "the fountain fed its field");
+        ConduitState c = run.rig.plumbing.conduit("main");
+        double ponded = 0;
+        // the world goes on until the vent has stopped for a while
+        for (int i = 0, after = 0; i < 2000 && after < 40; i++) {
+            run.rig.tick(30);
+            run.clock += 30;
+            run.bombs.step(run.clock, StepBudget.unlimited());
+            run.stepLava(30);
+            boolean erupting = c != null && c.system.erupting;
+            if (erupting) ponded = Math.max(ponded, run.lava.meltM(0, 0));
+            else after++;
+        }
+        LavaField.Stats s = run.lava.stats();
+        System.out.printf("drained back %.3g m3 of %.3g m3 erupted; melt over the vent %.3g m (%.3g m at most while it erupted)%n",
+                s.drainedM3(), s.eruptedM3() + s.drainedM3(), run.lava.meltM(0, 0), ponded);
+        assertTrue(s.drainedM3() > 0, "the pond drained back: " + s);
+        assertEquals(s.drainedM3(), run.bombs.drainedM3, 1e-9 * s.drainedM3(), "the vent counted what its field gave back");
+        assertEquals(s.eruptedM3(), s.pendingM3() + s.fieldM3() + s.solidifiedM3() + s.droppedM3(), 1e-6 * (s.eruptedM3() + s.drainedM3()),
+                "erupted = pending + field + solidified + dropped, what drained taken off");
+        assertTrue(!run.bombs.busy(), "nothing waits once the pond is gone");
+    }
+
+    /**
+     * Cooled clots denser than the lava sink into it where they land in liquid, and merge once heat has crossed them, by
+     * their size (owner decision 4 of 2026-12-19; Marsh et al. 2024: 0.4 min for 1 cm to 69 h for 1 m). Vesicular ones
+     * (the default clast density, 1500 kg/m³) float and never sink.
+     */
+    @Test
+    void cooledClotsDenserThanTheLavaSinkIntoItAndMergeOnceHeatedThrough() {
+        Run light = new Run(rig -> {});
+        light.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        assertEquals(0, light.bombs.sunkKg(PlumbingRig.UID, "main"), "vesicular clots float");
+        Run run = new Run(rig -> rig.settings.set(Settings.CLAST_DENSITY, 3000.0));
+        run.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        BombField b = run.bombs;
+        double sunk = b.sunkKg(PlumbingRig.UID, "main"), splashed = b.splashedKg;
+        assertTrue(sunk > 0, "dense cooled clots sank into the vent");
+        assertEquals(b.launchedKg, b.depositedKg + b.splashedKg + b.airborneKg(), 1e-9 * b.launchedKg,
+                "erupted = deposited + splashed + airborne, the sunk clots airborne until they merge");
+        // the largest clots take hours to heat through: two days on, all have merged
+        double before = Double.NaN;
+        for (int i = 0; i < 288; i++) {
+            run.clock += 600;
+            b.step(run.clock, StepBudget.unlimited());
+            if (i == 0) before = b.sunkKg(PlumbingRig.UID, "main");
+        }
+        System.out.printf("sunk %.6g kg; %.6g kg still sunk ten minutes on; merged %.6g kg%n", sunk, before, b.splashedKg - splashed);
+        assertTrue(before > 0, "they do not merge at once: " + before + " of " + sunk + " still sunk ten minutes on");
+        assertEquals(0, b.sunkKg(PlumbingRig.UID, "main"), "all heated through");
+        assertTrue(b.splashedKg - splashed >= sunk * (1 - 1e-9), "and merged with the lava");
+        assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "the books close");
     }
 
     @Test

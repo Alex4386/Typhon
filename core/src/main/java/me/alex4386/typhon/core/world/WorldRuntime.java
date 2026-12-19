@@ -305,6 +305,18 @@ public final class WorldRuntime implements AutoCloseable {
             }
 
             @Override
+            public double pondM(long uid, String vent, int x, int z) {
+                me.alex4386.typhon.core.lava.LavaField field = lava.find(uid, vent);
+                return field == null ? 0 : field.meltM(x, z);
+            }
+
+            @Override
+            public double drain(long uid, String vent, int x, int z) {
+                me.alex4386.typhon.core.lava.LavaField field = lava.find(uid, vent);
+                return field == null ? 0 : field.drain(x, z);
+            }
+
+            @Override
             public double clockS() {
                 return lava.clockS();
             }

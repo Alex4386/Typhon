@@ -67,6 +67,11 @@ import java.util.Map;
  * passes book only the rest. Cold clasts are loose and roll down to the angle of repose
  * ({@code bombs.reposeAngle}; Wood 1980). Hot deposits in air oxidise red ({@link #OXIDISE_C}).
  *
+ * <p>Clots that fall back into liquid (owner decision 4 of 2026-12-19): the vent's own columns while magma stands at its
+ * opening, or lava of its field standing molten. Hot molten ones merge with it whatever the pile-up; cooled ones float
+ * where lighter than the melt, else sink and merge once heated through ({@link Sunk}). Once the fountain stops, the pond
+ * over the vent drains back in ({@link #drainBack}).
+ *
  * <p>Under standing water (products P15b) the floor throws nothing into the air: its clots, and the submarine fountain's
  * solids ({@link VentOutput#submarineFountainSolidsKgPerS}), are laid on the floor around the vent ({@link Sea}). Only the
  * column's fall-back flies, from the water's surface at the speed it passes it, wet.
@@ -95,6 +100,19 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
         /** The world's clock (s). */
         double clockS();
+
+        /** Molten lava of the vent's field standing in a column (m), crust not counted; 0 for none. */
+        default double pondM(long uid, String vent, int x, int z) {
+            return 0;
+        }
+
+        /**
+         * Takes the molten lava of the vent's field standing in a column back into the vent (m³ taken, 0 for none): a pond that
+         * drains back into its vent as the vent stops.
+         */
+        default double drain(long uid, String vent, int x, int z) {
+            return 0;
+        }
     }
 
     /** Where drawn bombs go (products plan P4, the display tier): the world's displays and the mod's launch records. */
@@ -215,12 +233,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      *
      * <p>{@code water}: launched from the water's surface over a submerged vent (products P15b) at {@code gasVent}, the
      * speed it passes the surface at, and landing on the water's surface (it sinks from there). {@code soakS}: the time its
-     * clasts crossed the water before (s), as a chilled skin.
+     * clasts crossed the water before (s), as a chilled skin. {@code liquid}: magma stands at the vent's opening (it throws a
+     * fountain or effuses lava), so what falls back onto the vent's own columns falls into liquid (products, step fall-back).
      */
     record Key(int launch, int x, int topY, int z, double metresPerBlock, double median, double sigma, double min, double max,
                double density, double drag, double length, double gasStart, double gasVent, double startPa, double ventPa,
                double rt, double reducedDragM, double spreadRad, double kappa, double viscosity, double temperatureC, double heatTransfer,
-               double heatCapacity, Column.Air air, double shieldM, boolean water, double soakS) {}
+               double heatCapacity, Column.Air air, double shieldM, boolean water, double soakS, boolean liquid) {}
 
     private static double q(double v) {
         if (v == Double.POSITIVE_INFINITY) return v;
@@ -501,6 +520,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * <p>The table also holds the pattern summed over the sources by target column, for the passes: a column's cold share
      * and its molten share by threshold bin, each with its mass-weighted temperature. A pass then books each column once,
      * not once for every source that lands there (a fissure's 61 columns land on each other's ground; products P10).
+     *
+     * <p>Where magma stands at the vent's opening ({@link Key#liquid}) the vent's own columns are liquid: the molten clots
+     * landing there merge with it whatever the pile-up (threshold bin {@link Long#MIN_VALUE}; owner decision 4 of 2026-12-19).
      */
     static final class Pile {
         final Pattern pattern;
@@ -519,6 +541,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
          * never coalesces (its threshold out of reach) and that times its temperature.
          */
         final Doubles rate = new Doubles(), cold = new Doubles(), coldT = new Doubles(), weld = new Doubles(), weldT = new Doubles();
+        /** Per column, the cold share times its clasts' mean size (m): what a cooled clot sinking into liquid takes to reheat. */
+        final Doubles coldD = new Doubles();
+        /** The columns that are liquid: the vent's own, where magma stands at its opening. */
+        final java.util.BitSet liquid = new java.util.BitSet();
+        /** Building: the vent's columns, where they are liquid (else null); and each entry's mean clast size (m). */
+        private it.unimi.dsi.fastutil.longs.LongOpenHashSet ventColumns;
+        private double[] entrySize;
         /**
          * Per column, its molten landings that may coalesce, merged by threshold bin and sorted, at {@code start[c]} up to
          * {@code end[c]}: the bin, and the molten share (and that times its temperature) of that bin and all above it.
@@ -552,6 +581,16 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.srcZ = srcZ;
             this.srcShare = srcShare;
             this.perKg = perKg;
+            if (pattern.key.liquid) {
+                ventColumns = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(srcX.length);
+                for (int i = 0; i < srcX.length; i++) ventColumns.add(me.alex4386.typhon.core.platform.Keys.column(srcX[i], srcZ[i]));
+            }
+        }
+
+        /** The cold clasts' mean size at column {@code c} (m); 0 where none land cold. */
+        double coldSizeM(int c) {
+            double share = cold.get(c);
+            return share > 0 ? coldD.get(c) / share : 0;
         }
 
         boolean ready() {
@@ -634,16 +673,28 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 }
                 if (phase == 0) {
                     grid();
+                    entrySize = new double[n];
+                    for (int e = 0; e < n; e++) {
+                        double w = 0, wd = 0;
+                        for (int sz = 0; sz < SIZES; sz++) {
+                            double h = pattern.hitShare.get(e * SIZES + sz);
+                            w += h;
+                            wd += h * pattern.sizes[sz];
+                        }
+                        entrySize[e] = w > 0 ? wd / w : 0;
+                    }
                     long most = (long) sources * moltenEntries;
                     landingColumn = new int[(int) most];
                     landingEntry = new int[(int) most];
                     landingShare = new double[(int) most];
                     landingBin = new long[(int) most];
-                    budget.work(1 + (int) (most / 256));
+                    budget.work(1 + (int) ((most + (long) n * SIZES / 4) / 256));
                 } else if (phase == 1) {
                     start = new int[columns + 1];
                     end = new int[columns];
                     grid = null;
+                    entrySize = null;
+                    ventColumns = null;
                 } else if (phase == 2) {
                     for (int c = 0; c < columns; c++) start[c + 1] += start[c];
                     fill = Arrays.copyOf(start, columns);
@@ -723,6 +774,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             coldT.ensure(columns);
             weld.ensure(columns);
             weldT.ensure(columns);
+            coldD.ensure(columns);
+            if (ventColumns != null && ventColumns.contains(key)) liquid.set(c);
             return c;
         }
 
@@ -735,6 +788,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             int c = column(srcX[src] + unpackX(offset), srcZ[src] + unpackZ(offset));
             cold.add(c, coldShare);
             coldT.add(c, coldShare * t);
+            coldD.add(c, coldShare * entrySize[e]);
             if (w > 0) {
                 rate.add(c, w * perKg);
                 landingColumn[molten] = c;
@@ -749,7 +803,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             int c = landingColumn[j], e = landingEntry[j];
             double w = landingShare[j];
             if (phase == 2) {
-                long b = threshold(rate.get(c), pattern.need.get(e));
+                // a molten clot falling into the liquid at the vent's opening merges with it, however few pile up there
+                long b = liquid.get(c) ? Long.MIN_VALUE : threshold(rate.get(c), pattern.need.get(e));
                 landingBin[j] = b;
                 if (b == Long.MAX_VALUE) {
                     weld.add(c, w);
@@ -955,6 +1010,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[][] owed = new double[LAUNCHES][SIZES];
         long drawn;
         long lastShowTick = Long.MIN_VALUE;
+        /**
+         * Magma stands at the vent's opening: at its last step it threw a fountain or effused lava ({@link Key#liquid}). While
+         * it does, or lava it fed stands over its columns, it {@code drains}: once it stops, the lava over it runs back in.
+         */
+        boolean liquid, drains;
+        /** The world's clock at the vent's last step, and that step's length (s): a vent not stepped for two of them stopped. */
+        double fedClockS = Double.NaN, fedDtS;
+        /** Cooled dense clots that sank into liquid at the vent, waiting to be reheated through before they merge ({@link Sunk}). */
+        final ArrayDeque<Sunk> sunk = new ArrayDeque<>();
 
         Vent(long uid, String name) {
             this.uid = uid;
@@ -965,7 +1029,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final ArrayDeque<Roll> rolls = new ArrayDeque<>();
 
         boolean idle() {
-            if (!rolls.isEmpty()) return false;
+            if (!rolls.isEmpty() || !sunk.isEmpty() || drains) return false;
             for (Sea s : sea) if (s.kg > 0 || s.pass != null) return false;
             for (int l = 0; l < LAUNCHES; l++) if (waitingKg[l] > 0 || pass[l] != null || plan[l] != null || hitKg[l] > 0) return false;
             return true;
@@ -991,12 +1055,20 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.topY = c.ventY + 1;
         v.z = c.ventZ;
         if (c.magma() != null) v.magma = c.magma();
+        v.fedClockS = world.clockS();
+        v.fedDtS = dtS;
         // Under standing water (products P15b) the floor's fountain and bursts throw their clots into the water, which stops them
         // within metres (Head & Wilson 2003: most clasts fall within a few metres of the vent): they are laid on the floor within
         // the vent's radius, at the magma's temperature, as scoria. The submarine fountain's solids are laid there too, out to its
         // run-out, at the mixed jet's temperature. The column's fall-back leaves from the water's surface.
         double water = Math.max(0, world.waterBlocks(c.ventX, c.ventZ));
         boolean sea = water > 0;
+        // magma stands at the opening where the vent throws a fountain, or effuses more than its open surface needs not to crust
+        // over (VentSurface, as the conduit ends a waning flow): what falls back onto its columns falls into liquid (owner
+        // decision 4 of 2026-12-19). A vent that only bursts (Strombolian) or blasts keeps a floor of debris
+        v.liquid = !sea && (jet > 0 || keepsOpen(c, out));
+        // a fountain's pond drains back into its vent once the fountain stops (Swanson et al. 1979)
+        if (!sea && jet > 0) v.drains = true;
         int surfaceTop = v.topY;
         double soak = 0, tuff = 0;
         if (sea) {
@@ -1084,6 +1156,24 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         launchedKg += total * dtS;
     }
 
+    /**
+     * Whether a vent's effusion keeps its opening molten: it brings more heat than the opening, open to the air, loses
+     * ({@link me.alex4386.typhon.core.physics.VentSurface#freezingFluxM3PerS}: the free surface that ends a waning conduit's flow).
+     */
+    private static boolean keepsOpen(ConduitState c, VentOutput out) {
+        Magma m = c.magma();
+        if (m == null || !(out.lavaKgPerS > 0)) return false;
+        double area = 0;
+        if (c.segments().isEmpty()) area = Math.PI * c.radiusM * c.radiusM;
+        else for (me.alex4386.typhon.core.plumbing.Segment s : c.segments()) area += s.lengthM * s.widthM;
+        me.alex4386.typhon.core.physics.VentEnvironment open = new me.alex4386.typhon.core.physics.VentEnvironment(0, 0,
+                c.air() != null ? c.air() : Column.Air.STANDARD);
+        double loss = me.alex4386.typhon.core.physics.VentSurface.lossWPerM2(m, open, c.system.config);
+        double heat = me.alex4386.typhon.core.physics.VentSurface.heatAboveSolidusJPerKg(m, open);
+        if (!(heat > 0)) return false;
+        return out.lavaKgPerS * heat > area * loss;
+    }
+
     /** Pours molten clots (kg) on the vent's lava field at a table's source columns, by their shares; false where it has none. */
     private boolean splash(Vent v, Pile pile, double kg, Magma magma) {
         double m3 = kg / magma.density();
@@ -1128,6 +1218,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.srcX = new int[] {x};
         v.srcZ = new int[] {z};
         v.srcShare = new double[] {1};
+        v.liquid = jet > 0 || out.lavaKgPerS > 0;
         Key[] keys = new Key[STEADY];
         int flying = -1;
         for (int l = 0; l < STEADY; l++) {
@@ -1240,7 +1331,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 q(settings.get(Settings.CLAST_DENSITY)), q(settings.get(Settings.CLAST_DRAG)), q(length), q(gasStart), q(gasVent), q(startPa),
                 q(ventPa), q(launch == BURST ? rt : dusty), q(rd), spread, q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), q(out.exitViscosityPaS),
                 Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air,
-                q(shield), water, q(soakS));
+                q(shield), water, q(soakS), v.liquid);
     }
 
     /**
@@ -1279,6 +1370,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         hitNanos += System.nanoTime() - h0;
         for (Iterator<Vent> it = vents.values().iterator(); it.hasNext(); ) {
             Vent v = it.next();
+            drainBack(v, budget);
+            reheat(v, clockS, budget);
             // the display tier first: its work is bounded by display.bombsPerTick, and booking that waits is booked next tick
             long t2 = System.nanoTime();
             show(v, budget);
@@ -1429,10 +1522,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     p.sin[t] = f.speedMPerS > 0 ? Math.sqrt(Math.max(0, 1 - f.vyMPerS * f.vyMPerS / (f.speedMPerS * f.speedMPerS))) : 0;
                     p.surface[t] = surfaceC(k, coolS + k.soakS, airC);
                 } else {
-                    // the gas could not lift it out: it drops back into the crater, piled there hot and loose (flag)
+                    // the gas could not lift it out: it falls back into the vent. Where magma stands at the opening it falls
+                    // into liquid at the magma's temperature, never having flown, and merges with it whatever the pile-up
+                    // (need 0; owner decision 4 of 2026-12-19: Kilauea Iki 1959, Mauna Ulu 1969, Pu'u 'O'o, as Marsh et al.
+                    // 2024 and Swanson et al. 1979 tell it). Else (a column's fall-back over a vent that only blasts, a steam
+                    // blast's lithics) it stays solid fragments, piled hot and loose in the crater (flag: not re-erupted)
+                    boolean merges = k.liquid && k.launch != BLAST;
                     p.lx[t] = p.lz[t] = 0;
-                    p.molten[t] = 0;
-                    p.need[t] = Double.POSITIVE_INFINITY;
+                    p.molten[t] = merges ? 1 : 0;
+                    p.need[t] = merges ? 0 : Double.POSITIVE_INFINITY;
                     p.temp[t] = k.temperatureC;
                     p.speed[t] = p.sin[t] = 0;
                     p.surface[t] = k.temperatureC;
@@ -1844,6 +1942,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             pass.cursor++;
             double kg = cold + molten;
             if (kg > 0) {
+                // a column of liquid: the vent's own where magma stands at its opening, or lava the vent fed standing there
+                boolean liquid = table != null && (table.liquid.get(pass.cursor - 1)
+                        || !v.aged && world.pondM(v.uid, v.name, x, z) > 0);
+                if (liquid && molten > 0 && merge(v, x, z, molten, pass.magma)) molten = 0;
+                if (liquid && cold > 0 && sink(v, pass, x, z, cold, table.coldSizeM(pass.cursor - 1), coldC, silica, clockS)) cold = 0;
                 if (molten > 0) {
                     // too few piled up here to keep up with their freezing: they weld as spatter.
                     weldedKg += molten;
@@ -1871,6 +1974,95 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             passes++;
         }
     }
+
+    /**
+     * Hot molten clots landing in liquid merge with it, with no pile-up needed (owner decision 4 of 2026-12-19): poured at
+     * the column; a sprint's eruption's join its lava. False where the vent has no field to take them (they weld instead).
+     */
+    private boolean merge(Vent v, int x, int z, double kg, Magma magma) {
+        if (v.aged) {
+            v.coalescedKg += kg;
+            splashedKg += kg;
+            return true;
+        }
+        if (magma == null || !world.splash(v.uid, v.name, x, z, kg / magma.density(), magma)) return false;
+        splashedKg += kg;
+        return true;
+    }
+
+    /**
+     * Cooled clots landing in liquid (owner decision 4 of 2026-12-19): vesicular ones, lighter than the lava, float on it as
+     * rafts and islands (Kilauea Iki 1959) and are laid where they fell (false; flag: they do not drift on the pond, and lie
+     * where it drains away from under them). Dense ones sink and merge once heat has crossed them: the conduction time
+     * d² / 4κ of their mean size, which gives Marsh et al. 2024's 0.4 min for 1 cm, 42 min for 10 cm and 69 h for 1 m at
+     * κ = 1e-6 m²/s. A sprint's eruption's merge at once (long ago).
+     */
+    private boolean sink(Vent v, Pass pass, int x, int z, double kg, double sizeM, double tempC, double silica, double clockS) {
+        // the liquid is degassed lava: the melt's density without its water (flag: no bubbles, no crystals)
+        if (!(v.clastDensity >= Magma.anhydrousDensity(silica))) return false;
+        Magma magma = pass.magma != null ? pass.magma : v.magma;
+        if (v.aged) {
+            v.coalescedKg += kg;
+            splashedKg += kg;
+            return true;
+        }
+        if (magma == null) return false;
+        double kappa = pass.pattern.key.kappa;
+        double dueS = clockS + (kappa > 0 && sizeM > 0 ? sizeM * sizeM / (4 * kappa) : 0);
+        v.sunk.addLast(new Sunk(x, z, kg, dueS, tempC, silica, magma));
+        return true;
+    }
+
+    /** Cooled dense clots that sank into liquid at a column, merging at {@code dueS}. */
+    record Sunk(int x, int z, double kg, double dueS, double tempC, double silica, Magma magma) {}
+
+    /** Mass of the sunk clots still being reheated (kg). */
+    private static double sunkKg(Vent v) {
+        double kg = 0;
+        for (Sunk s : v.sunk) kg += s.kg;
+        return kg;
+    }
+
+    /**
+     * Merges the sunk clots heated through by now: poured at their column. Where the vent's field takes none (it has none)
+     * they stay where they sank, a loose deposit.
+     */
+    private void reheat(Vent v, double clockS, StepBudget budget) {
+        if (v.sunk.isEmpty()) return;
+        for (Iterator<Sunk> it = v.sunk.iterator(); it.hasNext(); ) {
+            Sunk s = it.next();
+            if (s.dueS > clockS) continue;
+            it.remove();
+            if (s.magma != null && world.splash(v.uid, v.name, s.x, s.z, s.kg / s.magma.density(), s.magma)) splashedKg += s.kg;
+            else deposit(v, s.x, s.z, s.kg, s.tempC, s.silica, s.dueS, true, budget);
+            budget.work(1);
+        }
+    }
+
+    /**
+     * A pond drains back into its vent as the vent stops (owner decision 4 of 2026-12-19; Swanson et al. 1979: Mauna Ulu's
+     * pools "drained back as the fountains stopped"; Marsh et al. 2024: Kilauea Iki's lake drained back after each episode).
+     * Once the vent no longer throws a fountain nor effuses, or was not stepped for two of its steps, the molten lava standing
+     * on its columns runs back in, each step all of it there; the field's own flow brings the rest of the pond to it (flag:
+     * the conduit takes all that reaches its opening, and the lava it takes back is not handed to the plumbing's magma).
+     */
+    private void drainBack(Vent v, StepBudget budget) {
+        if (!v.drains || v.aged) return;
+        double clockS = world.clockS();
+        boolean stopped = !v.liquid || !(clockS <= v.fedClockS + 2 * v.fedDtS);
+        double standing = 0;
+        for (int i = 0; i < v.srcX.length; i++) {
+            double m = world.pondM(v.uid, v.name, v.srcX[i], v.srcZ[i]);
+            if (m > 0 && stopped) drainedM3 += world.drain(v.uid, v.name, v.srcX[i], v.srcZ[i]);
+            standing += m;
+        }
+        budget.work(1 + v.srcX.length / 8);
+        // nothing stands on its columns: nothing to drain until a step finds magma at its opening again
+        if (!(standing > 0)) v.drains = false;
+    }
+
+    /** Lava drained back into the vents (m³), since this was made. */
+    public double drainedM3;
 
     /**
      * Books a pass's landing at a column by its kinds: its tuff share as tuff, the rest of its wet share as scoria (wet clasts
@@ -2465,7 +2657,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 Math.rint(settings.get(Settings.CLAST_SIGMA_PHI) * 100) / 100, 0, Double.POSITIVE_INFINITY, q(LITHIC_DENSITY),
                 q(settings.get(Settings.CLAST_DRAG)), q(focusDepthM), q(u), q(u), q(drivenPa), q(airPa), q(STEAM_R * steamK), q(craterRadiusM), spread,
                 q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), Double.POSITIVE_INFINITY, Math.rint(steamK - 273.15),
-                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air, Double.POSITIVE_INFINITY, false, 0);
+                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air, Double.POSITIVE_INFINITY, false, 0, false);
         Vent v = new Vent(0, "blast");
         vents.put("blast/" + blasts++, v);
         v.crater = me.alex4386.typhon.core.platform.Keys.column(x, z);
@@ -2535,7 +2727,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             o.add("magma", v.magma == null ? JsonNull.INSTANCE : me.alex4386.typhon.core.plumbing.Plumbing.magma(v.magma));
             JsonArray numbers = new JsonArray();
             for (double d : new double[] {v.metresPerBlock, v.areaM2, v.bulkDensity, v.reposeTan, v.clastDensity, v.secondsPerTick, v.heatTransfer,
-                    v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg}) numbers.add(number(d));
+                    v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg, v.liquid ? 1 : 0, v.drains ? 1 : 0, v.fedClockS, v.fedDtS})
+                numbers.add(number(d));
             o.add("numbers", numbers);
             o.addProperty("apparent", v.apparent);
             o.addProperty("aged", v.aged);
@@ -2607,6 +2800,16 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 rolls.add(row);
             }
             o.add("rolls", rolls);
+            // the sunk clots merge as the vent's magma (flag: the one they sank into is not kept)
+            JsonArray sunk = new JsonArray();
+            for (Sunk k : v.sunk) {
+                JsonArray row = new JsonArray();
+                row.add(k.x());
+                row.add(k.z());
+                for (double d : new double[] {k.kg(), k.dueS(), k.tempC(), k.silica()}) row.add(number(d));
+                sunk.add(row);
+            }
+            o.add("sunk", sunk);
             out.add(o);
         }
         return out;
@@ -2624,7 +2827,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (!e.isJsonObject()) throw new IOException("a bomb vent is not an object");
             JsonObject o = e.getAsJsonObject();
             Json.keys(o, "bomb vent", "id", "uid", "name", "x", "topY", "z", "kind", "magma", "numbers", "apparent", "aged", "sources", "launches",
-                    "airs", "seas", "rolls");
+                    "airs", "seas", "rolls", "sunk");
             long uid;
             try {
                 uid = Long.parseUnsignedLong(Json.string(o, "uid"), 16);
@@ -2638,7 +2841,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.z = Json.int32(o, "z");
             v.kind = o.get("kind").isJsonNull() ? null : kind(o.get("kind"));
             v.magma = o.get("magma").isJsonNull() ? null : me.alex4386.typhon.core.plumbing.Plumbing.magma(Json.object(o, "magma"));
-            double[] n = numbers(Json.array(o, "numbers"), 11);
+            double[] n = numbers(Json.array(o, "numbers"), 15);
             v.metresPerBlock = n[0];
             v.areaM2 = n[1];
             v.bulkDensity = n[2];
@@ -2650,6 +2853,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.bookC = n[8];
             v.silicaWt = n[9];
             v.coalescedKg = n[10];
+            v.liquid = n[11] != 0;
+            v.drains = n[12] != 0;
+            v.fedClockS = n[13];
+            v.fedDtS = n[14];
             if (!(v.metresPerBlock > 0) || !(v.areaM2 > 0) || !(v.bulkDensity > 0)) throw new IOException("a bomb vent's scale is out of range");
             v.apparent = Json.bool(o, "apparent");
             v.aged = Json.bool(o, "aged");
@@ -2715,6 +2922,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 roll.hop = row.get(2).getAsInt();
                 if (!(roll.kg >= 0)) throw new IOException("a rolling deposit's mass is out of range");
                 v.rolls.addLast(roll);
+            }
+            for (JsonElement r : Json.array(o, "sunk")) {
+                if (!r.isJsonArray() || r.getAsJsonArray().size() != 6) throw new IOException("a sunk clot is not six values");
+                JsonArray row = r.getAsJsonArray();
+                Sunk k = new Sunk(row.get(0).getAsInt(), row.get(1).getAsInt(), value(row.get(2)), value(row.get(3)), value(row.get(4)),
+                        value(row.get(5)), v.magma);
+                if (!(k.kg() >= 0)) throw new IOException("a sunk clot's mass is out of range");
+                v.sunk.addLast(k);
             }
             vents.put(id, v);
             if (id.startsWith("blast/")) {
@@ -2824,7 +3039,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 kg += s.kg;
                 if (s.pass != null) kg += s.pass.kg - s.pass.bookedKg;
             }
-            kg += rollingKg(v);
+            kg += rollingKg(v) + sunkKg(v);
         }
         return kg;
     }
@@ -2839,6 +3054,31 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     }
 
     /**
+     * How far from the vent's nearest column a launch's molten clots coalesce at the rate it throws now (m): the farthest
+     * column where any of them pile up faster than they freeze through, or fall into liquid. NaN before its pile-up table is
+     * worked out, 0 while it throws none. For tests and the inspect tool.
+     */
+    public double coalescingReachM(long uid, String vent, int launch) {
+        Vent v = vents.get(uid + "/" + vent);
+        if (v == null || launch < 0 || launch >= STEADY) return Double.NaN;
+        Pile p = v.pile[launch];
+        if (p == null || !p.ready()) return Double.NaN;
+        double rate = v.lastKgPerS[launch];
+        if (!(rate > 0)) return 0;
+        long rateBin = Pile.bin(rate);
+        double best = 0;
+        for (int c = 0; c < p.columns; c++) {
+            if (p.end[c] <= p.start[c] || p.bin[p.start[c]] > rateBin) continue;
+            long key = p.key(c);
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+            double near = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < p.srcX.length; i++) near = Math.min(near, Math.hypot(x - p.srcX[i], z - p.srcZ[i]));
+            best = Math.max(best, near);
+        }
+        return best * p.pattern.key.metresPerBlock;
+    }
+
+    /**
      * The block over which a vent's launch leaves now: the ground's top, or over a submerged vent the water's surface;
      * {@link Integer#MIN_VALUE} where it throws nothing. For tests and the inspect tool.
      */
@@ -2846,6 +3086,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         Vent v = vents.get(uid + "/" + vent);
         if (v == null || !(v.lastKgPerS[launch] > 0) || v.want[launch] == null) return Integer.MIN_VALUE;
         return v.want[launch].topY;
+    }
+
+    /** Mass of a vent's cooled clots sunk into liquid and still being heated through (kg); for tests. */
+    public double sunkKg(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        return v == null ? 0 : sunkKg(v);
     }
 
     /** Mass a submerged vent waits to lay on the floor or is laying (kg); for tests. */

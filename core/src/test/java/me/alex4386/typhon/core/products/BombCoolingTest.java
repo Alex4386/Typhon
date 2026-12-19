@@ -66,6 +66,6 @@ class BombCoolingTest {
     private static BombField.Key key(double soakS) {
         return new BombField.Key(BombField.FALL, 0, 64, 0, 10, 0.05, 1, 0, Double.POSITIVE_INFINITY, 2500, 1, 0, 0, 50, 101325, 101325,
                 461.5 * 1400, 1, 0.3, 1e-6, 100, 1150, Double.POSITIVE_INFINITY, 1000, me.alex4386.typhon.core.physics.Column.Air.STANDARD,
-                Double.POSITIVE_INFINITY, soakS > 0, soakS);
+                Double.POSITIVE_INFINITY, soakS > 0, soakS, false);
     }
 }

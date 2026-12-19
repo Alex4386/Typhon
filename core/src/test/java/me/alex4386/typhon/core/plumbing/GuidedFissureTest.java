@@ -284,6 +284,25 @@ class GuidedFissureTest {
         assertTrue(spread[0] > ratio * spread[1], "elongate along the strike, at least Mauna Ulu's " + ratio + ": " + spread[0] + " against " + spread[1]);
     }
 
+    /**
+     * Where Mauna Ulu's low fountains' clots became lava (owner decision 4 of 2026-12-19, as a check): Jones et al. 2018
+     * (Mauna Ulu 1969, episode 1): spatter landing within about 20 m downslope and downwind of the vent was taken into
+     * rheomorphic flows, and beyond 20 m was rafted away on them; upwind the ramparts stood about 10 m back (Parcheta 2013,
+     * setback mostly 3-30 m). The test has no wind and no slope, so the reach across the line is held between the two.
+     */
+    @Tag("long")
+    @Test
+    void aLowFissureFountainsClotsCoalesceWithinTwentyMetresAsAtMaunaUlu() {
+        int length = (int) Math.round(MAUNA_ULU_ALONG_M / 10);
+        PlumbingBombsTest.Run run = fissureRun(length).withLava();
+        run.trackReach = true;
+        ConduitState c = run.erupt(Style.HAWAIIAN, MAUNA_ULU_KG_PER_S, 1, MAUNA_ULU_MAGMA, true).conduit();
+        System.out.printf("Mauna Ulu: clots coalesce out to %.1f m from the line; fountain %.0f m, reach %.0f m; %.3g kg thrown, %.3g coalesced%n",
+                run.coalescingReachM, c.lastOutput.fountainHeightM, run.maxReachM, run.bombs.launchedKg, run.bombs.splashedKg);
+        assertTrue(run.coalescingReachM >= 10 && run.coalescingReachM <= 20,
+                "coalescing out to 10 m upwind to 20 m downwind of the line: " + run.coalescingReachM + " m");
+    }
+
     @Tag("long")
     @Test
     void aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength() {
