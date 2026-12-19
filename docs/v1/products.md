@@ -3253,6 +3253,73 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
         cost is the one left to the owner in step "booking-cost".
     - The tick guard, the other long tests and the game tests were not run.
 
+- Fall-back (owner decision 4 of 2026-12-19, step "fall-back"). Clots that fall back into liquid
+  merge with it; a fountain's pond drains back once the fountain stops.
+  - Papers: Marsh et al. 2024 (read in full by the research run, its reheating passage again here:
+    0.4 min for 1 cm to 69 h for 1 m),
+    Swanson et al. 1979 (USGS PP 1056, read around the fall-back and drainback passages),
+    Parcheta 2013 ch. 2 and Jones et al. 2018 (notes; the 10 m and 20 m distances).
+    The synthesis of the research run is the source for the rest. Head & Wilson 1989,
+    Capaccioni & Cuccoli 2005 and Sumner et al. 2005 are still only abstracts.
+  - Where the liquid is:
+    - The vent's own columns, where its opening holds magma: it throws a fountain, or it effuses
+      more than its open surface loses (`BombField.keepsOpen`, the `VentSurface` criterion the
+      conduit ends a waning flow by). Carried in the launch's key (`Key.liquid`).
+    - Columns where lava of the vent's field stands molten under its crust
+      (`BombField.World.pondM`, `LavaField.meltM`), read when a pass books them.
+    - A vent that only bursts or blasts has no liquid opening: its fall-back stays fragments.
+  - What happens there:
+    - Hot molten clots merge whatever the pile-up. On the vent's columns the pile-up table gives
+      them the lowest threshold bin, so they go to the lava when thrown; on a pond the pass
+      pours them at that column (`merge`).
+    - Clots the gas cannot lift out even at the vent now merge where the opening is liquid
+      (molten, need 0). Elsewhere they pile hot and loose as before.
+    - Cooled clots float where the clast (`clast.density`) is lighter than the melt without its
+      water; they are laid where they fell, as before. Denser ones sink (`Sunk`) and merge after
+      d² / 4κ of their mean size, which gives Marsh's three times at κ 1e-6. They count as
+      airborne until then and are saved with the vent.
+  - Drainback (`drainBack`, `LavaField.drain`): once the vent no longer keeps its opening liquid,
+    or was not stepped for two of its steps, each bombs phase takes all the melt over its
+    columns back in. The crust left freezes there. What drains is taken off the field's erupted
+    volume and counted in `drainedM3`, so the field's books still close.
+  - Flags are in the thresholds table (subsurface-design 2.12).
+  - Not done, left to the owner:
+    - The delayed flow of thick hot piles (Pu'u 'O'o episode 3). Welded clots are by the
+      criterion those that froze through before the next ones buried them, so a thick welded
+      pile holds no heat to flow with. The delay would come from coalesced clots poured where
+      they land and held by the lava field's yield strength until thick enough. That undoes owner
+      decision 1 of 2026-12-16 (poured at once at the vent's columns) and its test.
+    - Drainback while the fountain only wanes. Wilson, Parfitt & Head's entrainment takes pond
+      lava into the jet, but the field does not lose it.
+    - The drained lava goes back to the field's books only, not to the plumbing's magma.
+  - Tests:
+    - `PlumbingBombsTest.aStoppedFountainsPondDrainsBackIntoItsVent`.
+    - `PlumbingBombsTest.cooledClotsDenserThanTheLavaSinkIntoItAndMergeOnceHeatedThrough`.
+    - `GuidedFissureTest.aLowFissureFountainsClotsCoalesceWithinTwentyMetresAsAtMaunaUlu` (long):
+      the farthest column where the fountain's clots coalesce, held between 10 and 20 m of the
+      line (no wind in the test). `BombField.coalescingReachM` reads it out.
+  - Results:
+    - `:core:test`: 1043 tests, the same 2 fail as before the step
+      (`looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` at 18.9°,
+      `aFissuresRampartsTakeWhatItThrowsWithinTheRun` with 4.1e7 of 1.1e8 kg in the air).
+    - The pipe Hawaiian (3e5 kg/s, half an hour) drains 828 m³ of 12,500 m³ back once its fountain
+      stops. Its coalesced share is unchanged (0.211): its vent column coalesced everything before.
+    - Mauna Ulu (`:core:longTest`): 21.6 along against 5.2 across (21.4 against 5.0 before),
+      9.7e6 kg coalesced (9.0e6 before). Still fails its 30 to 1.
+    - The new Mauna Ulu check fails: the clots coalesce out to 150 m from the line, not 10-20 m.
+      The cause is not in this step. The clots leave at 47-64 m/s and land out to 347 m, while
+      the fountains seen were 13-50 m (16-31 m/s). On 900 m of line at 1e5 kg/s the pile-up
+      far out is still above what 50 cm clots need (about 3e-5 m/s, since they take about four
+      hours to freeze through). Left to the owner, with the launch speed of the jet.
+    - `aFissureCoalesces...` still fails on its premise (129 against 100 kg s⁻¹ m⁻¹); Baugur
+      passes.
+    - Tick guard, "hawaiian fountain" only: still no pass finishes (23,400 columns booked). Four
+      ticks over the ceiling (worst 11.2 ms; the products engine 10.0 ms, stopped in
+      `StepBudget`'s constructor; terrain 5.7 ms, in `LongSet.grow`). The same scenario at the
+      commit before this step: one tick over (7.3 ms, products 6.6 ms), also no pass. The booking
+      costs the same, about 10.3-11.0 µs a column in both. Not looked into further.
+    - Fabric `runGameTest` on a fresh world: all 41 pass. `runGameTestVanillaCompat` was not run.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
