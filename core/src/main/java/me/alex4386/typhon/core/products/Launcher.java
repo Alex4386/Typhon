@@ -16,7 +16,8 @@ import me.alex4386.typhon.core.physics.Magma;
  * shortcut; Mastin 2001 leaves out Magnus and lift too).
  *
  * <p>Launch: {@link #gasDragLaunch} accelerates a clast from the fragmentation level to the vent by the
- * drag of the faster gas (Wilson 1972), so big clasts leave slower.
+ * drag of the faster gas (Wilson 1972), so big clasts leave slower. A clast the gas cannot lift yet
+ * waits in the conduit until the gas, faster towards the vent, can.
  */
 public final class Launcher {
     private Launcher() {}
@@ -155,7 +156,12 @@ public final class Launcher {
      * {@code startPa} to {@code ventPa}, both linearly with height (flag: the lumped conduit has no
      * profile). The gas is ideal, R T = {@code rt}. The clast starts with the gas.
      *
-     * @return the clast's speed at the vent; 0 if it stalls in the conduit
+     * <p>Where the gas cannot lift the clast, slower than its terminal slip, the clast waits in the
+     * conduit, its mass carried up with the mixture, until the gas, faster towards the vent, lifts it;
+     * it is launched from there (owner decision of 2026-12-19). A clast moves at the gas's speed less
+     * its terminal slip through the gas (Wilson, Parfitt &amp; Head 1995, p. 215).
+     *
+     * @return the clast's speed at the vent; 0 if the gas cannot lift it even there
      */
     public static double gasDragLaunch(double diameterM, double densityKgPerM3, double drag, double lengthM, double gasStartMPerS,
                                        double gasVentMPerS, double startPa, double ventPa, double rt) {
@@ -178,16 +184,16 @@ public final class Launcher {
             double gas = gasStartMPerS + f * (gasVentMPerS - gasStartMPerS);
             double rho = (startPa + f * (ventPa - startPa)) / rt;
             if (k * rho * dz > 0.5) {
-                // coupled over less than a step: the clast moves with the gas, slower by its terminal slip √(g / kρ)
+                // coupled over less than a step: the clast moves with the gas, slower by its terminal slip √(g / kρ);
+                // where the gas is slower than that, it waits for the faster gas higher up
                 u = Math.max(0, gas - Math.sqrt(G / (k * rho)));
-                if (u <= 0) return 0;
                 continue;
             }
             // u²/2 at the middle of the step: u_mid² = u² + a dz
             double mid = Math.sqrt(Math.max(0, u * u + accel(k, rho, gas, u) * dz));
             double e = u * u / 2 + accel(k, rho, gas, mid) * dz;
-            if (e <= 0) return 0;
-            u = Math.sqrt(2 * e);
+            // stalled: it waits where it is until the gas lifts it
+            u = e > 0 ? Math.sqrt(2 * e) : 0;
         }
         return u;
     }

@@ -109,4 +109,16 @@ class LauncherTest {
         assertTrue(coarse < fine, coarse + " against " + fine);
         assertEquals(120, Launcher.gasDragLaunch(0.1, 1500, 1, 0, 5, 120, 1e5, 1e5, rt), 1e-12, "no conduit: the gas's speed");
     }
+
+    @Test
+    void aClotTheSlowGasCannotLiftWaitsForTheFasterGasNearTheVent() {
+        // a dusty gas of 0.3 wt% gas: a 10 cm clot's slip is about 1.4 m/s at the fragmentation level, 6 m/s at the vent
+        double dusty = 461.5 * 1400 * 0.003;
+        double lifted = Launcher.gasDragLaunch(0.1, 1500, 1, 100, 0.5, 60, 2e6, 1e5, dusty);
+        assertTrue(lifted > 30 && lifted < 60, "lifted near the vent: " + lifted);
+        assertEquals(0, Launcher.gasDragLaunch(0.1, 1500, 1, 100, 0.5, 3, 2e6, 1e5, dusty), "too slow even at the vent: stays");
+        // the gas alone, slower than a 50 cm clot's slip at the bottom: dragged up once the gas is fast enough
+        double rt = 461.5 * 1400;
+        assertTrue(Launcher.gasDragLaunch(0.5, 1500, 1, 500, 5, 200, 5e6, 1e5, rt) > 0, "waits, then flies");
+    }
 }
