@@ -6979,6 +6979,51 @@ Not fixed, seen on the way:
   ("a guided start through the dispatcher"), `RadiantHeatGameTest` and the breach test fail.
   These checks wait on budgeted work in wall time.
 
+Review fix round after step vanilla-compat (2026-12-20), against `e119e39e`:
+
+- Hot fall: `VentOutput.hotFallKgPerS` counted the re-thrown drainback (`recycledKgPerS`) as
+  new hot fall. It is not in `bombKgPerS` or `massRateKgPerS`, so the classifier, the solver's
+  margin, `explosivity()` (which could go below zero) and the forecast's lava were biased. Now
+  only the newly erupted fountain counts. Test: `DrainbackTest.theRethrownLavaIsNotCountedAsNewHotFall`.
+- Drainback in a crusting tail: `drainBack` took a vent as stopped once its effusion no longer
+  kept the uncrusted opening molten. Since pipe-end-2 the conduit erupts below that flux while
+  its crust ages, so the vent drained its own fresh lava every tick (mass lost: it stayed
+  booked as erupted in the plumbing).
+  - A vent now drains back once it no longer pours (`Vent.pours`): it throws no fountain, does
+    not keep its opening molten, and its conduit no longer erupts lava through a free surface
+    (`MagmaSystem.freeSurface`).
+  - Under a pond, held open or at an imposed flux the surface is not free: the pond drains as
+    before (`aStoppedFountainsPondDrainsBackIntoItsVent` unchanged).
+  - Test: `PlumbingBombsTest.aVentInItsCrustingTailDrainsNothingBack` (the conduit is not shown
+    the pond, so its surface crusts). It drained 139 m³ while erupting before the fix, none after.
+- Sunk clots: one record per column per pass, walked whole every tick, all due ones merged in
+  one tick without the budget.
+  - The records are ordered by when they merge; a step reads the due ones only, earliest first,
+    while its budget lasts.
+  - Clots of a launch at a column join the record that merges within 2 % of their reheating
+    time, at the later time (`BombField.SUNK_JOIN`, numerical, in the thresholds table).
+  - Test: `PlumbingBombsTest.sunkClotsAreFewRecordsMergedWithinTheBudget` (8 records at one
+    column for the dense half-hour Hawaiian; saved and reopened the same).
+- Capacity search: `Decline.capacityFor` (up to 264 walks of the decline under a crust) ran
+  whole after the budgeted re-plan. `followRadius` and `resolve` now step a
+  `Decline.CapacitySearch` a walk at a time under the plumbing's stop. Same numbers; the capacity
+  is for the time left when the search began (flag). `extend` (a command) and the guided start
+  still search at once, as they build their decline at once. Test:
+  `GuidedModeTest.theCapacitySearchSpreadOverStepsGivesTheSameCapacity` (67 steps).
+- `HAWAIIAN_FOUNTAIN_M`'s javadoc: Mauna Ulu's 13–32 m is its first episode's western zone; its
+  1969 fountains reached 300 m or more in six episodes, 540 m at most (Swanson et al. 1979).
+- Runs: `DrainbackTest`, `PlumbingBombsTest`, the `products` and `physics` packages,
+  `GuidedModeTest`, `GuidedFissureTest` (core set), `ForecastTest`. Only
+  `looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` fails, as before this round.
+  `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked` failed
+  once while the physics package ran (a 30 s wall-time wait) and passed alone.
+- Seen, not fixed:
+  - After the Hawaiian of `aStoppedFountainsPondDrainsBackIntoItsVent`, the conduit under its
+    pond goes on "erupting" at about 2e-12 kg/s for 8.5 h: under lava the surface is not free,
+    so nothing freezes it over. It ends when the pond freezes or drains.
+  - `AgedProducts.of` scales `fountainKgPerS`, the recycled drainback with it, to the record's
+    bomb mass, so a sprint's launch throws the recycled share again.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
