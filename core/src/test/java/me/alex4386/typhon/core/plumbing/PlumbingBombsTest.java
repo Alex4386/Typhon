@@ -43,8 +43,14 @@ class PlumbingBombsTest {
          */
         boolean trackReach;
         double coalescingReachM;
-        /** Work units the bombs get per step, as a server's slice would give them; 0: unlimited. */
-        long unitsPerStep;
+        /**
+         * Wall time the bombs get per server tick (ns), as a server's slice gives them, and the ticks per step of the run; 0
+         * nanoseconds: unlimited.
+         */
+        long bombNanosPerTick;
+        int bombTicksPerStep = 1;
+        /** The bombs' budget of a tick, reset each tick as the runtime's engines reset theirs. */
+        private final StepBudget tickBudget = StepBudget.unlimited();
         /**
          * The vent's lava field ({@link #withLava}), or null: none, and no pond over the vent. Its ground is flat at the vent's
          * level and does not see the ramparts, which stay in {@link #ledger} alone (flag, of the test).
@@ -134,7 +140,14 @@ class PlumbingBombsTest {
             for (int i = 0; i < hours * 3600 / dt; i++) {
                 rig.tick(dt);
                 clock += dt;
-                bombs.step(clock, unitsPerStep > 0 ? StepBudget.ofUnits(unitsPerStep) : StepBudget.unlimited());
+                if (bombNanosPerTick > 0) {
+                    for (int t = 0; t < bombTicksPerStep; t++) {
+                        tickBudget.reset(bombNanosPerTick);
+                        bombs.step(clock, tickBudget);
+                    }
+                } else {
+                    bombs.step(clock, StepBudget.unlimited());
+                }
                 stepLava(dt);
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
                 double coalescing = trackReach ? bombs.coalescingReachM(PlumbingRig.UID, "main", BombField.JET) : Double.NaN;
@@ -143,7 +156,7 @@ class PlumbingBombsTest {
             }
             splashedWhileErupting = bombs.splashedKg;
             // the last passes land what is still owed (a budgeted run is read as it stands)
-            for (int i = 0; i < 4 && unitsPerStep == 0 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
+            for (int i = 0; i < 4 && bombNanosPerTick == 0 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
             return start;
         }
 

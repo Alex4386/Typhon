@@ -357,11 +357,12 @@ class GuidedFissureTest {
     }
 
     /**
-     * Work units the bombs get per 30 s step of the rig in {@link #aFissuresRampartsTakeWhatItThrowsWithinTheRun}: about the
-     * quarter of a millisecond a server tick leaves the bombs phase (a unit is about a microsecond), over the eight 3.6 s
-     * ticks of a step (estimate, of the test).
+     * Wall time the bombs get per server tick in {@link #aFissuresRampartsTakeWhatItThrowsWithinTheRun}, and the ticks per
+     * 30 s step of the rig: about the quarter of a millisecond a server tick leaves the bombs phase, over the eight 3.6 s
+     * ticks of a step (estimate, of the test). Time, as the runtime gives it, so a faster booking takes more in it.
      */
-    static final long RAMPART_UNITS_PER_STEP = 2000;
+    static final long RAMPART_NANOS_PER_TICK = 250_000;
+    static final int RAMPART_TICKS_PER_STEP = 8;
 
     /**
      * A fissure's passes book each target column once, with the landings of all its columns there (products P10): under a
@@ -372,7 +373,8 @@ class GuidedFissureTest {
     @Test
     void aFissuresRampartsTakeWhatItThrowsWithinTheRun() {
         PlumbingBombsTest.Run run = fissureRun(LENGTH_BLOCKS);
-        run.unitsPerStep = RAMPART_UNITS_PER_STEP;
+        run.bombNanosPerTick = RAMPART_NANOS_PER_TICK;
+        run.bombTicksPerStep = RAMPART_TICKS_PER_STEP;
         run.erupt(Style.HAWAIIAN, 3e5, 1, MAUNA_ULU_MAGMA, true);
         BombField b = run.bombs;
         assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
