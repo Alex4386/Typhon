@@ -427,9 +427,10 @@ class PlumbingBombsTest {
 
     @Test
     void looseBombsBuildAConeNoSteeperThanItsAngleOfRepose() {
-        // a Plinian eruption's bombs are stiff silicic clasts: brittle on impact, they land loose and roll down
+        // cinder cones are built by Strombolian activity: Cerro Negro's of 19 November 1995, a basaltic cinder cone erupting
+        // 9.4e3 kg/s (Mastin et al. 2009, table 1, after Hill et al. 1998). Its bombs land loose and roll down
         Run run = new Run(rig -> {});
-        run.erupt(Style.PLINIAN, Double.NaN, 1);
+        run.erupt(Style.STROMBOLIAN, 9.4e3, 1);
         assertTrue(run.bombs.splashedKg < 0.01 * run.bombs.depositedKg, "next to nothing flowed: " + run.bombs.splashedKg);
         double tan = Math.tan(Math.toRadians(run.rig.settings.get(Settings.BOMBS_REPOSE_ANGLE)));
         double mpb = PlumbingRig.SCALE.metresPerBlock(), steepest = 0, top = 0;
