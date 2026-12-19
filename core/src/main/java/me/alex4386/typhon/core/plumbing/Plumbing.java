@@ -3124,10 +3124,7 @@ public final class Plumbing {
                 case 0 -> {
                     if (c.manual != null) influx(c, dtS, erupting);
                     c.lastOutput = r.vent();
-                    if (r.started()) {
-                        c.pollStarted = true;
-                        event(new PlumbingEvent.EruptionStarted(c.vent));
-                    }
+                    if (r.started()) event(new PlumbingEvent.EruptionStarted(c.vent));
                     if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
                         // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
                         Magma m = c.magma();
@@ -3162,6 +3159,9 @@ public final class Plumbing {
                         c.rested(conductionS * (1 - erupting / dtS)); // and cool back while it rests
                     }
                     stepTremorW += r.unrest().tremorPowerW();
+                    // the start is told with the output of the step it began in: a budget may cut the step between its parts,
+                    // and a poll in between would see an eruption that started with nothing out yet
+                    if (r.started()) c.pollStarted = true;
                     if (!silent) {
                         c.pollOut.add(r.vent(), dtS);
                         c.pollS += dtS;
