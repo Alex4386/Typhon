@@ -231,8 +231,9 @@ public final class MagmaSystem {
         Magma m = feed.magma();
         double gap = (q - supply) / conductance, floor = -(in.crustDensityKgPerM3() - m.density()) * Magma.GRAVITY * in.lengthM();
         double over = feed.overpressurePa() - floor;
-        // only where the free surface ends the flow: the halving then reaches its freezing flux in a few sub-steps
-        if (surface > 0 && over > 0 && gap > over) until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
+        // only where the flow has an end above the floor to reach in a few halvings: the free surface's freezing flux, or, in a
+        // conduit held open, the supply it relaxes to (with no supply it would halve towards the floor without end)
+        if ((surface > 0 || !free && supply > 0) && over > 0 && gap > over) until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
         return until;
     }
 
