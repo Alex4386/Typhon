@@ -165,9 +165,10 @@ The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
   `Math.random`, no `createExplosion` in product code); new keys in settings.md; Folia threads;
   Fabric game tests with the mod and vanilla-compat. Never loosen a test, shorten simulated time
   or raise a `TickGuardTest` ceiling to pass.
-- Fabric game tests: delete `fabric/build/run/gameTest/world` before a run. A test whose products
-  outlive it runs in a dimension of its own (`typhon-test:fissure` shows how; the dimensions are in
-  the gametest data's `flat_all_dimensions` preset).
+- Fabric game tests: each run deletes its own world first (`fabric/build/run/gameTest` and
+  `fabric/build/run/gameTestVanillaCompat`); a test may not count on what an earlier run left.
+  A test whose products outlive it runs in a dimension of its own (`typhon-test:fissure` shows
+  how; the dimensions are in the gametest data's `flat_all_dimensions` preset).
 
 ## Groundwork
 
@@ -6923,6 +6924,58 @@ Fix round 2 after the build (2026-12-19), against `1ac54ccd`: no code change.
   - `aFissureFeedsLavaAtEachSegment`: after 5,500–6,000 s the field holds 1.4–1.6 × 10¹⁰ m³
     and has placed no block. Neither segment shows lava before the 240 s wait runs out.
 - Left for a step of its own. The other failures are as in round 1.
+
+Step vanilla-compat (2026-12-19): the two failures of fix round 2 have two causes.
+
+"The eruption starts" (a poll between the parts of a step):
+
+- A conduit's step books its start in its first part after the sub-steps, and the output in its
+  last. The plumbing's time budget may cut the step between the parts; it goes on in the next
+  tick.
+- A host that polled in between saw an eruption that had started, with nothing out yet. The
+  test polls once a period (10 ticks) and stops at the first start, so it failed when the cut fell
+  on the period's last ticks.
+- Not tied to the mode: the code path is the same in both. Only the timing differs.
+- Before the fix it failed in 1 of 5 vanilla-compat runs on new worlds; after it, in none of 21.
+- Fix: the start is told in the last part, with the output of the step it began in
+  (`Plumbing.after`). The `EruptionStarted` event still goes out in the first part.
+
+`aFissureFeedsLavaAtEachSegment` (a world left from earlier runs):
+
+- `runGameTestVanillaCompat` did not run in `fabric/build/run/gameTest` but in loom's default
+  `fabric/run`: `inherit()` does not copy the run directory. Deleting
+  `fabric/build/run/gameTest/world` before a run (the rule above) never touched its world, so
+  every vanilla-compat run reused the one before it.
+- In that world the fissure dimension keeps the magma of the volcanoes earlier runs deleted. The
+  new volcano takes it up, and its fountain is much larger (2.4e11 kg thrown by the 50th loop
+  against 5e10 on a new world).
+- Its cooled clots land first and lay a tephra block on the east segment's column at y + 1. The
+  lava comes later and stands on that block from y + 2, so the check at y + 1 is never met. In the
+  run that showed it, the field held 9.1e9 m³ on 6,400 cells after 4,500 s.
+- That run also ran out of heap afterwards (the server crashed with `OutOfMemoryError`), and
+  Gradle still reported the task as successful.
+- Reproduced: in 3 runs reusing the world, 1 failed this way. In 30 vanilla-compat runs on new
+  worlds (4 of them at `1ac54ccd`) it never failed.
+- Fix (`fabric/build.gradle.kts`): the vanilla-compat run has a directory of its own,
+  `fabric/build/run/gameTestVanillaCompat`, and both runs delete their world before they start.
+  The tests are unchanged.
+
+Runs after both fixes, each from a new world:
+
+- `runGameTest`: 4 of 4 passed.
+- `runGameTestVanillaCompat`: 3 of 4 passed; the fourth failed only in the breach test below.
+
+Not fixed, seen on the way:
+
+- `magmaIsDrawnHeldBreachesAndSurvivesAReload` failed in 2 of 26 vanilla-compat runs on new
+  worlds, before and after the fix ("a dug breach extrudes": no breach within the 20 s wall-time
+  wait, "wall checks 0"). Not traced.
+- `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` fails at `57e9a7ae`
+  without this step's change too: the pile's steepest slope is 6.9°, not near its angle of
+  repose.
+- Under full CPU load (16 busy threads beside the server) `theCommandTreeIsRegisteredWhole`
+  ("a guided start through the dispatcher"), `RadiantHeatGameTest` and the breach test fail.
+  These checks wait on budgeted work in wall time.
 
 ### P16: domes emerge in `LavaField`
 
