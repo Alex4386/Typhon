@@ -7024,6 +7024,50 @@ Review fix round after step vanilla-compat (2026-12-20), against `e119e39e`:
   - `AgedProducts.of` scales `fountainKgPerS`, the recycled drainback with it, to the record's
     bomb mass, so a sprint's launch throws the recycled share again.
 
+Fix round 1 after the build (2026-12-20), against `002eee0f`. Each failure was checked against
+`ece54a97` (the end of products-5d) and the commits after it.
+
+- Fixed: `MagmaWaterTest.thePeaksOfTheNextPressuresAreSolvedAheadAndAreThoseSolvedWhenAsked`.
+  - The peaks solved ahead waited in a queue of at most 64, oldest first, on one thread of the
+    lowest priority. A full queue dropped the new asks, and nothing asked for them again.
+  - In the build, `ConduitTest` ran just before it in the same fork and left the queue full
+    under the load of the other forks, so the test's neighbours were never queued.
+  - Now the newest ask is solved first, and past 64 the one waiting longest is dropped
+    (`MagmaWater.ahead`). The conduit has moved on from the pressures asked first. Same peaks.
+- Caused by step quakes (`d0830a7c`), not fixed, left to the owner:
+  `PlumbingChamberTest.aChamberFormsOnlyUnderSustainedSupplyAndFreezesWhenItStops` (long).
+  - It passes at `d0830a7c^` and fails at `d0830a7c` and after. After 8 years: 61 bodies, the
+    largest 264 cells, 360 m across and 2000 m high under the step. Before: 6 bodies, the largest
+    3500 cells, the sills' layer at the step.
+  - Two runs at the head, one change each:
+    - hot rock slips stably but gives its relaxed stress to `notPassed`, as before the step
+      (loose ground keeps its afterslip): passes, 11 bodies, the largest 3505 cells;
+    - hot rock is not read at all (`Seismicity.heat` not set): passes, as before the step.
+  - So it is the afterslip of hot rock. Around the sills at the step the rock is past its
+    plastic onset, and afterslip moves the relaxed stress along the slip planes there.
+  - Owner decision 15 names loose ground; decision 16 makes hot rock fail aseismically. Whether
+    hot rock passes its stress on as afterslip was the step's reading. Scholz 1998 (p. 40)
+    describes post-seismic deep slip below the transition, which reloads the rock around it,
+    so both readings have support. Left to the owner; the code is unchanged.
+- Caused by owner decisions in this stage, not fixed:
+  `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`.
+  - It passes at `ece54a97`. At clot-launch (`5a8cb185`) the Plinian bombs fly at 290–380 m/s
+    and the steepest slope fell to 18.9° (needs 30.3°), as that step recorded.
+  - At pipe-end-2 (`80235b2b`) it fell to 6.9°: the vent's aging crust no longer ends the
+    eruption at the young-crust flux, so the eruption throws longer and farther.
+  - Both are owner decisions (3 and 12), so the test's premise (a cone at its angle of repose
+    from Plinian bombs) is the owner's to decide.
+- Older than this stage's last steps, left as they were:
+  - `GuidedFissureTest`'s Mauna Ulu case: 21.0 along against 4.8 across (17.5 against 0.8 at
+    `ece54a97`; wider since clot-launch).
+  - `GuidedFissureTest.aLowFissureFountainsClotsCoalesceWithinTwentyMetresAsAtMaunaUlu`: it has
+    failed since it was added (fall-back), at 150 m, with the jet's launch speed.
+  - `MaarLandformTest` and the tick guard's "maar": no explosions (P14e). The guard stops there.
+  - `aFissureCoalesces...` passes in the build since coalesce-premise.
+- Runs: `:core:test` after the fix, 1061 tests, only `looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`
+  fails. `PlumbingChamberTest` at `ece54a97`, `d0830a7c^`, `d0830a7c` and the two runs above.
+  The other long tests, the tick guard and the game tests were not run again.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
