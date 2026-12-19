@@ -100,6 +100,8 @@ public final class BlockExpression implements Engine {
         byte[] sheetGrain, sheetAxis;
         /** Observed since it loaded: {@link #kinds} is what its blocks are. */
         boolean open, requested, wanted, queued, nearBody;
+        /** Something was drawn in it: its six neighbours are {@link #nearBody} too. */
+        boolean ringed;
         /** Counted in {@link #drawnChunks}: something is drawn in it, or is being. */
         boolean counted;
         byte[] kinds;
@@ -352,7 +354,10 @@ public final class BlockExpression implements Engine {
             o.counted = true;
             drawnChunks.addTo(Keys.column(o.sx, o.sz), 1);
         }
-        if (o.nearBody) return;
+        // a section can be near the body before anything is drawn in it (beside a drawn one): its own
+        // neighbours are marked once it draws, whichever of the two drew first
+        if (o.ringed) return;
+        o.ringed = true;
         o.nearBody = true;
         for (int d = 0; d < 6; d++) {
             Open n = open(Keys.section(o.sx + DX[d], o.sy + DY[d], o.sz + DZ[d]));

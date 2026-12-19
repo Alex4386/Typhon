@@ -430,6 +430,21 @@ class BlockExpressionTest {
         }
     }
 
+    @Test
+    void aBlockDugBesideAnySectionOfTheBodyIsChecked() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            // two sections wide: whichever is drawn first, the section beyond each end is beside the body
+            rig.magma(0, Y0, 0, 31, Y1, 7, 1, BASALT);
+            rig.settle();
+            rig.set(-1, 18, 4, BlockKind.AIR);
+            rig.set(32, 18, 4, BlockKind.AIR);
+            rig.settle();
+            assertEquals(2, rig.express().wallChecks, "both blocks that were dug are checked");
+            assertEquals(BlockKind.LAVA, rig.world.kind(-1, 18, 4), "the west one is a breach");
+            assertEquals(BlockKind.LAVA, rig.world.kind(32, 18, 4), "the east one is a breach");
+        }
+    }
+
     /** The analytic answer for a septum of {@code blocks} blocks east of the body, behind a cavity one block wide. */
     private static boolean fails(ExpressRig rig, int blocks, int y) {
         double[] feed = new double[5];
