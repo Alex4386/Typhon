@@ -409,7 +409,10 @@ public final class Conduit {
             // the mix leaves the fragmentation level with its gas shared with the drained lava, which fell in at rest and takes a
             // share of the new magma's momentum (as Wilson, Parfitt & Head's eq. 7 shares the jet's; flag)
             double exitSpeed = speed / (1 - c.fragmentationPorosity) / dilution, jetGas = carriedGas / dilution;
-            jetSpeed = Math.sqrt(exitSpeed * exitSpeed + 2 * jetGas * rt * Math.log(fragmentationPressure / ambient));
+            // up to the vent the gas's expansion drives the mix against its weight and the wall (Wilson & Head 1981 eq. 1): a
+            // fissure's narrow jet at a low rate per metre loses much of it to the wall (FragmentedRise)
+            jetSpeed = FragmentedRise.ventSpeedMPerS(exitSpeed, main + recycled, jetGas, rt, rho, fragmentationPressure, ambient,
+                    crust, shape.slotLengthM(), c.gasViscosityPaS);
             // Papale (1999): melt strained faster than it can relax breaks into ash; fluid melt tears into clots.
             double brittleness = meltViscosity * jetSpeed / r / c.brittleStressPa;
             double brittle = brittleness / (1 + brittleness);
