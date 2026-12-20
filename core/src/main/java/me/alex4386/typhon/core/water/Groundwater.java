@@ -1257,9 +1257,15 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     private java.util.function.LongConsumer patchListener = key -> {};
 
-    /** Told of the key of each patch after it stepped: its heads changed. Called while the engine steps. */
+    /** Told of the key of each patch after it stepped: its heads changed. Called while the engine steps. Listeners add up. */
     public void onPatchStepped(java.util.function.LongConsumer listener) {
-        this.patchListener = listener;
+        this.patchListener = this.patchListener.andThen(listener);
+    }
+
+    /** The side of the groundwater's cells at a block column (blocks); 0 where no patch holds it. */
+    public int cellBlocks(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        return p == null || !p.allocated() ? 0 : 1 << p.shift;
     }
 
     /** {@code geo.reservoirDepth}: the depth of the shallow ground (m). */
@@ -2296,9 +2302,12 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     private java.util.function.LongConsumer alteredListener;
 
-    /** Told of a column whose alteration changed (by a block column in its middle): what the stress test's strength reads. */
+    /**
+     * Told of a column whose alteration changed (by a block column in its middle, {@link #cellBlocks} wide): what the
+     * stress test's strength and the flank search read. Listeners add up.
+     */
     public void onAltered(java.util.function.LongConsumer listener) {
-        this.alteredListener = listener;
+        this.alteredListener = alteredListener == null ? listener : alteredListener.andThen(listener);
     }
 
     /** How far acid turned the rock of a column to clay at an elevation (0..1): the per-column weakness. */

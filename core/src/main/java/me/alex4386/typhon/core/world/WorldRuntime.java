@@ -674,7 +674,7 @@ public final class WorldRuntime implements AutoCloseable {
         glacier.writer(writes);
         products.glacier(glacier);
         plumbing.ice(glacier);
-        // the flanks' factor of safety, searched off the tick (products P22b)
+        // the flanks' factor of safety, searched off the tick (products P22b) and again where the ground changes (P22c)
         products.flank(new me.alex4386.typhon.core.products.flank.FlankStability(products.solvers,
                 new me.alex4386.typhon.core.products.flank.FlankStability.World() {
                     @Override
@@ -684,14 +684,29 @@ public final class WorldRuntime implements AutoCloseable {
                     }
 
                     @Override
+                    public long[] volcanoes() {
+                        return volcanoUids;
+                    }
+
+                    @Override
                     public double surfaceY(int x, int z) {
                         return terrain.surfaceY(x, z);
                     }
 
                     @Override
-                    public void inputs(long uid, int x, int z, double groundM, double reliefM,
+                    public double upliftNotWrittenM(int x, int z) {
+                        return flankUpliftNotWrittenM(x, z);
+                    }
+
+                    @Override
+                    public double waterTableM(int x, int z) {
+                        return water.headM(x, z);
+                    }
+
+                    @Override
+                    public void inputs(long uid, int x, int z, double groundM, double reliefM, int fromLevel, int toLevel,
                             me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
-                        flankInputs(uid, groundM, reliefM, out);
+                        flankInputs(uid, x, z, groundM, reliefM, fromLevel, toLevel, out);
                     }
                 }));
         // the vaults' meltwater drains under the ice along Shreve's potential and floods out as lahars (products P26e)
@@ -717,6 +732,35 @@ public final class WorldRuntime implements AutoCloseable {
         jokulhlaups.lahars(products.lahars()::melt);
         glacier.drainage(jokulhlaups);
         products.jokulhlaups(jokulhlaups);
+        // what the flank search reads, when it changes: the surface, the rock (alteration, failed cells), the water
+        // table and the ground's deformation (products P22c)
+        surface.listen(new SurfaceModel.Listener() {
+            @Override
+            public void surfaceChanged(int x, int z, int oldTopY, int topY) {
+                int x0 = x & -SurfaceModel.CELL, z0 = z & -SurfaceModel.CELL;
+                products.flank().surfaceChanged(x0, z0, x0 + SurfaceModel.CELL - 1, z0 + SurfaceModel.CELL - 1);
+            }
+
+            @Override
+            public void climateChanged(int chunkX, int chunkZ) {}
+        });
+        water.onPatchStepped(key -> {
+            int x0 = me.alex4386.typhon.core.platform.Keys.regionX(key) << me.alex4386.typhon.core.platform.Keys.REGION_SHIFT;
+            int z0 = me.alex4386.typhon.core.platform.Keys.regionZ(key) << me.alex4386.typhon.core.platform.Keys.REGION_SHIFT;
+            int side = 1 << me.alex4386.typhon.core.platform.Keys.REGION_SHIFT;
+            products.flank().waterChanged(x0, z0, x0 + side - 1, z0 + side - 1);
+        });
+        water.onAltered(column -> {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(column), z = me.alex4386.typhon.core.platform.Keys.columnZ(column);
+            int side = Math.max(1, water.cellBlocks(x, z)), x0 = Math.floorDiv(x, side) * side, z0 = Math.floorDiv(z, side) * side;
+            products.flank().groundChanged(x0, z0, x0 + side - 1, z0 + side - 1);
+        });
+        plumbing.stress.listen((x, y, z) -> {
+            ScaleDomain domain = domainAt(x, z);
+            int side = domain == null ? 1 : 1 << domain.grid.shift;
+            products.flank().groundChanged(x, z, x + side - 1, z + side - 1);
+        });
+        plumbing.written.scanned((x0, z0, x1, z1) -> products.flank().deformed(x0, z0, x1, z1));
         // recharge takes no more than the surface's capacity, the rain beyond which runs off (products P26b)
         water.surfaceCapacity((x, z) -> {
             int floor = reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
@@ -1024,7 +1068,13 @@ public final class WorldRuntime implements AutoCloseable {
 
     private void volcanoesChanged() {
         volcanoOrder = volcanoes.values().toArray(new WorldVolcano[0]);
+        long[] uids = new long[volcanoOrder.length];
+        for (int i = 0; i < uids.length; i++) uids[i] = volcanoOrder[i].record.uid;
+        volcanoUids = uids;
     }
+
+    /** The volcanoes' uids, in {@link #volcanoOrder}: what the flank search looks for volcanoes never searched in. */
+    private long[] volcanoUids = new long[0];
 
     /** Air temperature over a column (°C): the biome climate at the datum, colder with the height of the ground above it. */
     public double airC(int x, int z) {
@@ -1248,37 +1298,80 @@ public final class WorldRuntime implements AutoCloseable {
         if (volcano.sync()) store.volcanoes().write(volcano.record);
     }
 
-    // the last slope strength worked out: one search asks for few kinds over one relief
-    private BlockKind flankKind;
-    private double flankReliefM;
-    private double[] flankStrength;
+    /** Reads a column's ground for the flank search (products P22c): one reader, one view of the world per volcano. */
+    private final me.alex4386.typhon.core.products.flank.FlankInputs flankReader = new me.alex4386.typhon.core.products.flank.FlankInputs();
+    private final FlankGround flankGround = new FlankGround();
+    private final double[] flankWanted = new double[3];
 
     /**
-     * A column's ground for the flank search (products P22b, until P22c reads the heat field's rock, alteration, damage
-     * and water): the site's crust kind at the ground's elevation, its Hoek–Brown slope strength over the edifice's
-     * relief ({@link me.alex4386.typhon.core.field.RockTable#slopeStrength}), dry. A loose kind, which has no rock-mass
-     * strength, gets no cohesion and the residual friction {@code stress.residualFriction} (flagged).
+     * The world as the flank search reads a volcano's ground: the heat field's cell material where it holds the point,
+     * else the volcano's crust ({@code BASALT} where it has none); the magma cells; the groundwater's alteration and
+     * table; the failed stress cells; the heat field's temperature.
      */
-    private void flankInputs(long uid, double groundM, double reliefM, me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
+    private final class FlankGround implements me.alex4386.typhon.core.products.flank.FlankInputs.Ground {
+        me.alex4386.typhon.core.settings.GeoScale scale;
+        me.alex4386.typhon.core.field.CrustColumn crust;
+
+        private int y(double elevationM) {
+            return (int) Math.floor(scale.yAtElevation(elevationM));
+        }
+
+        @Override
+        public BlockKind kind(int x, double elevationM, int z) {
+            BlockKind k = heat.material(x, y(elevationM), z);
+            if (k != null) return k;
+            return crust == null ? BlockKind.BASALT : crust.kindAt(elevationM);
+        }
+
+        @Override
+        public double magmaShare(int x, double elevationM, int z) {
+            return plumbing.cells.m(x, y(elevationM), z);
+        }
+
+        @Override
+        public double alteration(int x, int z, double elevationM) {
+            return water.alteration(x, z, elevationM);
+        }
+
+        @Override
+        public void failed(int x, int z, java.util.function.DoubleConsumer elevationM) {
+            ScaleDomain domain = domainAt(x, z);
+            int side = domain == null ? 1 : 1 << domain.grid.shift, cx = Math.floorDiv(x, side) * side, cz = Math.floorDiv(z, side) * side;
+            if (!plumbing.stress.anyIn(cx, cz)) return;
+            me.alex4386.typhon.core.settings.GeoScale s = scale;
+            plumbing.stress.column(cx, cz, (bx, y, bz, cell) -> elevationM.accept(s.elevationM(y + 0.5)));
+        }
+
+        @Override
+        public double tableM(int x, int z) {
+            return water.headM(x, z);
+        }
+
+        @Override
+        public double temperatureC(int x, double elevationM, int z) {
+            return heat.temperatureC(x, y(elevationM), z);
+        }
+    }
+
+    /** A column's ground for the flank search, levels {@code from} to {@code to} of its profile ({@link me.alex4386.typhon.core.products.flank.FlankInputs}). */
+    private void flankInputs(long uid, int x, int z, double groundM, double reliefM, int from, int to,
+                             me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
         WorldVolcano v = volcano(uid);
         if (v == null) return;
-        me.alex4386.typhon.core.field.CrustColumn crust = v.plumbing.site().crust;
-        BlockKind kind = crust == null ? BlockKind.BASALT : crust.kindAt(groundM);
-        double h = Math.max(reliefM, 1);
-        if (kind != flankKind || h != flankReliefM) {
-            flankStrength = me.alex4386.typhon.core.field.RockTable.slopeStrength(kind, h);
-            flankKind = kind;
-            flankReliefM = h;
-        }
-        double[] cphi = flankStrength;
-        if (Double.isNaN(cphi[0])) {
-            out.cohesionPa = 0;
-            out.tanPhi = v.settings.get(Settings.STRESS_RESIDUAL_FRICTION);
-        } else {
-            out.cohesionPa = cphi[0];
-            out.tanPhi = Math.tan(cphi[1]);
-        }
-        out.unitWeight = me.alex4386.typhon.core.field.RockTable.density(kind) * 9.80665; // standard gravity
+        flankGround.scale = v.scale();
+        flankGround.crust = v.plumbing.site().crust;
+        flankReader.column(flankGround, x, z, groundM, reliefM, v.settings.get(Settings.STRESS_RESIDUAL_FRICTION), from, to, out);
+    }
+
+    /**
+     * Uplift of a column the deformation wants and has not written to blocks yet (m): what it wants less the whole
+     * blocks written, each the surface length of a block where the column has a scale (products P22c).
+     */
+    private double flankUpliftNotWrittenM(int x, int z) {
+        plumbing.written.wanted(x, z, flankWanted);
+        ScaleDomain domain = domainAt(x, z);
+        double mpb = domain == null ? 0 : domain.scale.horizontalMetresPerBlock();
+        return flankWanted[2] - plumbing.written.writtenUp(x, z) * mpb;
     }
 
     /**

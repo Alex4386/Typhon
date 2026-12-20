@@ -37,7 +37,8 @@ package me.alex4386.typhon.core.products.flank;
  * over 100, reads {@link TrialSurface#F_MAX}.</li>
  * </ul>
  * The pore pressure at a base is u = γ_w (z_pz − z) below the piezometric surface plus the column's extra pore
- * pressure (eq. 2.38).
+ * pressure (eq. 2.38). Where the columns carry a depth profile, c, tan φ and the extra pore pressure are those of the
+ * level the base lies in, by its depth below the column's ground (P22c).
  *
  * <p>{@link #solve} takes everything the sphere cuts as one mass. {@link #split} parts it into the separate masses it
  * cuts (columns joined across a side; Scoops3D fig. 3.3), largest horizontal area first, and {@link #solveMass} solves
@@ -394,10 +395,18 @@ public final class Bishop3D {
                 pz[n] = dz;
                 ah[n] = area;
                 w[n] = gamma * vol;
-                coh[n] = g.cohesion[c];
-                tphi[n] = g.tanPhi[c];
-                double pz0 = g.piezometric[c];
-                u[n] = (pz0 > zBase ? FlankColumns.WATER_UNIT_WEIGHT * (pz0 - zBase) : 0) + g.extraPore[c];
+                double pz0 = g.piezometric[c], extra;
+                if (g.levels > 0) {
+                    int at = c * g.levels + g.level(g.ground[c] - zBase);
+                    coh[n] = g.levelCohesion[at];
+                    tphi[n] = g.levelTanPhi[at];
+                    extra = g.levelExtraPore[at];
+                } else {
+                    coh[n] = g.cohesion[c];
+                    tphi[n] = g.tanPhi[c];
+                    extra = g.extraPore[c];
+                }
+                u[n] = (pz0 > zBase ? FlankColumns.WATER_UNIT_WEIGHT * (pz0 - zBase) : 0) + extra;
                 zmid[n] = zBase + 0.5 * vol / area;
                 gx[n] = (g.cornerHeight(i + 1, j) + g.cornerHeight(i + 1, j + 1) - g.cornerHeight(i, j) - g.cornerHeight(i, j + 1)) / (2 * cell);
                 gy[n] = (g.cornerHeight(i, j + 1) + g.cornerHeight(i + 1, j + 1) - g.cornerHeight(i, j) - g.cornerHeight(i + 1, j)) / (2 * cell);

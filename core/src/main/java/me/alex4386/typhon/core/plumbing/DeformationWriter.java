@@ -319,6 +319,18 @@ public final class DeformationWriter {
         listeners.add(listener);
     }
 
+    /** Told of the columns of a quad as it is scanned: what they want may have changed (block bounds, inclusive). */
+    public interface Scanned {
+        void scanned(int x0, int z0, int x1, int z1);
+    }
+
+    private Scanned scanned;
+
+    /** Who is told of the quads scanned (one; products P22c's flank search). */
+    public void scanned(Scanned listener) {
+        this.scanned = listener;
+    }
+
     private Region region(int cellX, int cellZ, boolean make) {
         long key = Keys.region(cellX >> (Keys.REGION_SHIFT - Deformation.CELL_SHIFT), 0, cellZ >> (Keys.REGION_SHIFT - Deformation.CELL_SHIFT));
         Region r = regions.get(key);
@@ -441,6 +453,7 @@ public final class DeformationWriter {
                 }
                 row = 0;
                 horizontalChanged = false;
+                if (scanned != null) scanned.scanned(quadX * CELL + HALF, quadZ * CELL + HALF, quadX * CELL + HALF + CELL - 1, quadZ * CELL + HALF + CELL - 1);
             }
             scanRow(quadZ * CELL + HALF + row);
             budget.work(1);

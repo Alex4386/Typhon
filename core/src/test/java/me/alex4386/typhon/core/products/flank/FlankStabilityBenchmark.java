@@ -31,6 +31,24 @@ class FlankStabilityBenchmark {
         report.row("%-48s %14d", "masses solved", r.masses);
         report.row("%-48s %14.1f", "µs per sphere", ns / 1e3 / r.spheres);
         report.row("%-48s %14.4f", "global F (chart 2.329)", r.global.f());
+        // searching again (P22c): a 12 × 12 patch of columns on the flank loses a fifth of its cohesion
+        long[] again = new long[2];
+        long ns2 = BenchmarkReport.best(3, () -> {
+            FlankSearch.Result whole = new FlankSearch().search(g.copy(), 0, 0, Math.PI * base * base);
+            FlankColumns fine = whole.state.fine;
+            int[] changed = new int[144];
+            for (int k = 0; k < 144; k++) {
+                int i = fine.nx * 3 / 4 + k % 12, j = fine.ny / 2 + k / 12, c = i + j * fine.nx;
+                changed[k] = c;
+                fine.cohesion[c] *= 0.8;
+            }
+            long t0 = System.nanoTime();
+            FlankSearch.Result u = new FlankSearch().update(whole.state, changed, java.util.List.of());
+            again[0] = System.nanoTime() - t0;
+            again[1] = u.nodes;
+        });
+        report.row("%-48s %14.3f", "search again, 144 columns changed (s)", again[0] / 1e9);
+        report.row("%-48s %14d", "lattice nodes searched again", again[1]);
         // the snapshot on the world's thread: rays and columns of the 300 m cone, in pieces of 1000 units
         FlankStabilityTest.Cone world = new FlankStabilityTest.Cone();
         long[] columns = {0};

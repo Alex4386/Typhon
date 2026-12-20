@@ -36,9 +36,8 @@ class FlankStabilityTest {
         }
 
         @Override
-        public void inputs(long uid, int x, int z, double groundM, double reliefM, FlankStability.ColumnInputs out) {
-            out.cohesionPa = 433e3; // λ 0.125 over 300 m: c = 0.125 γ H tan φ
-            out.tanPhi = TAN;
+        public void inputs(long uid, int x, int z, double groundM, double reliefM, int from, int to, FlankStability.ColumnInputs out) {
+            out.uniform(from, to, 433e3, TAN); // λ 0.125 over 300 m: c = 0.125 γ H tan φ
             out.unitWeight = 20e3;
         }
     }
