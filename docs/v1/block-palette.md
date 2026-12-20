@@ -124,7 +124,7 @@ Calcite is never a stand-in for a volcanic product. It reads as carbonate: the p
 | TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
 | HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
 | — | lapilli | by clast type | — | Pumice lapilli are PUMICE, scoria lapilli SCORIA, lithic lapilli `gravel` (GRAVEL). As built: `Palette.lapilli`; a juvenile clast is PUMICE where it floats (melt density × (1 − porosity) below water's) and SCORIA where it sinks. A floating basaltic clast (reticulite) is written as pumice too. |
-| DEBRIS (new) | the matrix of a debris avalanche | `gravel`, stand-in | `typhon:debris` | Products decision 18. Hummocks keep the kinds of the flank they came from. Fallback reads as GRAVEL. |
+| DEBRIS (new) | the matrix of a debris avalanche; the rubble of a lava tube roof that fell in | `gravel`, stand-in | `typhon:debris` | Products decision 18. Hummocks keep the kinds of the flank they came from. A fallen tube roof's rock becomes DEBRIS in the layers and fills its void (products P18e). Fallback reads as GRAVEL. |
 | CHARRED_WOOD (new, reserved) | wood charred where it stood by a pyroclastic flow | `coal_block`, stand-in | `typhon:charred_log` | Owner decision 10. Placed by the products stage; Paper's burnt trunks use its block now. Fallback reads as VEGETATION: it burns. |
 
 Ash to tuff:

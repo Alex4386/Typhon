@@ -104,7 +104,11 @@ import java.util.PriorityQueue;
  * none where the melt did not move in its last update (flagged until Kerr 2001); there is no viscous
  * heating; a tube cuts its floor at a fixed rate whatever its heat (Kerr 2001's thermal erosion not read), the eroded
  * rock joins the melt at the solidus, and the ground's heat books and the deposit ledger's layers under the floor are
- * not told of what it cut; the whole core of a column has one temperature, so the
+ * not told of what it cut; a roof stands by a clamped-beam check with a hot jointed crust's strength over a 4 m
+ * sub-grid tube (a closure, not a published relation); a roof that fails falls in whole, its rubble not bulked, and a
+ * column keeps one void; molten lava over a failing roof takes the void's room only within its own floor block and
+ * does not pour on into the voids under its neighbours (P19); an inflating tube never breaks out or opens clefts
+ * (Rossi and Gudmundsson 1996 not read); the whole core of a column has one temperature, so the
  * ground chills it as a whole instead of freezing a basal layer; heat mixes by temperature, not
  * enthalpy, when lava moves; a sleeping cell does not notice a neighbour of another field freezing
  * until that rock is written.

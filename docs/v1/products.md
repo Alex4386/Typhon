@@ -8828,6 +8828,71 @@ P18e as built (2026-12-20): roofs of voids the ledger keeps, under later loads.
 - Papers (D39): none new. The beam is P18a's closure (Williams 2021 read; Peterson et al. 1994 and Blair
   et al. 2017 not available).
 
+P18 as built (2026-12-20, P18f): the stage as a whole.
+
+- Built, by substep:
+  - P18a (`64f9b364`): `lava/TubeRoof`. A crust that stands against the drag and passes the
+    clamped-beam check stays up as a roof over headspace; a roof that fails falls in (a
+    skylight).
+  - P18b (`7a6cd67a`): heat from the moving melt to the roof's underside, so a tube keeps a
+    roof of steady thickness instead of one growing as √t. The Keszthelyi benchmark.
+  - P18c (`d657266d`): a tube that drains or freezes under its roof freezes hollow. The ledger
+    keeps the void; a void lower than a block is drawn as a one-block passage (D9). A drained
+    pond uses the same roof rule.
+  - P18d (`d7bbc649`): a tube with headspace cuts its floor at 10 cm/day over the tube's width,
+    down to base level, and moves down through its floor block. A full tube inflates instead.
+  - P18e (`9df2f32e`): the roof of a void the ledger keeps carries what is booked on it and
+    molten lava on it; a roof that fails falls in as `DEBRIS` rubble.
+- Deleted: drained roofs freezing solid, and the roof closing onto the floor when its cell
+  freezes.
+- Settings added: `display.tubePassages` (on) and `display.tubePassageMin` (1 m), per volcano.
+- Formats: `lava.cells` 4 to 7, lava field 4, `deposit.ground` 5 and 6. No loader for older
+  formats.
+- Plan corrections, kept as built:
+  - Inflation needed no new rule: the crust already counts in a cell's head. What P18 added is
+    the difference between a full tube (inflates) and one with headspace (cuts down, does not
+    inflate), after Kauahikaua et al. 2003.
+  - The stream's heat to the roof (P18b) is needed for a steady tube; without it the roof
+    chokes the tube within weeks of physical time.
+  - The beam check is a closure, not a published relation (Blair et al. 2017 is lunar finite
+    elements; cold roofs do not fail in such models, Williams 2021). The span is a 4 m sub-grid
+    tube, or the run of roofed cells.
+  - The benchmark band is 0.44–1.2 °C/km (Keszthelyi 1994 Table 5-2), not 0.5–1.
+- Numbers measured in the tests:
+  - Keszthelyi benchmark (3 m³/s, 5 %, ten days): 1.18 °C/km with downcutting, 0.81 without,
+    0.4 without the stream's heat. Steady roof 1.2–1.3 m (Table 5-1: 1–3 m).
+  - A drained channel after forty days: 24 cells hollow, voids of 1.44–1.5 m under roofs of
+    0.87–2.47 m, each drawn as a passage.
+  - A 0.5 m roof over a lone 4 m tube carries 18.5 kPa; a 1.5 m roof carries 243 kPa.
+- Deferred:
+  - Tumulus clefts and breakouts: Rossi & Gudmundsson 1996 and Hon et al. 1994 not read (D39).
+    No 2–4 bar breakout check.
+  - Kerr 2001's thermal erosion, which would replace both the 10 cm/day calibration (D23) and
+    the laminar Nusselt number. Not available (REQUESTS.md).
+  - Viscous heating (Keszthelyi eq. 5.10). The benchmark is in its band without it.
+  - Lava pouring on into the voids under neighbouring columns: P19 (`CavityFlow`).
+  - The dome-growth gap left to P18 in 2.12 (Soufrière replay 17 % short at day 90) is not
+    closed: the crust of `LavaField` still never holds a dome's front.
+  - Found, not changed: `DepositLedger.book` drops a negative residual when it raises no block,
+    so a P18c roof block shown ahead of its rock loses that lead once ash lands on it.
+- Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P18a" to "P18f".
+  They cover the beam and its hot jointed strength, the 4 m tube, the span scan's bound, the
+  laminar Nusselt number and melt conductivity, no viscous heating, the 10 cm/day cut and its
+  conditions, the passage display, the drained pond's roof, one void per column, the fall into
+  rubble, and the clefts not built.
+- `LavaField`'s class javadoc lists the stage's simplifications. `block-palette.md`: `DEBRIS`
+  is also a fallen roof's rubble.
+- `TickGuardTest` and `LavaTickBenchmark` are not run in the track's worktree. Their results
+  are taken from the integration build only.
+- Owner questions, all with the recommended answer (owner: pending review):
+  - 1 and 2 (P18c): the passage goes inside the rock, else into the floor block under a
+    one-block roof; `display.tubePassageMin` 1 m.
+  - 3 (P18a): a lone cell's roof spans a 4 m tube.
+  - 4 (P18d): a tube that cuts through its floor block moves down onto the block under it.
+  - 5 (P18d): clefts and breakouts wait for the papers.
+  - 6 (P18b): a laminar duct Nusselt number, flagged, until Kerr 2001 is read.
+  - 7 (P18a): P16 ran ahead of P18 in this track.
+
 ### P19: lava underfill, laze, rootless and littoral cones
 
 - Goal: lava into caves; lava meeting the sea.
