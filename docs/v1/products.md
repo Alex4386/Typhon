@@ -7815,6 +7815,60 @@ Owner decisions:
 Thresholds: the rows "5g-strombolian, the slugs' share" and "5g-strombolian, the burst's work" in
 `docs/ai/subsurface-design.md` 2.12.
 
+Step 5g-coalesce (2026-12-20): every depth of a fountain's cloud shields its clots by its share.
+
+- Owner decision (5f item 4): `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` stays as
+  it is. Observations say a higher rate per length makes more lava (Wolfe 1988, Head & Wilson
+  1989). Find the cause in the model and fix it.
+- Paper (D39): Wilson & Head 1981, sec. V.E.5 read again in full (eqs. 59–67, fig. 17, 18).
+
+The cause, traced in the fissure test (600 m, 100 and 500 kg s⁻¹ m⁻¹):
+
+- Pile-up did not decide it. In both cases nearly every clot that lands molten coalesces (the
+  share at the rate is within 0.02 of the molten share).
+- Neither cloud was shielded at all. Λ came out about 60 m for both, more than half the range
+  (5 and 11 m), and the launcher then set no shield.
+- What was left was cooling in flight. The dense fountain's clots fly longer (2.2 s against
+  1.5 s), so fewer landed molten: 0.71 against 0.76 at the start.
+- Wilson & Head's attenuation is graded: a depth z leaves e^{−F z / Λ} of the outside visible
+  (eqs. 59–60). The launcher used a step instead: full cooling unless the path stayed a whole Λ
+  deep (e⁻¹⁰ visible). A clot at Λ/2 deep, which sees 0.7 % of the outside, cooled fully.
+
+Changed (`FountainShield.exposedShare`, `BombField.work`):
+
+- A clot cools for the share of its flight it sees the outside: the mean by time of e^{−F z / Λ}
+  along its drag-free path. F cancels out of it; only Λ / F, the mean free path, is left.
+- The dense cloud is 2.8 mean free paths deep at its middle, the sparse one 1.3. So the dense
+  fountain's clots now land molten more often (0.84 against 0.81 at the start).
+- The shield is left out only where even the cloud's deepest point sees the outside within the
+  inputs' 2 % quantum (numerical: the pattern does not move with the rate there).
+
+Results:
+
+- `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` passes: dense 0.848 against sparse
+  0.838 (0.740 against 0.766 before).
+- `PlumbingBombsTest.aDenseFountainSendsMoreOfItselfToTheLavaThanASparseOne` passes again: dense
+  0.720 against sparse 0.710 (0.628 against 0.693 at step 5g-strombolian).
+- Mauna Ulu (long, still failing): 18.7 along against 2.3 across, 8 to 1 (12 to 1 before; 30
+  needed). Coalescing reach 50 m, as before (10–20 m needed). More of the cloud coalesces now
+  (1.95e8 of 2.08e8 kg), so the deposit left is the outer shell's, farther across.
+- Baugur passes.
+- `FountainShieldTest`: a new case checks the share against a fine sum and in its limits.
+- Targeted `:core:test` (plumbing, conduit, guided, forecast, fountain, bomb and products
+  classes; 159 tests in the plumbing set): 10 fail, none new.
+  - Nine are the ones steps jet-speed, fountain-duration, 5g-tail, maar-fill and cone-test list.
+  - `aFissuresRampartsTakeWhatItThrowsWithinTheRun`: 3.6e7 of 1.9e8 kg still in the air (3.4e7
+    before).
+  - `PlumbingControlTest.aSupplyHoldFillsTheSourceFromBelowAndItsMagmaLevelFollows` fails on
+    track-a without this step too (checked at its parent).
+- The tick guard, the other long tests and the game tests were not run.
+
+Not changed: `Conduit`'s hot share for naming and forecasts keeps the hot-core volume
+(`FountainShield.coreShare`).
+
+Thresholds: the launcher's shield row and the "launcher's shield is left out" row in
+`docs/ai/subsurface-design.md` 2.12.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
