@@ -293,6 +293,18 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         return domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1);
     }
 
+    /**
+     * The ground at a column as a load on the crust: {@link #surfaceM} less what the deformation has
+     * written there. A column the ground raised carries no more rock than before: the rise is the
+     * crust's own response, not added mass (products P20c). The offset is the one of the column the
+     * surface model's cell was observed at.
+     */
+    double loadSurfaceM(ScaleDomain domain, int x, int z) {
+        if (!surface.observed(x, z)) return Double.NaN;
+        int c = SurfaceModel.CELL, rx = (x & -c) | c >> 1, rz = (z & -c) | c >> 1;
+        return domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1 - written.writtenUp(rx, rz));
+    }
+
     private double surfaceOr(ScaleDomain domain, int x, int z, double fallbackM) {
         double seen = surfaceM(domain, x, z);
         return seen == seen ? seen : fallbackM;
@@ -529,8 +541,9 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt, budget);
         // the ground the failures and bodies of this step moved, within what is left of the budget (or the next steps')
         deformation.drain(budget);
-        // the block columns under the cells it changed: what each owes now
+        // the block columns under the cells it changed: what each owes now, and the moves owed queued
         written.scan(budget);
+        written.drain(budget);
         for (int i = 0; i < leaving.size() && !budget.spent(); i++) {
             Plumbing p = leaving.get(i);
             if (!p.stepLeftovers(budget)) continue;

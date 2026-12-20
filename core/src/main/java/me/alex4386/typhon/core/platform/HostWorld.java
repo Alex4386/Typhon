@@ -108,6 +108,42 @@ public interface HostWorld {
         place(n, xs, ys, zs, kinds, modes, axes, silica);
     }
 
+    /**
+     * Moves a block column up or down by {@code dy}: the ground rising or sinking under it (products
+     * P20). {@code fromY} is the block where the column gives or takes: natural ground under
+     * everything that must not change (deposits, builds). Rising, every block from fromY up to the
+     * column's top block that is not air or water moves up by dy, and the block at fromY also fills the
+     * dy blocks the move leaves (fromY to fromY + dy − 1 hold it). Sinking, the −dy blocks from fromY
+     * down (fromY + dy + 1 to fromY) are removed, every block over them comes down by −dy, and the −dy
+     * blocks under the old top take what stood over it (air, or water under a sea). Water over the top
+     * stays where it is.
+     *
+     * <p>Block entities move with their contents, and the record of placed blocks ({@link #built})
+     * moves with its blocks. Entities standing in the column at or above fromY move by dy. Only
+     * vanilla state is copied: a host never places a custom block for a move. Only called for a
+     * loaded chunk, on a thread that owns it.
+     *
+     * @return the Y of the column's top block before the move, or {@link #UNKNOWN}: refused (a section
+     *         not loaded or not open, a block the host cannot move, out of the vertical range), and
+     *         nothing was changed. The default refuses every move.
+     */
+    default int shiftColumn(int x, int z, int fromY, int dy) {
+        return UNKNOWN;
+    }
+
+    /**
+     * Where a block at {@code y} is after {@link #shiftColumn} moved its column from {@code fromY} by
+     * {@code dy}. Rising: up by dy from fromY up, unchanged below. Sinking: down by −dy over fromY;
+     * a block that was removed (fromY + dy + 1 to fromY) answers the block under them, fromY + dy;
+     * unchanged below. {@link Integer#MIN_VALUE} stays itself (no Y).
+     */
+    static int shifted(int y, int fromY, int dy) {
+        if (y == Integer.MIN_VALUE) return y;
+        if (dy >= 0) return y >= fromY ? y + dy : y;
+        if (y > fromY) return y + dy;
+        return y > fromY + dy ? fromY + dy : y;
+    }
+
     /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])} with every block of silica class {@code NONE}. */
     default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
         place(n, xs, ys, zs, kinds, modes, axes, null);

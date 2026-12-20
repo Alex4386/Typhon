@@ -1835,6 +1835,12 @@ Everything not derived. Material properties and published law coefficients are n
 | a tensile trace books its opening on the columns whose centre is within half a column's width of the trace | `Deformation.trace` (products P20b) | presentation | the columns the trace runs through, without gaps on a diagonal |
 | written offsets held as a short (up) and bytes (east, north, ±127 blocks); owed moves kept within them | `DeformationWriter` (products P20b) | storage limit | 1.27 km sideways at 10 m a block |
 | the writer's scan costs a step-budget unit per row of 16 columns; a trace's column 120 ns | `DeformationWriter.scan`, `Deformation.trace` (products P20b) | performance | estimates, not measured |
+| a column moves from its insertion point: the highest natural, convertible block at or under the ground below its deposits, past builds, plants and block entities, never through a drawn magma body; rising copies that block into the gap, sinking removes the blocks from it down | `BlockWriter.move`, `HostWorld.shiftColumn` (products P20c) | presentation | keeps deposit layers, builds and magma bodies whole; which block of natural ground gives or takes is not from a paper |
+| the insertion point is looked for over 64 blocks under the ground; a column with none that near is refused and waits for its chunk to load again | `BlockWriter.MOVE_SEARCH` (products P20c) | presentation | a build taller than that over natural ground is not moved |
+| one queued move shifts a column by at most 127 blocks; the rest stays owed | `BlockWriter.MOVE_MAX` (products P20c) | storage limit | the byte the write queue keeps per write |
+| a column with live lava on it, or deposit blocks owed, waits; its move stays owed | `DeformationWriter.drain` via `WorldRuntime` (products P20c) | presentation | nothing of the field is dropped; the lava's and the ledger's own blocks are written first |
+| a move is charged the blocks between its start and the floor plus its length; what stands on the floor is paid in flush time | `DeformationWriter.drain`, `BlockWriter.flush` (products P20c) | performance | the true count is only known to the host at the flush |
+| the ground's load on the crust is the observed top less the offset the deformation wrote | `PlumbingWorld.loadSurfaceM` (products P20c) | physical relation | a rise of the crust is its own elastic response, not mass added on it |
 | pore pressure counted from the ground under standing water | `PorePressure` (S8) | physical relation | the water above loads rock and pores alike |
 | alert: the day's quakes against the year's mean, at least one a day | `Unrest` (S8) | naming | the ratios 2, 5, 20 as before; one a day is the resolution of a one-day count |
 | sill as the square of its area | `StressField` (S8), `Deformation.sill` (products P20a) | geometric closure | Okada's source is a rectangle; Sneddon's (1946) penny crack is the alternative |
@@ -1935,7 +1941,7 @@ Everything not derived. Material properties and published law coefficients are n
 | a running conduit the recharge holds up before an end, while it is younger than a² / (κ Gz_c), is held there until it has cooled and then freezes on the steady speed (the steady decline ends before then) | `Decline.cut` via `Decline.followed` (`Forecast`) (products step pipe-end-2) | closure | what the integrator does: the age-limited freezing speed is 0 until then. Since the crust lets a waning flow run under it, a dike fed by the source's supply (`ForecastTest`) is held about 20 days at its supply under a crust, then freezes |
 | `SLOPE_STEP` 0.001 of the driving pressure, towards the balance | `MagmaSystem.slope` | numerical | the drain's local slope for the relaxation; the chord Q / p overshot steep onsets (magma-step, 2026-12-17) |
 | cell shift `s`, smooth basalt as gabbro (S4: blackstone is `SCORIA`) | expression | display | block resolution, like `scale.lavaDisplayThickness` |
-| write shares LAVA 43.75 %, MAGMA 18.75 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11); estimates to tune against the tick guard |
+| write shares LAVA 40.625 %, MAGMA 15.625 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 %, MOVE 6.25 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4; MOVE products P20c) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11), and MOVE's sixteenth the same way; estimates to tune against the tick guard |
 | conduit columns of sheets are radial: kept upright | `BlockExpression.sheetAxis` (products G1) | closure | a conduit's joints face its walls all round; one block axis cannot show that |
 | exit temperature = the magma's | `Conduit` (products G1) | closure | the conduit is lumped; cooling by gas expansion is not modelled (P1 may need it) |
 | `Metals.BASALT` F 0.02 wt% | `Magma.Metals` (products G2) | default, **verify** | inside the 100–300 ppm of MORB (Saal et al. 2002); nodes `source.fluorine`, `magma.fluorine` set it per site |
@@ -2527,8 +2533,8 @@ feature stage for features, the baked bit for alterations, the lava field's own 
 write for a section that is not open is simply not made; the cell is counted in
 `EngineStats.cellsAwaitingLoad` and is queued again by the ordinary desired-against-shown
 comparison when the section is observed. Nothing unbounded is held for unloaded chunks and nothing
-goes stale. Each class has a guaranteed share of `world.blockWrites` — LAVA 43.75 %, MAGMA 18.75 %,
-FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % (flagged, performance; DEPOSIT added by the products stage) — and what a class leaves unused goes to the
+goes stale. Each class has a guaranteed share of `world.blockWrites` — LAVA 40.625 %, MAGMA 15.625 %,
+FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 %, MOVE 6.25 % (flagged, performance; DEPOSIT and MOVE added by the products stage) — and what a class leaves unused goes to the
 others in class order, so a large eruption cannot starve chamber expression or features, and lava
 gets everything when it is alone. `LavaField.sync` is rerouted through it (its own 500-block cap is
 deleted), so there is one world-wide budget. Engines ask `allowance` before building writes. Per-tick work that is not heap-driven is limited to

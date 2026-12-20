@@ -931,6 +931,58 @@ public final class DepositLedger {
     /** Entries moved to the real floor after a write on the floor they were booked on was refused. */
     public long refloored;
 
+    /** The regions {@link #moved} looks in, and the entries it found there: kept for the next call. */
+    private final long[] movedKeys = new long[3];
+    private final Column[] movedFound = new Column[3];
+
+    /**
+     * The ground's deformation moved a column from {@code fromY} by {@code dy}
+     * ({@link HostWorld#shiftColumn}): its entries follow, each Y from fromY up shifted as its block
+     * was ({@link HostWorld#shifted}: the top, the base, the void's), so the layers keep their
+     * thickness and kind. The region's map and the store follow. The entries are looked for at the
+     * floor the world reads hold and in the regions of fromY and the one over it, in memory only; one
+     * left elsewhere is dropped when its floor is next compared. The listeners are not told: the
+     * mover tells the reads.
+     */
+    public void moved(int x, int z, int fromY, int dy) {
+        if (dy == 0) return;
+        int local = DepositGround.local(x, z);
+        int floor = reads.cached(x, z) ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+        long[] keys = movedKeys;
+        Column[] found = movedFound;
+        keys[0] = floor == HostWorld.UNKNOWN ? Long.MIN_VALUE : Keys.regionOf(x, floor, z);
+        keys[1] = Keys.regionOf(x, fromY, z);
+        keys[2] = Keys.regionOf(x, fromY + (1 << Keys.REGION_SHIFT), z);
+        for (int k = 0; k < keys.length; k++) {
+            found[k] = null;
+            if (keys[k] == Long.MIN_VALUE || k > 0 && keys[k] == keys[0] || k > 1 && keys[k] == keys[1]) continue;
+            DepositGround.Region region = ground.ifLoaded(keys[k]);
+            Column g = region == null ? null : region.columns.get(local);
+            if (g != null && g.topY >= fromY) found[k] = g;
+        }
+        long col = Keys.column(x, z);
+        for (int k = 0; k < keys.length; k++) {
+            Column g = found[k];
+            if (g == null) continue;
+            g.topY = HostWorld.shifted(g.topY, fromY, dy);
+            g.baseY = HostWorld.shifted(g.baseY, fromY, dy);
+            g.voidBaseY = HostWorld.shifted(g.voidBaseY, fromY, dy);
+            g.voidTopY = HostWorld.shifted(g.voidTopY, fromY, dy);
+            long newKey = Keys.regionOf(x, g.topY, z);
+            DepositGround.Region region = ground.region(newKey);
+            if (newKey != keys[k]) {
+                DepositGround.Region old = ground.region(keys[k]);
+                old.remove(local);
+                dirty(keys[k], old);
+                Column there = region.put(local, g);
+                if (there != null && there != g) forget(x, z, there);
+            }
+            dirty(newKey, region);
+            if (owingTop.containsKey(col)) owingTop.put(col, g.topY);
+            if (parkedTop.containsKey(col)) parkedTop.put(col, g.topY);
+        }
+    }
+
     private boolean isParked(long col) {
         return parkedTop.containsKey(col);
     }

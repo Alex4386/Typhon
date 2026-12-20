@@ -2726,12 +2726,12 @@ public final class Plumbing {
                     int i = at % STRESS_PATCH_CELLS, j = at / STRESS_PATCH_CELLS;
                     int x = (cx0 + i) * c + c / 2, z = (cz0 + j) * c + c / 2;
                     if (timed && world.surfaceOnDisk(x, z)) return false;
-                    ground[at] = world.surfaceM(domain, x, z);
+                    ground[at] = world.loadSurfaceM(domain, x, z);
                 } else {
                     int r = at - patch, k = r / perRing + 1;
                     int[] cell = StressField.ringCell(cx0, cz0, half, k, r % perRing);
                     if (cell != null && timed && world.surfaceOnDisk(cell[0] * c + c / 2, cell[1] * c + c / 2)) return false;
-                    ringM[r] = cell == null ? Double.NaN : world.surfaceM(domain, cell[0] * c + c / 2, cell[1] * c + c / 2);
+                    ringM[r] = cell == null ? Double.NaN : world.loadSurfaceM(domain, cell[0] * c + c / 2, cell[1] * c + c / 2);
                 }
                 at++;
                 if (work == null) continue;
@@ -2752,13 +2752,16 @@ public final class Plumbing {
         if (seismicity != null) seismicity.weakened(x, z);
     }
 
-    /** The observed ground at a column changed: the load on the crust follows where it is the centre of a load cell. */
+    /**
+     * The observed ground at a column changed: the load on the crust follows where it is the centre of
+     * a load cell. What the deformation wrote there is no load ({@link PlumbingWorld#loadSurfaceM}).
+     */
     void surfaceChanged(int x, int z) {
         if (seismicity == null) return;
         int c = 1 << Deformation.CELL_SHIFT, cx = Math.floorDiv(x, c) * c + c / 2, cz = Math.floorDiv(z, c) * c + c / 2;
         int cell = me.alex4386.typhon.core.field.SurfaceModel.CELL;
         if (Math.floorDiv(cx, cell) != Math.floorDiv(x, cell) || Math.floorDiv(cz, cell) != Math.floorDiv(z, cell)) return;
-        seismicity.surfaceChanged(x, z, world.surfaceM(domainOf.get(), cx, cz));
+        seismicity.surfaceChanged(x, z, world.loadSurfaceM(domainOf.get(), cx, cz));
     }
 
     // ---- conduits ----

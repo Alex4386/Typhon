@@ -40,26 +40,30 @@ class BlockWriterTest {
         // a large eruption: every class wants more than there is
         for (int cls = 0; cls < BlockWriter.CLASSES; cls++) w.unmet(cls, 10_000);
         w.newTick(800);
-        assertEquals(350, w.allowance(BlockWriter.LAVA));
-        assertEquals(150, w.allowance(BlockWriter.MAGMA));
+        // MOVE's sixteenth came half from LAVA, half from MAGMA (products P20c)
+        assertEquals(325, w.allowance(BlockWriter.LAVA));
+        assertEquals(125, w.allowance(BlockWriter.MAGMA));
         assertEquals(100, w.allowance(BlockWriter.FEATURE));
         assertEquals(100, w.allowance(BlockWriter.ALTER));
         assertEquals(100, w.allowance(BlockWriter.DEPOSIT));
+        assertEquals(50, w.allowance(BlockWriter.MOVE));
         // whatever the order the engines run in
         queue(w, BlockWriter.ALTER, w.allowance(BlockWriter.ALTER));
         queue(w, BlockWriter.MAGMA, w.allowance(BlockWriter.MAGMA));
+        queue(w, BlockWriter.MOVE, w.allowance(BlockWriter.MOVE));
         queue(w, BlockWriter.LAVA, w.allowance(BlockWriter.LAVA));
         queue(w, BlockWriter.FEATURE, w.allowance(BlockWriter.FEATURE));
         queue(w, BlockWriter.DEPOSIT, w.allowance(BlockWriter.DEPOSIT));
         assertEquals(800, w.queuedThisTick());
         for (int cls = 0; cls < BlockWriter.CLASSES; cls++) assertEquals(0, w.allowance(cls));
-        assertEquals(350, w.queuedThisTick(BlockWriter.LAVA));
-        assertEquals(150, w.queuedThisTick(BlockWriter.MAGMA));
+        assertEquals(325, w.queuedThisTick(BlockWriter.LAVA));
+        assertEquals(125, w.queuedThisTick(BlockWriter.MAGMA));
         assertEquals(100, w.queuedThisTick(BlockWriter.DEPOSIT));
+        assertEquals(50, w.queuedThisTick(BlockWriter.MOVE));
 
         // the next tick they are asked for by what they queued, not by a new note: the shares stand
         w.newTick(800);
-        assertEquals(350, w.allowance(BlockWriter.LAVA));
+        assertEquals(325, w.allowance(BlockWriter.LAVA));
         // a class that stops asking gives its share up from the tick after
         queue(w, BlockWriter.MAGMA, 200);
         w.unmet(BlockWriter.MAGMA, 5000);

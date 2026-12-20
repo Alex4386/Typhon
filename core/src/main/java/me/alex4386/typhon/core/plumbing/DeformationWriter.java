@@ -2,6 +2,10 @@ package me.alex4386.typhon.core.plumbing;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -27,8 +31,14 @@ import java.io.IOException;
  * block, the vertical one above the datum.
  *
  * <p>The cells {@code Deformation} changes are taken up as the quads of columns between their
- * centres, and those are scanned again within the step budget; no other column is looked at. Owed
- * moves are counted here; the column writer that makes them (P20c) tells {@link #wrote}.
+ * centres, and those are scanned again within the step budget; no other column is looked at.
+ *
+ * <p>The vertical moves owed are made by {@link #drain}, as column moves in the world writer's
+ * {@link BlockWriter#MOVE} class ({@link me.alex4386.typhon.core.platform.HostWorld#shiftColumn}).
+ * A column whose ground is not ready ({@link Columns}: live lava on it, deposit blocks owed, its
+ * floor not read yet) waits, its move still owed. The receipt ({@link #receipt}) books what was
+ * moved and tells the {@link DeformationListener}s; a refused move waits until its chunk loads again.
+ * The sideways moves owed wait for their writer (P20e).
  */
 public final class DeformationWriter {
     /** The surface length of a block at a column (m); 0 where the column has no scale: it owes nothing. */
@@ -39,6 +49,17 @@ public final class DeformationWriter {
     /** Takes one column that owes a move: the whole blocks owed up, east and north. */
     public interface OwedVisitor {
         void owed(int x, int z, int up, int east, int north);
+    }
+
+    /** Where a column's move may start; given by the world that owns the column's blocks. */
+    public interface Columns {
+        /**
+         * The highest block a move of the column may start from, its insertion point looked for from
+         * there down: the ground under the deposits ({@code out[0]}), and the column's floor
+         * ({@code out[1]}). False: the column waits (live lava on it, deposit blocks owed, its floor not
+         * read yet). Called in the simulation step: reads nothing from the world.
+         */
+        boolean start(int x, int z, int[] out);
     }
 
     static final int CELL = 1 << Deformation.CELL_SHIFT, HALF = CELL / 2, SIDE = Deformation.SIDE, COLUMNS = CELL * CELL;
@@ -176,6 +197,21 @@ public final class DeformationWriter {
     /** Columns scanned, for the tests and the benchmark. */
     public long columnsScanned;
 
+    /** The world's block writer, and where its columns' moves start; null: owed moves are only counted. */
+    public BlockWriter writer;
+    public Columns columns;
+    private final java.util.ArrayList<DeformationListener> listeners = new java.util.ArrayList<>();
+    /** Columns that owe a vertical move and wait for a write, in the order they began to wait (Keys.column). */
+    private final LongLinkedOpenHashSet owing = new LongLinkedOpenHashSet();
+    /** Columns with a move queued and not answered yet: out of {@link #owing} until the answer. */
+    private final LongOpenHashSet inFlight = new LongOpenHashSet();
+    /** Columns whose move was refused, by chunk (Keys.column of the chunk): tried again when it loads. */
+    private final Long2ObjectOpenHashMap<LongArrayList> parked = new Long2ObjectOpenHashMap<>();
+    private final LongOpenHashSet parkedColumns = new LongOpenHashSet();
+    private final int[] start = new int[2];
+    /** Blocks the columns moved by (sum of |dy|), and moves refused. */
+    public long blocksMoved, movesRefused;
+
     /** Keeps the written offsets of {@code field}'s columns in {@code store} (in memory when null). */
     public DeformationWriter(Deformation field, WorldStore store, Scale scale) {
         this.field = field;
@@ -199,7 +235,22 @@ public final class DeformationWriter {
                 }
             }
         }
+        // the moves owed at the save wait again; one in flight then is owed still
+        for (Region r : regions.values()) {
+            int baseX = Keys.regionX(r.key) << Keys.REGION_SHIFT, baseZ = Keys.regionZ(r.key) << Keys.REGION_SHIFT;
+            for (int k = 0; k < r.chunks.length; k++) {
+                Chunk c = r.chunks[k];
+                if (c == null) continue;
+                for (int i = 0; i < COLUMNS; i++)
+                    if (c.owedUp[i] != 0) owing.add(Keys.column(baseX + (k & SIDE - 1) * CELL + (i & CELL - 1), baseZ + k / SIDE * CELL + i / CELL));
+            }
+        }
         field.writer = this;
+    }
+
+    /** Told of every column move made. */
+    public void listen(DeformationListener listener) {
+        listeners.add(listener);
     }
 
     private Region region(int cellX, int cellZ, boolean make) {
@@ -354,7 +405,7 @@ public final class DeformationWriter {
                 c = chunk(x, z, true);
             }
             if (c.owedUp[i] == owedUp && c.owedEast[i] == owedEast && c.owedNorth[i] == owedNorth) continue;
-            setOwed(c, i, owedUp, owedEast, owedNorth);
+            setOwed(x, z, c, i, owedUp, owedEast, owedNorth);
             regionOfColumn(x, z).changed = true;
         }
     }
@@ -370,7 +421,12 @@ public final class DeformationWriter {
         return (int) Math.max(min - written, Math.min(max - written, owed));
     }
 
-    private void setOwed(Chunk c, int i, int up, int east, int north) {
+    private void setOwed(int x, int z, Chunk c, int i, int up, int east, int north) {
+        if ((c.owedUp[i] != 0) != (up != 0)) {
+            long col = Keys.column(x, z);
+            if (up == 0) owing.remove(col);
+            else if (!inFlight.contains(col) && !parkedColumns.contains(col)) owing.add(col);
+        }
         int before = Math.abs(c.owedUp[i]) + Math.abs(c.owedEast[i]) + Math.abs(c.owedNorth[i]);
         int after = Math.abs(up) + Math.abs(east) + Math.abs(north);
         c.owedUp[i] = (short) up;
@@ -392,8 +448,107 @@ public final class DeformationWriter {
         c.up[i] = (short) (c.up[i] + up);
         c.east[i] = (byte) (c.east[i] + east);
         c.north[i] = (byte) (c.north[i] + north);
-        setOwed(c, i, c.owedUp[i] - up, c.owedEast[i] - east, c.owedNorth[i] - north);
+        setOwed(x, z, c, i, c.owedUp[i] - up, c.owedEast[i] - east, c.owedNorth[i] - north);
         regionOfColumn(x, z).changed = true;
+    }
+
+    // ---- moving the columns ----
+
+    /**
+     * Queues the vertical moves owed, a column at a time, while the {@link BlockWriter#MOVE}
+     * allowance and the budget last; each column is looked at once per call at most. A move is at
+     * most {@link BlockWriter#MOVE_MAX} blocks; the rest stays owed. It is charged the blocks it is
+     * expected to set: those between its start and the floor, plus its length. What stands on the
+     * floor (plants, builds) is not known here: the flush charges its time for what the move really
+     * set. A column that waits goes to the back of the queue. What the allowance did not reach is
+     * told to the writer as unmet.
+     */
+    public void drain(StepBudget budget) {
+        if (writer == null || columns == null || owing.isEmpty()) return;
+        int allowance = writer.allowance(BlockWriter.MOVE);
+        int round = owing.size();
+        boolean served = false;
+        while (round-- > 0 && !owing.isEmpty() && (!served || !budget.spent())) {
+            long col = owing.removeFirstLong();
+            budget.work(1);
+            int x = Keys.columnX(col), z = Keys.columnZ(col);
+            Chunk c = chunk(x, z, false);
+            int up = c == null ? 0 : c.owedUp[index(x, z)];
+            if (up == 0) continue;
+            if (!columns.start(x, z, start)) {
+                owing.add(col);
+                continue;
+            }
+            int dy = Math.max(-BlockWriter.MOVE_MAX, Math.min(BlockWriter.MOVE_MAX, up));
+            int blocks = Math.max(0, start[1] - start[0]) + Math.abs(dy);
+            if (blocks > allowance) {
+                owing.addAndMoveToFirst(col);
+                break;
+            }
+            writer.move(x, start[0], z, dy, blocks);
+            inFlight.add(col);
+            allowance -= blocks;
+            served = true;
+        }
+        if (!owing.isEmpty()) writer.unmet(BlockWriter.MOVE, owing.size());
+    }
+
+    /**
+     * The receipt of the {@link BlockWriter#MOVE} class: a move made is booked as written and told the
+     * listeners; a refused one waits for its chunk to load again.
+     */
+    public void receipt(int x, int y, int z, int dy, byte mode, boolean done) {
+        long col = Keys.column(x, z);
+        inFlight.remove(col);
+        if (done) {
+            blocksMoved += Math.abs(dy);
+            wrote(x, z, dy, 0, 0);
+            for (int i = 0; i < listeners.size(); i++) listeners.get(i).moved(x, z, y, dy);
+        } else {
+            movesRefused++;
+            long chunk = Keys.column(x >> 4, z >> 4);
+            if (parkedColumns.add(col)) {
+                LongArrayList list = parked.get(chunk);
+                if (list == null) parked.put(chunk, list = new LongArrayList());
+                list.add(col);
+            }
+            owing.remove(col);
+            return;
+        }
+        Chunk c = chunk(x, z, false);
+        if (c != null && c.owedUp[index(x, z)] != 0 && !parkedColumns.contains(col)) owing.add(col);
+    }
+
+    /** A chunk loaded: the moves refused in it wait for their writes again. */
+    public void columnLoaded(int cx, int cz) {
+        LongArrayList list = parked.remove(Keys.column(cx, cz));
+        if (list == null) return;
+        for (int i = 0; i < list.size(); i++) {
+            long col = list.getLong(i);
+            parkedColumns.remove(col);
+            int x = Keys.columnX(col), z = Keys.columnZ(col);
+            Chunk c = chunk(x, z, false);
+            if (c != null && c.owedUp[index(x, z)] != 0 && !inFlight.contains(col)) owing.add(col);
+        }
+    }
+
+    /** Columns whose vertical move waits for a write; with a move on its way; refused and waiting for their chunk. */
+    public int waitingMoves() {
+        return owing.size();
+    }
+
+    public int movesInFlight() {
+        return inFlight.size();
+    }
+
+    public int parkedMoves() {
+        return parkedColumns.size();
+    }
+
+    /** The whole blocks written up at a column. */
+    public int writtenUp(int x, int z) {
+        Chunk c = chunk(x, z, false);
+        return c == null ? 0 : c.up[index(x, z)];
     }
 
     /** What a column wants (m): the cell field interpolated between the cell centres, plus its trace step; east, north, up. */

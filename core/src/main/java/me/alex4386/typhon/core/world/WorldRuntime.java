@@ -610,6 +610,7 @@ public final class WorldRuntime implements AutoCloseable {
         geo.air(this::airC);
         water.explosions(this::hydrothermalExplosion);
         writes.receipt(BlockWriter.FEATURE, geo);
+        moveColumns();
         engines.add(caves, 0.05);
         // before the heat field: what the magma gives the ground this tick is conducted this tick
         engines.add(plumbing, 0.25);
@@ -1002,6 +1003,51 @@ public final class WorldRuntime implements AutoCloseable {
         save(); // the folder has moved already: its file must not go on naming the old one
     }
 
+    /**
+     * The ground's deformation moves block columns (products P20c): a column waits while lava lies on
+     * it or the deposit ledger owes it blocks; a move starts under the deposits, never through a drawn
+     * magma body; after it the ledger's entry, the floor the reads hold (and so the surface model,
+     * the terrain and the groundwater) and the campaigns near it follow.
+     */
+    private void moveColumns() {
+        me.alex4386.typhon.core.plumbing.DeformationWriter moves = plumbing.written;
+        moves.writer = writes;
+        writes.guard(express::shown);
+        writes.receipt(BlockWriter.MOVE, moves::receipt);
+        moves.columns = (x, z, out) -> {
+            if (lava.taken(x, z)) return false;
+            if (!reads.cached(x, z)) {
+                reads.request(x, z, HostWorld.UNKNOWN);
+                return false;
+            }
+            int floor = reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+            if (floor == HostWorld.UNKNOWN || !lava.deposits.ready(x, floor, z)) return false;
+            me.alex4386.typhon.core.deposit.DepositGround.Column g = lava.deposits.storedIfLoaded(x, floor, z);
+            int start = floor;
+            if (g != null && g.topY == floor) {
+                if (g.owed > 0) return false;
+                start = Math.min(floor, g.baseY);
+            }
+            out[0] = start;
+            out[1] = floor;
+            return true;
+        };
+        moves.listen((x, z, fromY, dy) -> {
+            lava.deposits.moved(x, z, fromY, dy);
+            if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) {
+                reads.invalidate(x, z);
+                return;
+            }
+            int floor = reads.floorY(x, z, HostWorld.UNKNOWN), top = HostWorld.shifted(floor, fromY, dy);
+            // the surface model, the terrain and the groundwater are told through the reads' floor observer
+            reads.update(x, z, top, reads.water(x, z), reads.surfaceKind(x, z));
+            for (WorldVolcano v : volcanoOrder) {
+                me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
+                if (c != null) c.topMoved(x, z, top, v.ventXZ(c.vent));
+            }
+        });
+    }
+
     // ---- what the host reports ----
 
     /** {@link #tick(long, long)} with all of {@code budget.tickMillis}: for a host with one world, and tests. */
@@ -1255,6 +1301,7 @@ public final class WorldRuntime implements AutoCloseable {
         }
         lava.columnLoaded(cx, cz);
         lava.deposits.columnLoaded(cx, cz);
+        plumbing.written.columnLoaded(cx, cz);
         products.deposits().chunkLoaded(cx, cz);
         service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
@@ -1269,6 +1316,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
         lava.columnLoaded(sx, sz);
         lava.deposits.columnLoaded(sx, sz);
+        plumbing.written.columnLoaded(sx, sz);
         products.deposits().chunkLoaded(sx, sz);
         service.chunkLoaded(sx, sz);
     }

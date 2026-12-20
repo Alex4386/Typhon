@@ -495,7 +495,8 @@ public final class Seismicity {
 
     /**
      * The ground of the 16-block load cell holding block column x, z is now at {@code surfaceM}: the
-     * load on the half-space changed there (lava frozen on it, ground removed).
+     * load on the half-space changed there (lava frozen on it, ground removed). The caller gives the
+     * ground less what the deformation wrote there: a rise of the crust itself adds no load.
      */
     public void surfaceChanged(int x, int z, double surfaceM) {
         double change = field.surfaceCell(x, z, surfaceM);

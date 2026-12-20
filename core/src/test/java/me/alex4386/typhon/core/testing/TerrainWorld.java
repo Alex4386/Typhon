@@ -111,6 +111,29 @@ public class TerrainWorld implements HostWorld {
         }
     }
 
+    /** Moves a column as a host does, through placed blocks; closed columns refuse. */
+    @Override
+    public int shiftColumn(int x, int z, int fromY, int dy) {
+        if (closed.test(x, z)) return UNKNOWN;
+        int high = Math.max(Math.max(floor.applyAsInt(x, z), seaY), top.get(Keys.column(x, z)));
+        int t = high;
+        while (t >= fromY && (kind(x, t, z) == BlockKind.AIR || kind(x, t, z) == BlockKind.WATER)) t--;
+        if (t < fromY || fromY + Math.min(0, dy + 1) < minY || t + Math.max(0, dy) >= maxY) return UNKNOWN;
+        long key = Keys.column(x, z);
+        Int2ObjectOpenHashMap<BlockKind> column = placed.computeIfAbsent(key, k -> new Int2ObjectOpenHashMap<>());
+        if (dy > 0) {
+            for (int y = t; y >= fromY; y--) column.put(y + dy, kind(x, y, z));
+            for (int y = fromY + 1; y < fromY + dy; y++) column.put(y, kind(x, fromY, z));
+        } else if (dy < 0) {
+            int d = -dy;
+            BlockKind over = kind(x, t + 1, z) == BlockKind.WATER ? BlockKind.WATER : BlockKind.AIR;
+            for (int y = fromY - d + 1; y <= t - d; y++) column.put(y, kind(x, y + d, z));
+            for (int y = t - d + 1; y <= t; y++) column.put(y, over);
+        }
+        if (t + Math.max(0, dy) > top.get(key)) top.put(key, t + Math.max(0, dy));
+        return t;
+    }
+
     public int surfaceY(int x, int z) {
         int y = Math.max(floor.applyAsInt(x, z), seaY);
         for (int up = top.get(Keys.column(x, z)); up > y; up--) if (kind(x, up, z) != BlockKind.AIR) return up;

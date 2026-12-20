@@ -7643,6 +7643,12 @@ Built so far:
   once that differs from what is written by a whole block. `Deformation` marks the cells it changes;
   `PlumbingWorld` scans the columns round them after the drain, within the step budget. Owed moves
   are only counted; nothing is written to blocks yet.
+- P20c, column moves in core: `HostWorld.shiftColumn` moves a block column up or down from an
+  insertion point (refused by default; `PaletteWorld` and the test worlds do it). `BlockWriter` has
+  a `MOVE` class with its own share, charged per block. `DeformationWriter.drain` queues the
+  vertical moves owed; a refused move waits for its chunk to load. After a move the deposit entry,
+  the read floor (and so the surface model and terrain) and campaigns follow, and the load on the
+  crust leaves out what was written. Paper and Fabric still refuse every move (P20d).
 
 #### As built, P20a
 
@@ -7674,6 +7680,28 @@ Built so far:
   `Okada85Test`, and the plumbing and stress tests that drive `PlumbingWorld` pass.
 - Thresholds rows: the whole-block rule, the fade and ends of the trace step, the crack columns,
   the storage limits and the scan costs.
+
+#### As built, P20c
+
+- Sinking removes blocks from the insertion point down, not up: with the point under a wall, the
+  plan's reading would have cut the wall's lowest blocks. Rising copies the point's block into the
+  gap, as planned.
+- The insertion point is looked for at the flush, where the blocks can be read: from the ground
+  under the deposits (the ledger entry's base, else the floor) down, over at most 64 blocks.
+- The ledger shifts its entries in place (`DepositLedger.moved`), with the region and the store.
+- Only vertical moves are made; the sideways part stays owed for P20e.
+- A move's cost is estimated when it is queued; the host's real count is charged as flush time.
+- Shares: `MOVE` took 6.25 % of `world.blockWrites`, half from lava and half from magma, as
+  `DEPOSIT` did. `BlockWriterTest`'s share figures follow (lava 325, magma 125 of 800).
+- Tests: `ColumnMoveTest` (a column with a built wall raised two blocks and lowered again holds
+  its blocks and marks; refused moves change nothing; the share and the charge; owed moves written
+  and booked, a column under lava waits; a refused move waits for its chunk; 16 384 owed columns,
+  475 136 blocks, drain at most 800 blocks a tick; a written rise adds no load, a deposit does).
+  `DepositLedgerTest` (an ash layer keeps its thickness and kind across a rise and a sink).
+  `BlockWriterTest`, `DeformationWriterTest`, `DeformationTest`, `PaletteCellsTest`, the stress and
+  seismicity tests, `WorldRuntimeTest`, `SubsurfaceRuntimeTest` pass.
+- Thresholds rows: the insertion point, its search depth, the move length limit, the waiting
+  columns, the move's charge, and the load less the written offset.
 
 #### Owner decisions (owner: pending review)
 

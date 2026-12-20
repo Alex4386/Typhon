@@ -514,4 +514,41 @@ class DepositLedgerTest {
         r.writer.flushAll(r.world);
         assertEquals(48 * 16 - 10, r.ledger.owingColumns());
     }
+
+    /** The ground's deformation moves a column up and down again (products P20c): its ash layer keeps its thickness and kind, and its Ys follow the blocks. */
+    @Test
+    void anAshLayerKeepsItsThicknessAndKindAcrossAColumnMove() {
+        Rig rig = new Rig(flat());
+        assertEquals(64, rig.reads.floorY(3, 3, me.alex4386.typhon.core.platform.HostWorld.UNKNOWN));
+        rig.ledger.book(3, 3, 64, 2.5, 1, BlockKind.ASH, Source.TEPHRA, 60, 20, rig.clock, false);
+        for (int i = 0; i < 4; i++) rig.tick();
+        Column g = rig.ledger.stored(3, 66, 3);
+        assertEquals(66, g.topY);
+        assertEquals(64, g.baseY);
+
+        // three blocks up from the ground under the ash
+        assertEquals(66, rig.world.shiftColumn(3, 3, 64, 3));
+        rig.ledger.moved(3, 3, 64, 3);
+        assertEquals(69, g.topY);
+        assertEquals(67, g.baseY);
+        assertEquals(g, rig.ledger.stored(3, 69, 3));
+        assertEquals(1, g.layers());
+        assertEquals(BlockKind.ASH, g.kind(0));
+        assertEquals(2.5, g.thicknessM(0), 1e-6);
+        assertEquals(BlockKind.ASH, rig.world.kind(3, 68, 3));
+        assertEquals(BlockKind.ASH, rig.world.kind(3, 69, 3));
+        assertEquals(BlockKind.ROCK, rig.world.kind(3, 67, 3));
+
+        // and two down from the same ground: the blocks it stood on went, so it stands on the one under them
+        rig.reads.update(3, 3, 69, 0, BlockKind.ASH);
+        assertEquals(69, rig.world.shiftColumn(3, 3, 67, -2));
+        rig.ledger.moved(3, 3, 67, -2);
+        assertEquals(67, g.topY);
+        assertEquals(65, g.baseY);
+        assertEquals(2.5, g.totalM(), 1e-6);
+        assertEquals(BlockKind.ASH, rig.world.kind(3, 66, 3));
+        assertEquals(BlockKind.ASH, rig.world.kind(3, 67, 3));
+        assertEquals(BlockKind.ROCK, rig.world.kind(3, 65, 3));
+        assertEquals(BlockKind.AIR, rig.world.kind(3, 68, 3));
+    }
 }

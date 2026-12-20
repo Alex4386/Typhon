@@ -472,6 +472,29 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         if (region.set(s, Keys.local(x, y, z), 0)) changed(regionKey, sectionKey);
     }
 
+    /**
+     * A column moved from {@code fromY} by {@code dy} up to {@code topY}, its top before the move
+     * ({@link HostWorld#shiftColumn}): the entries move with their blocks; a rise copies the entry of
+     * the block at fromY into the gap, a sink loses those of the blocks removed and leaves none over the
+     * new top.
+     */
+    void shift(int x, int z, int fromY, int topY, int dy) {
+        if (dy > 0) {
+            Cell base = get(x, fromY, z);
+            for (int y = topY; y >= fromY; y--) set(x, y + dy, z, get(x, y, z));
+            for (int y = fromY; y < fromY + dy; y++) set(x, y, z, base);
+        } else if (dy < 0) {
+            int d = -dy;
+            for (int y = fromY - d + 1; y <= topY - d; y++) set(x, y, z, get(x, y + d, z));
+            for (int y = topY - d + 1; y <= topY; y++) drop(x, y, z);
+        }
+    }
+
+    private void set(int x, int y, int z, Cell cell) {
+        if (cell == null) drop(x, y, z);
+        else put(x, y, z, cell);
+    }
+
     /** Clears the entry at a block and answers it: a block that leaves (falls) takes its entry along. */
     public Cell take(int x, int y, int z) {
         Cell cell = get(x, y, z);

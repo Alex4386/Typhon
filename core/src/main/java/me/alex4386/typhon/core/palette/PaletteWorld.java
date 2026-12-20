@@ -93,6 +93,14 @@ public final class PaletteWorld implements HostWorld {
         return host.placesStandIns();
     }
 
+    /** Moves the column through the host; the stand-ins' entries move with their blocks. */
+    @Override
+    public int shiftColumn(int x, int z, int fromY, int dy) {
+        int top = host.shiftColumn(x, z, fromY, dy);
+        if (top != UNKNOWN) cells.shift(x, z, fromY, top, dy);
+        return top;
+    }
+
     // ---- the host's ----
 
     @Override

@@ -260,6 +260,66 @@ public class TestWorld implements HostWorld {
         return true;
     }
 
+    /** Column moves made, and refused. */
+    public int shifts, shiftsRefused;
+
+    /** Moves a column as a host does: kinds, built marks, axes, silica classes and palette ids go with their blocks. */
+    @Override
+    public int shiftColumn(int x, int z, int fromY, int dy) {
+        int top = (maxY == UNKNOWN ? knownTop : maxY) - 1;
+        while (top >= fromY && (kind(x, top, z) == BlockKind.AIR || kind(x, top, z) == BlockKind.WATER)) top--;
+        int high = top + Math.max(0, dy), low = fromY + Math.min(0, dy + 1);
+        if (closed.contains(Keys.column(x, z)) || top < fromY || minY != UNKNOWN && low < minY || maxY != UNKNOWN && high >= maxY) {
+            shiftsRefused++;
+            return UNKNOWN;
+        }
+        for (int sy = low >> 4; sy <= high >> 4; sy++) {
+            if (!loaded(x >> 4, sy, z >> 4)) {
+                shiftsRefused++;
+                return UNKNOWN;
+            }
+        }
+        if (dy > 0) {
+            for (int y = top; y >= fromY; y--) copy(x, z, y, y + dy);
+            for (int y = fromY + 1; y < fromY + dy; y++) copy(x, z, fromY, y);
+        } else if (dy < 0) {
+            int d = -dy;
+            BlockKind over = kind(x, top + 1, z) == BlockKind.WATER ? BlockKind.WATER : BlockKind.AIR;
+            for (int y = fromY - d + 1; y <= top - d; y++) copy(x, z, y + d, y);
+            for (int y = top - d + 1; y <= top; y++) {
+                set(x, y, z, over);
+                unmark(x, y, z);
+                axes.remove(new me.alex4386.typhon.core.platform.BlockPos(x, y, z));
+                silica.remove(new me.alex4386.typhon.core.platform.BlockPos(x, y, z));
+                paletteIds.remove(blockKey(x, y, z));
+                thin.remove(new me.alex4386.typhon.core.platform.BlockPos(x, y, z));
+            }
+        }
+        shifts++;
+        return top;
+    }
+
+    private void copy(int x, int z, int fromY, int toY) {
+        set(x, toY, z, kind(x, fromY, z));
+        boolean mark = built(x, fromY, z);
+        if (mark) builds.computeIfAbsent(Keys.column(x >> 4, z >> 4), k -> new me.alex4386.typhon.core.platform.PlacedBlocks()).set(x, toY, z, true);
+        else unmark(x, toY, z);
+        var from = new me.alex4386.typhon.core.platform.BlockPos(x, fromY, z);
+        var to = new me.alex4386.typhon.core.platform.BlockPos(x, toY, z);
+        Byte axis = axes.get(from);
+        if (axis == null) axes.remove(to);
+        else axes.put(to, axis);
+        var cls = silica.get(from);
+        if (cls == null) silica.remove(to);
+        else silica.put(to, cls);
+        int id = paletteIds.get(blockKey(x, fromY, z));
+        if (id < 0) paletteIds.remove(blockKey(x, toY, z));
+        else paletteIds.put(blockKey(x, toY, z), id);
+        var thin = this.thin.contains(from);
+        if (thin) this.thin.add(to);
+        else this.thin.remove(to);
+    }
+
     @Override
     public boolean climate(int x, int z, float[] out) {
         if (climate == null || !loaded(x >> 4, seaLevel == UNKNOWN ? 0 : seaLevel >> 4, z >> 4)) return false;

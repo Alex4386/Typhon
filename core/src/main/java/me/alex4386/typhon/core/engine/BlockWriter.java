@@ -26,14 +26,18 @@ import java.util.function.LongConsumer;
  * Used under the world lock.
  */
 public final class BlockWriter {
-    /** Write classes. DEPOSIT: what the products leave on the ground ({@code deposit.DepositLedger}). */
-    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3, DEPOSIT = 4, CLASSES = 5;
-    public static final String[] NAMES = {"lava", "magma", "feature", "alter", "deposit"};
+    /**
+     * Write classes. DEPOSIT: what the products leave on the ground ({@code deposit.DepositLedger}).
+     * MOVE: block columns the ground's deformation raises or lowers ({@code plumbing.DeformationWriter}).
+     */
+    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3, DEPOSIT = 4, MOVE = 5, CLASSES = 6;
+    public static final String[] NAMES = {"lava", "magma", "feature", "alter", "deposit", "move"};
     /**
      * Guaranteed share of {@code world.blockWrites} per class. DEPOSIT's eighth was taken half from
-     * LAVA and half from MAGMA (products plan, D11); all are estimates to tune against the tick guard.
+     * LAVA and half from MAGMA (products plan, D11), and MOVE's sixteenth the same way (products P20c);
+     * all are estimates to tune against the tick guard.
      */
-    public static final double[] SHARE = {0.4375, 0.1875, 0.125, 0.125, 0.125};
+    public static final double[] SHARE = {0.40625, 0.15625, 0.125, 0.125, 0.125, 0.0625};
 
     /**
      * Modes beyond those of {@link HostWorld#place}; the host sees {@link HostWorld#MODE_PLACE} for
@@ -55,6 +59,23 @@ public final class BlockWriter {
     public static final byte MODE_POOL = 23;
     /** {@link HostWorld#buriable} over a block that is not air or water: a deposit that settles on the floor, in the open or under standing water, and buries grass or a snow layer. */
     public static final byte MODE_COVER = 24;
+    /**
+     * A column move ({@link #move}): the host's {@link HostWorld#shiftColumn} from the insertion point
+     * the writer finds under the queued Y. The kind byte is the move's dy.
+     */
+    public static final byte MODE_MOVE = 25;
+    /** The most blocks one queued move shifts a column by: what the kind byte of the queue holds (storage limit). */
+    public static final int MOVE_MAX = 127;
+    /**
+     * Blocks under the queued Y that a move looks down for its insertion point, past builds, plants
+     * and block entities; a column with none that near is refused (presentation, flagged).
+     */
+    public static final int MOVE_SEARCH = 64;
+
+    /** What a move must not cut through: a block of a drawn magma body ({@code express.BlockExpression#shown}). */
+    public interface MoveGuard {
+        boolean body(int x, int y, int z);
+    }
 
     /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
     public interface Receipt {
@@ -99,6 +120,7 @@ public final class BlockWriter {
 
     private final Long2ObjectOpenHashMap<Chunk> chunks = new Long2ObjectOpenHashMap<>();
     private final Receipt[] receipts = new Receipt[CLASSES];
+    private MoveGuard guard;
     private int limit = Integer.MAX_VALUE;
     /** Blocks queued this tick, and what each class asked for in the tick before (queued plus what it said it left). */
     private final int[] used = new int[CLASSES], wanted = new int[CLASSES], demand = new int[CLASSES];
@@ -112,6 +134,7 @@ public final class BlockWriter {
     private BlockKind[] pk = new BlockKind[64];
     private byte[] pm = new byte[64], pa = new byte[64], ps = new byte[64], ao = new byte[64];
     private boolean[] done = new boolean[64];
+    private int[] my = new int[64];
 
     /** A tick begins: {@code limit} blocks ({@code world.blockWrites}) may be queued until the next. */
     public void newTick(int limit) {
@@ -130,6 +153,11 @@ public final class BlockWriter {
 
     public void receipt(int cls, Receipt receipt) {
         receipts[cls] = receipt;
+    }
+
+    /** What moves must not cut through; null: nothing. */
+    public void guard(MoveGuard guard) {
+        this.guard = guard;
     }
 
     private int share(int cls) {
@@ -185,13 +213,29 @@ public final class BlockWriter {
         add(cls, x, y, z, op, MODE_ALTER, HostWorld.AXIS_Y, NONE);
     }
 
+    /**
+     * Queues a column move in the {@link #MOVE} class: the column at x, z rises (dy &gt; 0) or sinks by
+     * dy, from the highest block at or under {@code startY} that is natural ground ({@link HostWorld#convertible})
+     * and no block of a drawn magma body, looked for over {@link #MOVE_SEARCH} blocks
+     * ({@link HostWorld#shiftColumn}). It is charged {@code blocks}, the blocks it is expected to set.
+     * The receipt names the insertion point as its Y and dy as its kind; a refused move names startY.
+     */
+    public void move(int x, int startY, int z, int dy, int blocks) {
+        if (dy == 0 || Math.abs(dy) > MOVE_MAX) throw new IllegalArgumentException("a move of " + dy + " blocks");
+        add(MOVE, x, startY, z, dy, MODE_MOVE, HostWorld.AXIS_Y, NONE, Math.max(1, blocks));
+    }
+
     private void add(int cls, int x, int y, int z, int kindOrOp, byte mode, byte axis, byte silica) {
+        add(cls, x, y, z, kindOrOp, mode, axis, silica, 1);
+    }
+
+    private void add(int cls, int x, int y, int z, int kindOrOp, byte mode, byte axis, byte silica, int blocks) {
         long key = Keys.column(x >> 4, z >> 4);
         Chunk chunk = chunks.get(key);
         if (chunk == null) chunks.put(key, chunk = new Chunk());
         chunk.add(cls, x, y, z, kindOrOp, mode, axis, silica);
-        used[cls]++;
-        usedTotal++;
+        used[cls] += blocks;
+        usedTotal += blocks;
     }
 
     /** Blocks queued since the tick began, of all classes and of one. */
@@ -246,6 +290,7 @@ public final class BlockWriter {
         ps = new byte[size];
         ao = new byte[size];
         done = new boolean[size];
+        my = new int[size];
     }
 
     /**
@@ -276,22 +321,36 @@ public final class BlockWriter {
         while (chunk.head < chunk.n) {
             if (budget != null && budget.spent()) return false;
             int from = chunk.head, to = budget == null ? chunk.n : Math.min(chunk.n, from + BATCH);
-            flush(chunk, chunkX, chunkZ, world, from, to);
+            int moved = flush(chunk, chunkX, chunkZ, world, from, to);
             chunk.head = to;
-            if (budget != null) budget.work((to - from) * WRITE_UNITS);
+            if (budget != null) budget.work((to - from + moved) * WRITE_UNITS);
         }
         chunks.remove(key);
         return true;
     }
 
-    private void flush(Chunk chunk, int chunkX, int chunkZ, HostWorld world, int from, int to) {
-        int places = 0, alters = 0;
+    /** Writes [from, to) of a chunk's queue, in order; answers the blocks the moves among them set. */
+    private int flush(Chunk chunk, int chunkX, int chunkZ, HostWorld world, int from, int to) {
+        int places = 0, alters = 0, moved = 0;
         grow(to - from);
         int lastSection = Integer.MIN_VALUE;
         boolean sectionLoaded = false;
         for (int i = from; i < to; i++) {
             int x = chunk.x[i], y = chunk.y[i], z = chunk.z[i];
             byte mode = chunk.mode[i];
+            if (mode == MODE_MOVE) {
+                // in the order queued: what was queued before goes into the world first, and moves with the column
+                if (places > 0) world.place(places, px, py, pz, pk, pm, pa, ps);
+                if (alters > 0) world.alter(alters, ax, ay, az, ao);
+                places = alters = 0;
+                int dy = chunk.kind[i], at = insertion(world, x, y, z);
+                int top = at == HostWorld.UNKNOWN ? HostWorld.UNKNOWN : world.shiftColumn(x, z, at, dy);
+                done[i - from] = top != HostWorld.UNKNOWN;
+                my[i - from] = done[i - from] ? at : y;
+                if (done[i - from]) moved += top - at + Math.abs(dy); // the blocks it set
+                lastSection = Integer.MIN_VALUE; // the move may have changed what is loaded where it looked
+                continue;
+            }
             if (y >> 4 != lastSection) {
                 lastSection = y >> 4;
                 sectionLoaded = world.loaded(chunkX, lastSection, chunkZ);
@@ -350,8 +409,26 @@ public final class BlockWriter {
             if (ok) written[cls]++;
             else refused[cls]++;
             Receipt receipt = receipts[cls];
-            if (receipt != null) receipt.written(chunk.x[i], chunk.y[i], chunk.z[i], chunk.kind[i], chunk.mode[i], ok);
+            int y = chunk.mode[i] == MODE_MOVE ? my[i - from] : chunk.y[i];
+            if (receipt != null) receipt.written(chunk.x[i], y, chunk.z[i], chunk.kind[i], chunk.mode[i], ok);
         }
+        return moved;
+    }
+
+    /**
+     * Where a move starts: the highest block at or under {@code startY} that is natural ground, looked
+     * for over {@link #MOVE_SEARCH} blocks; {@link HostWorld#UNKNOWN} where a block on the way is not
+     * open or belongs to a drawn magma body, or none is natural ground.
+     */
+    private int insertion(HostWorld world, int x, int startY, int z) {
+        int min = world.minY();
+        for (int y = startY; y > startY - MOVE_SEARCH; y--) {
+            if (min != HostWorld.UNKNOWN && y < min) return HostWorld.UNKNOWN;
+            if (!world.open(x, y, z)) return HostWorld.UNKNOWN;
+            if (guard != null && guard.body(x, y, z)) return HostWorld.UNKNOWN;
+            if (world.convertible(x, y, z)) return y;
+        }
+        return HostWorld.UNKNOWN;
     }
 
     /** {@link #flush} for every chunk with queued writes: for hosts where one thread owns the whole world. */
