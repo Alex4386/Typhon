@@ -7209,7 +7209,8 @@ Step hot-rock-relax (2026-12-20): hot rock creeps in place; afterslip follows it
 Step jet-speed (2026-12-20): the fountain's jet loses part of its speed to the wall on the way up.
 
 - Owner decision: find why Mauna Ulu's jet clots left at 47–64 m/s, where its 13–32 m fountains
-  (Parcheta 2013; Swanson et al. 1979) give 16–31 m/s. Fix the physics, not the test.
+  (Parcheta 2013; Swanson et al. 1979) give 16–25 m/s (u = √(2 g h); the 31 m/s is the 50 m
+  maximum, corrected in step review-fixes). Fix the physics, not the test.
 - Found (a diagnostic print in `BombField.start`, not committed):
   - The clots were not the cause. They left at the gas's speed less their slip, as the
     clot-launch step made them. The gas itself left at 70–75 m/s (a 274 m fountain).
@@ -7243,7 +7244,8 @@ Step jet-speed (2026-12-20): the fountain's jet loses part of its speed to the w
 - Results (`:core:longTest`, `GuidedFissureTest`):
   - Mauna Ulu: the jet's gas leaves at 43–47 m/s at the start (70–75 before), its clots at
     27–42 m/s (47–64 before). Once the pond forms the gas falls to 13 m/s and under, as before.
-    The start is still above the observed 16–31 m/s. By WPH Table 3 that start needs about
+    The start is still above the 16–25 m/s of the 13–32 m fountains (31 m/s only at the 50 m
+    maximum). By WPH Table 3 that start needs about
     0.1 wt% gas exsolved at 120 kg s⁻¹ m⁻¹; the case's magma releases more.
   - Mauna Ulu's ratio: 20.2 along against 3.3 across, 6.1 to 1 (21.0 against 4.8, 4.4 to 1
     before). Still fails its 30 to 1.
@@ -7476,6 +7478,13 @@ Step review-fixes (2026-12-20): findings of the review of the steps above.
   where the volcano had lived 19,900 s).
 - `Seismicity.relax` made a new plane normal for every afterslip relaxation, every step for up to
   a year. It reuses one now (`relaxNormal`). `SeismicityTest` passes.
+- Step jet-speed's observed range was wrong. Mauna Ulu's 13–32 m fountains give 16–25 m/s; the
+  31 m/s belongs to the 50 m maximum. The clots' fastest, 42 m/s, is 17 m/s over
+  the observed top, not 11.
+- The thresholds row of `FragmentedRise` said its fountain is up to 40 % above WPH Table 3. Its
+  test gives 23 % at 10³ and 29 % at 10⁴ kg s⁻¹ m⁻¹. Corrected. Its numerical constants (64
+  steps in ln P, Newton's 30 iterations, tolerance, derivative step and floor) are named in the
+  code and have their own row now.
 
 ### P16: domes emerge in `LavaField`
 
