@@ -2499,6 +2499,11 @@ public final class Plumbing {
     /** Rings of coarse load cells around the inner patch: grown to what the deepest body needs, never shrunk while this lives. */
     private int stressRings;
 
+    /** The clock the stress field last relaxed by (s); NaN before it is made. */
+    double stressClockS() {
+        return seismicity == null ? Double.NaN : seismicity.clockS();
+    }
+
     /** The stress field of the bodies as they are now: re-tests what their changes can break, within the budget. */
     private void seismic(StepBudget work, ScaleDomain domain) {
         ArrayList<Seismicity.Body> now = bodies(domain);
@@ -2506,8 +2511,8 @@ public final class Plumbing {
         seismicity(domain);
         // a field being rebuilt reads its ground first; it takes over once it has
         if (building != null && building.step(work)) install();
-        // afterslip and the creep of hot rock go on by the world's clock
-        seismicity.update(now, world.clockS(), work, r -> quake(r, true, domain));
+        // afterslip and the creep of hot rock go on by the clock the bodies grow by: the volcano's age, sprints and speed.plumbing included
+        seismicity.update(now, ageS, work, r -> quake(r, true, domain));
     }
 
     /**

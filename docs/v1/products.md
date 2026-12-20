@@ -7165,7 +7165,7 @@ Step hot-rock-relax (2026-12-20): hot rock creeps in place; afterslip follows it
 - The law:
   - A cell past failure in loose ground or hot rock keeps the stress it is to give up as pending
     (`StressCells.Cell.pending`, saved with the cell). `Seismicity.relax` gives it up by the
-    world's clock, cell by cell within the budget.
+    volcano's clock (`Plumbing.ageS`, step review-fixes), cell by cell within the budget.
   - Loose ground (afterslip): marked broken as before. The share given up by an age t since the
     slip is ln(1 + t/t_c) / ln(1 + Y/t_c). t_c = f²/(Y − 2f), about 0.58 days, puts half of the
     year's share (Y) in the first fortnight (f). The cell gives it up and passes it on along its
@@ -7466,6 +7466,14 @@ Step game-tests (2026-12-20): the breach test's intermittent failure, and new wo
 - Seen on the way, not changed: `WorldService.serve` puts its chunk's work back with
   `ready.put`, which would drop a request an engine made for the same chunk while the chunk was
   being served. Logged over two runs, it did not happen there.
+
+Step review-fixes (2026-12-20): findings of the review of the steps above.
+
+- Afterslip and creep relaxed by the world's clock, while the bodies that load the cells grow by
+  the volcano's (`ageS`: `speed.plumbing` times faster, and sprints). In a sprint the creep and
+  afterslip barely acted. `Plumbing.seismic` now hands `ageS` to `Seismicity.update`. Test:
+  `PlumbingControlTest.theStressFieldRelaxesOnTheVolcanosClock` (the field's clock was 400 s
+  where the volcano had lived 19,900 s).
 
 ### P16: domes emerge in `LavaField`
 

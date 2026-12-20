@@ -83,7 +83,7 @@ import java.util.function.ToDoubleFunction;
  * from the heat field ({@link Heat}). A cell past failure there gives up its stress down to its sliding
  * friction μ σ_n' (not the residual a quake overshoots to), an opening cell's tension to zero. It is no
  * rupture and nobody is told of it. The stress it is to give up is kept on the cell as pending
- * ({@link StressCells.Cell#pending}) and given up by the world's clock ({@link #relax}):
+ * ({@link StressCells.Cell#pending}) and given up by the volcano's clock, the one its bodies grow by ({@link #relax}):
  *
  * <ul>
  *   <li>Loose ground ({@link CrustColumn#velocityStrengtheningAt}) slips on a plane, and the stress it
@@ -236,8 +236,13 @@ public final class Seismicity {
     /** SiO2 (wt%) of a kind for the world's settings: whether the rock carries quartz ({@link RockTable#plasticOnsetC}). */
     private ToDoubleFunction<BlockKind> silica = k -> RockTable.silicaWt(k, Settings.ROCK_CRUST_SILICA.builtIn.value(null, null),
             Settings.ROCK_DEEP_CRUST_SILICA.builtIn.value(null, null));
-    /** The world's clock of the update under way (s); +∞ for an update without one, where slow deformation runs to its end. */
+    /** The volcano's clock of the update under way (s); +∞ for an update without one, where slow deformation runs to its end. */
     private double clockS = Double.POSITIVE_INFINITY;
+
+    /** The clock of the last update (s): +∞ for one without a clock. */
+    public double clockS() {
+        return clockS;
+    }
     /** Cells with stress pending ({@link StressCells.Cell#relaxing}), by key, relaxed in turn while the budget lasts. */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet relaxing = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
     /** Cells afterslip loaded, by key, in the order it reached them: tested once the ruptures under way have run out. */
@@ -552,7 +557,7 @@ public final class Seismicity {
      * Brings the field to the bodies as they are now, charges and queues the cells the changes can
      * break, and tests queued cells while the budget lasts.
      *
-     * <p>Without the world's clock: the bodies are taken to change slower than afterslip and creep, which
+     * <p>Without the volcano's clock: the bodies are taken to change slower than afterslip and creep, which
      * run to their end within the update (the quasi-static limit).
      *
      * @param now every body of the volcano, in a fixed order
@@ -563,7 +568,7 @@ public final class Seismicity {
     }
 
     /**
-     * As {@link #update(List, StepBudget, Consumer)}, at the world's clock {@code clockS} (s): stress
+     * As {@link #update(List, StepBudget, Consumer)}, at the volcano's clock {@code clockS} (s), the time its bodies grow by: stress
      * pending from afterslip and creep is given up as far as the clock has come ({@link #relax}).
      */
     public void update(List<? extends Body> now, double clockS, StepBudget budget, Consumer<Rupture> out) {
@@ -1570,7 +1575,7 @@ public final class Seismicity {
     private boolean relax(int x, int y, int z, StressCells.Cell c) {
         if (c.relaxing == StressCells.NONE) return true;
         double now = clockS;
-        if (now != now) return false; // the world's clock has not started
+        if (now != now) return false; // the clock has not started
         double share;
         if (now == Double.POSITIVE_INFINITY) share = 1;
         else if (c.relaxing == StressCells.CREEP) {

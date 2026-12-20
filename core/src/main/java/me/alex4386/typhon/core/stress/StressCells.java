@@ -30,7 +30,7 @@ import java.io.IOException;
  *   forms of the bodies; this is what the cascade changed on top of it.</li>
  *   <li>{@code pending}: stress the cell still has to give up by slow deformation ({@code relaxing}):
  *   the afterslip of loose ground, passed on to its neighbours over its logarithmic time course, or the
- *   creep of hot rock, relaxed in place. With it the world's clock its relaxation began at and has
+ *   creep of hot rock, relaxed in place. With it the volcano's clock its relaxation began at and has
  *   reached, and the flow stress of the hot rock ({@link Seismicity}).</li>
  * </ul>
  */
@@ -46,7 +46,7 @@ public final class StressCells {
         public final float[] pending = new float[6];
         /** {@link #NONE}, {@link #AFTERSLIP} or {@link #CREEP}. */
         public byte relaxing;
-        /** The world's clock (s) the afterslip began at, and the clock the pending stress was relaxed up to. */
+        /** The volcano's clock (s, {@code Plumbing.ageS}) the afterslip began at, and the clock the pending stress was relaxed up to. */
         public double startS, relaxedS;
         /** Differential stress the hot rock flows under (Pa), as it was last tested. */
         public float flowPa;

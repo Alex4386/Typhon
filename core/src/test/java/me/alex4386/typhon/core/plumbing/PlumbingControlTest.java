@@ -560,6 +560,16 @@ class PlumbingControlTest {
         assertEquals(50, fast.domain.conductionSpeed() / one.domain.conductionSpeed(), 1e-9, "the rock conducts on the same clock");
     }
 
+    /** Afterslip and creep relax by the clock the bodies grow by: the volcano's age, not the world's clock. */
+    @Test
+    void theStressFieldRelaxesOnTheVolcanosClock() {
+        PlumbingRig fast = rig().dynamics(0.5, 1e9);
+        fast.settings.set(Settings.SPEED_PLUMBING, 50.0);
+        fast.run(200, 2);
+        assertEquals(50 * 398, fast.plumbing.ageS, 1e-6);
+        assertEquals(fast.plumbing.ageS, fast.plumbing.stressClockS(), 1e-6);
+    }
+
     /** A sprint that is not asked to run through stops at the first eruption; one that is records them and places nothing. */
 
     @Test
