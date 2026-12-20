@@ -2653,6 +2653,16 @@ Everything not derived. Material properties and published law coefficients are n
 | melted blocks: the melt over the column's mean block, rounded to the nearest; none where the ledger has deposits on the column | `Pdc.melted` (products P26c) | flag | |
 | Ruiz test band: meltwater within a factor of 3 below 22–43e6 m³ | `PdcMeltTest` (products P26c) | flag | runs give 8.5e6 m³ over 20 min, 1.2e7 over 90 |
 | a melt is solved over one square of 256 cells around its water's centre; meltwater outside it is lost | `Lahars.meltSquare` (products P26c) | work bound, flag | |
+| a column counts at most 1024 snow and ice blocks from its floor down; the counts are not saved | `Glacier.MAX_BLOCKS` (products P26d) | work bound, flag | 1 km at 1 m a block |
+| a subglacial vault's footprint is π H², H the ice over the vent when it first erupts there | `Plumbing.subglacial` (products P26d) | flag, **verify** | Gudmundsson et al. 2004 (not read) |
+| the vault's water stands over the vent as a half sphere of its volume: its head is (3V / 2π)^{1/3} | `Plumbing.vaultHeadM` (products P26d) | flag, **verify** | |
+| the vault's water counts to two significant figures as surroundings | `Plumbing.quantised` (products P26d) | numerical | |
+| heat to the vault ṁ C_m (T_m − T_e); a dry vault's T_e is the mix of most work at the overburden with water at 0 °C | `Plumbing.subglacial`, `contactK` (products P26d) | flag | Gjálp 1996: 50–60 % (Gudmundsson et al. 2004, abstract only); runs give 98 % |
+| steam that left the column takes its enthalpy over water at 0 °C, saturated at the air's pressure; by the vault's share of the inflow | `Plumbing.steamJPerKg` (products P26d) | flag | |
+| ice melts at the air's temperature, at most 0 °C | `Glacier.iceC` (products P26d) | flag | temperate glaciers are at 0 °C |
+| the cauldron sinks by the melted volume as ice, from the top, vent column first then ring by ring; no ice flow into the void; owed ice with no ice over the footprint counts as melted beyond it | `Plumbing.sinkCauldron` (products P26d) | flag | |
+| at most 1024 blocks sunk and 4096 columns looked at per step | `Plumbing.MAX_SINKS`, `MAX_LOOKS` (products P26d) | performance, flag | |
+| the conduit's length runs to the top of the ice, which counts as rock; the products are laid as on any vent, so the melt's heat is also in them | `Plumbing.underIce` (products P26d) | flag | |
 
 ## 3. Grids, stepping, budgets, threading
 

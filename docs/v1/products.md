@@ -10015,6 +10015,74 @@ Plan corrections:
 - The melt is booked as heat taken from the layer, not "heat passed − heat field": the layer carries its cooling,
   so the books close without a second pass.
 
+#### As built, P26d
+
+Vents under snow and ice: `plumbing/IceCover` (the world's ice, given by `products/lahar/Glacier`) and
+`plumbing/SubglacialVault` (one per conduit, saved with it; `volcano.json` format 11).
+
+Reading the ice:
+
+- `Glacier.frozen` counts the SNOW and ICE blocks of a column from its floor down, at most 1024 (flag), in loaded
+  sections. A column not read yet is asked for and counts as none. The count is kept while the floor stays.
+- SNOW at 550 kg/m³, ICE at 917 (decision 11).
+
+What the conduit sees (`Plumbing.underIce`, `VentEnvironment.iceThicknessM`, `vaultWaterKg`):
+
+- No ice over the vent: nothing changes, bit for bit.
+- Ice but an empty vault: the vent is dry; only the ice's thickness is recorded.
+- Ice and water in the vault: the water stands at the ice's weight, ρ_i g H, as a depth of water ρ_i H / ρ_w. It runs in
+  under the vault's head, the radius of a half sphere of the water's volume (flag, **verify**: the vault's shape). The
+  vault's water counts to two figures (numerical).
+
+Melting (`Plumbing.subglacial`, `SubglacialVault.melt`), while ice stands over the vent:
+
+- Heat to the vault: ṁ C_m (T_m − T_e) over the step. T_e is the step's own mix with the water where water mixed; else
+  the mix of most work at the overburden with water at 0 °C (the magma meets the ice).
+- Less the steam that left with the column, by the vault's share of the inflow, at its enthalpy over water at 0 °C,
+  saturated at the air's pressure (IAPWS-IF97; flag).
+- Melt = heat / (L_f + c_i (0 − T_ice)), T_ice the air's, at most 0 °C (flag).
+- The water stays in the vault but for the steam. Drainage is P26e.
+
+Cauldron:
+
+- The vault's footprint is π H², H the ice over the vent when it first erupts there (flag, **verify**).
+- The ice sinks by the volume melted: a block at a time off the top, through the alteration class (`Alteration.SINK_ICE`:
+  snow and ice become air). The vent's column first, then ring by ring out to the footprint, then the next layer.
+- At most 1024 blocks a step and 4096 columns looked at (performance, flag). Where a whole pass finds no ice, the rest is
+  taken as melted beyond the footprint (`widenedM3`, flag).
+- The reads hold the column a block lower at once, as for a drained crater lake.
+
+Breakthrough is emergent: once no ice stands over the vent, the vent is dry and in the open, and the vault melts no more.
+
+Books close to 1e-9: melted − steam = water in the vault; sunk + owed + widened = melted, as ice.
+
+Tests, all passing:
+
+- `SubglacialTest`: the melt is the heat over what a kg takes, to 1e-12; no ice, no change bit for bit; a vent under
+  400 m of ice erupts wet while its vault holds water, at the ice's weight; the cauldron sinks by the melt until 30 m of
+  ice is broken through (8 min at 30 m³/s), then the vent is dry and melts no more; the vault is saved.
+- `GlacierTest`: the count from the floor down, kept while the floor stays; a sunk block goes through the alteration
+  class within its allowance.
+- `ConduitColumnTest`, `CraterLakeTest`, `PhreatomagmaticTest`, `SurtseyanLandformTest`, `SubmergedBombsTest`,
+  `MaarLandformTest`, `VulcanianTest`, `MagmaWaterTest`, `PdcMeltTest`, `LaharsTest`: unchanged. `ConduitTest`,
+  `ConduitAquiferTest` and `ManualHoldWetFillTest` fail with or without P26d (five tests, the open conduit decisions).
+
+What the tests found:
+
+- Under 400 m of ice at 30 m³/s, 98 % of the magma's heat down to 0 °C goes into the vault, 12 m³ of ice per m³ of
+  magma. Gjálp 1996 had 50–60 % and about 6.7 (Gudmundsson et al. 2004, abstract only; printed, not asserted). The
+  vault floods the vent, so the mix takes almost all of the heat.
+
+Plan corrections:
+
+- The test is in `plumbing` (it needs the plumbing rig), with `GlacierTest` in `products/lahar`.
+- The vault's head is a half sphere of its water, not a layer over the footprint: a thin layer starved the mix.
+- The ice counts are not saved; they are read again. The conduit's length still runs to the top of the ice (flag:
+  the ice in it is taken as rock).
+- The erupted products are laid as on any vent, so the heat that melts the ice is also in them (flag, until products
+  under ice are built).
+- `CoarseSprint` and the previews stay dry (decision 10): `environmentAt` does not read the ice.
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).
