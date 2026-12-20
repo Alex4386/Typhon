@@ -42,7 +42,10 @@ class MagmaSystemTest {
         assertTrue(rhyolite.viscosity(0) > 1e9, "dry rhyolite is many orders stiffer");
         assertTrue(rhyolite.viscosity(4) < rhyolite.viscosity(0) / 100, "water thins the melt");
         assertTrue(new Magma(50, 1100, 0, 0).viscosity(0) > basalt.viscosity(0), "cooler is stiffer");
-        assertTrue(new Magma(50, 1200, 0, 0.4).viscosity(0) > 10 * basalt.viscosity(0), "crystals stiffen");
+        // crystals stiffen by Costa et al. 2009: 4.8 times at 40 % (Einstein–Roscoe gave 15.6)
+        double crystalRich = new Magma(50, 1200, 0, 0.4).viscosity(0);
+        assertEquals(Magma.costaRelativeViscosity(0.4) * basalt.viscosity(0), crystalRich, 1e-4 * crystalRich, "crystals stiffen");
+        assertEquals(4.81, crystalRich / basalt.viscosity(0), 0.01);
         assertTrue(basalt.density() > rhyolite.density());
     }
 

@@ -89,8 +89,26 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
     private static final double WATER_PARTIAL_MOLAR_VOLUME = 22.9e-6;
     public static final double GRAVITY = 9.81; // m/s²
     public static final double WATER_GAS_CONSTANT = 461.5; // J/kg/K
-    /** Crystal fraction at which the magma locks up (Einstein–Roscoe maximum packing). */
+    /**
+     * Crystal fraction of a settled crystal pile (cumulate), near the random loose packing of spheres.
+     * Used by the plumbing's cumulates; the viscosity law has its own critical fraction
+     * ({@link #CRITICAL_CRYSTALS}) and no divergence.
+     */
     public static final double MAX_PACKING = 0.6;
+    /**
+     * Costa et al. (2009) relative viscosity, Table 1 row 7 (Caricchi et al. 2007, haplogranite melt with
+     * quartz): critical crystal fraction φ*, γ, ξ, with δ = 13 − γ and the Einstein coefficient B = 2.5.
+     * Constants at one strain rate: the paper's strain-rate form (its eqs. 6–7) needs Caricchi et al. 2007,
+     * not read, and the paper is not consistent on which way γ moves with strain rate. Flagged.
+     */
+    public static final double CRITICAL_CRYSTALS = 0.592;
+    private static final double COSTA_GAMMA = 7.462, COSTA_XI = 4.75e-4, COSTA_DELTA = 13 - COSTA_GAMMA, EINSTEIN_B = 2.5;
+    /** Steps of the relative-viscosity table over φ 0..1: linear interpolation within 1e-4 of the law. */
+    private static final int RELATIVE_STEPS = 4096;
+    private static final double[] RELATIVE = new double[RELATIVE_STEPS + 1];
+    static {
+        for (int i = 0; i <= RELATIVE_STEPS; i++) RELATIVE[i] = costaRelativeViscosity((double) i / RELATIVE_STEPS);
+    }
     private static final double SILICA_BASALT = 48, SILICA_RHYOLITE = 75; // wt%
 
     /** 0 for basalt, 1 for rhyolite. */
@@ -142,7 +160,7 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
         return vftC(silicaWt, waterWt) + vftB(silicaWt, waterWt) / (12 + 4.55) - 273.15;
     }
 
-    /** Bulk viscosity (Pa·s) with crystals: η_melt (1 − φ/φm)^−2.5 (Einstein–Roscoe). */
+    /** Bulk viscosity (Pa·s) with crystals: η_melt times the relative viscosity of {@link #relativeViscosity}. */
     public double viscosity(double dissolvedWaterWt) {
         return viscosity(silicaWt, temperatureC, crystalFraction, dissolvedWaterWt);
     }
@@ -152,9 +170,35 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
      * callers that ask it per cell and step (performance, not physics).
      */
     public static double viscosity(double silicaWt, double temperatureC, double crystalFraction, double dissolvedWaterWt) {
-        double ratio = Math.clamp(crystalFraction, 0, 1) / MAX_PACKING;
-        if (ratio >= 0.999) return 1e14;
-        return Math.min(1e14, meltViscosity(silicaWt, temperatureC, dissolvedWaterWt) * Math.pow(1 - ratio, -2.5));
+        return Math.min(1e14, meltViscosity(silicaWt, temperatureC, dissolvedWaterWt) * relativeViscosity(crystalFraction));
+    }
+
+    /**
+     * Bulk over melt viscosity at a crystal fraction φ (Costa et al. 2009 eqs. 1–2), read from a table of
+     * {@link #costaRelativeViscosity} by linear interpolation (the lava field asks it per cell and step).
+     * Finite up to φ = 1: about 1.6e6 there (their eq. 11). NaN reads as no crystals.
+     */
+    public static double relativeViscosity(double crystalFraction) {
+        if (!(crystalFraction > 0)) return 1;
+        if (crystalFraction >= 1) return RELATIVE[RELATIVE_STEPS];
+        double x = crystalFraction * RELATIVE_STEPS;
+        int i = (int) x;
+        return RELATIVE[i] + (RELATIVE[i + 1] - RELATIVE[i]) * (x - i);
+    }
+
+    /**
+     * Costa et al. (2009) eqs. 1–2, exact: η_r = (1 + Φ^δ) / (1 − F)^(B φ*), with
+     * F = (1 − ξ) erf[√π / (2 (1 − ξ)) Φ (1 + Φ^γ)] and Φ = φ/φ*. 1 − F is taken as ξ + (1 − ξ) erfc(…)
+     * so it keeps its digits where erf is near 1. Tends to Einstein's 1 + Bφ as φ → 0 and to
+     * Krieger–Dougherty (1 − φ/φ*)^(−Bφ*) below φ*; the authors call it a mathematical extrapolation
+     * above the percolation threshold of the crystal frame.
+     */
+    public static double costaRelativeViscosity(double crystalFraction) {
+        double phi = Math.clamp(crystalFraction, 0, 1) / CRITICAL_CRYSTALS;
+        if (phi == 0) return 1;
+        double z = Math.sqrt(Math.PI) / (2 * (1 - COSTA_XI)) * phi * (1 + Math.pow(phi, COSTA_GAMMA));
+        double oneMinusF = COSTA_XI + (1 - COSTA_XI) * TephraFall.erfc(z);
+        return (1 + Math.pow(phi, COSTA_DELTA)) * Math.pow(oneMinusF, -EINSTEIN_B * CRITICAL_CRYSTALS);
     }
 
     /** CO2 the melt can hold at a pressure (wt%): 5e-4 per MPa (Dixon 1997, linear range; to be checked against the paper). */
