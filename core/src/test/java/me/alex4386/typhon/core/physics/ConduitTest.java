@@ -190,6 +190,58 @@ class ConduitTest {
         assertTrue(o.plumeHeightM > 0);
     }
 
+    /** Stiff dome lava: Soufrière 1979's basaltic andesite (Huppert et al. 1982), degassed, 45 % crystals. */
+    static final Magma DOME_LAVA = new Magma(55, 1000, 0.1, 0.45);
+
+    /**
+     * Lava standing over the vent loads its exit (Huppert et al. 1982 sec. 5d): the same conduit erupts less under a column of
+     * h, linearly in h while its flow is laminar (their eq. 5.8, Q = K (h_f − h)), and nothing once ρ g h is all the driving
+     * pressure.
+     */
+    @Test
+    void aLavaColumnOverTheVentLoadsItsExit() {
+        ConduitInput in = new ConduitInput(3000, 10, 2700, C);
+        double rhoPond = 2500, g = Magma.GRAVITY;
+        VentOutput dry = Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY);
+        assertTrue(dry.massRateKgPerS > 0 && dry.fountainKgPerS == 0, "an effusive vent: " + dry.massRateKgPerS + " kg/s");
+        double hf = dry.drivingPressurePa / (rhoPond * g);
+        for (double share : new double[] {0.25, 0.5, 0.75}) {
+            VentOutput o = Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY.withPond(share * hf, null).withPondDensity(rhoPond));
+            assertEquals((1 - share) * dry.massRateKgPerS, o.massRateKgPerS, 0.02 * dry.massRateKgPerS, "at " + share + " h_f (h_f " + hf + " m)");
+            assertEquals(dry.drivingPressurePa - rhoPond * g * share * hf, o.drivingPressurePa, 1e-6 * dry.drivingPressurePa);
+        }
+        assertTrue(Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY.withPond(0.995 * hf, null).withPondDensity(rhoPond)).massRateKgPerS > 0);
+        assertEquals(0, Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY.withPond(1.005 * hf, null).withPondDensity(rhoPond)).massRateKgPerS,
+                "the column stands at h_f: nothing erupts");
+    }
+
+    /** Where the standing lava's density is not known its weight is the magma's own, as Huppert et al.'s eq. 5.7 has it. */
+    @Test
+    void aColumnOfUnknownDensityWeighsAsTheMagma() {
+        ConduitInput in = new ConduitInput(3000, 10, 2700, C);
+        VentOutput dry = Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY);
+        VentOutput o = Conduit.solve(in, DOME_LAVA, 5e6, VentEnvironment.DRY.withPond(20, null));
+        assertEquals(dry.drivingPressurePa - DOME_LAVA.density() * Magma.GRAVITY * 20, o.drivingPressurePa, 1e-6 * dry.drivingPressurePa);
+    }
+
+    /** A fountain under a pond feels its weight once: the flow falls and the jet leaves the pond slower; a heavier pond more so. */
+    @Test
+    void aFountainUnderAPondFeelsItsWeightOnce() {
+        ConduitInput in = new ConduitInput(3000, 10, 2900, C);
+        Magma basalt = new Magma(50, 1150, 0.6, 0);
+        VentOutput dry = Conduit.solve(in, basalt, 1e5, VentEnvironment.DRY);
+        VentOutput light = Conduit.solve(in, basalt, 1e5, VentEnvironment.DRY.withPond(5, null).withPondDensity(1000));
+        VentOutput heavy = Conduit.solve(in, basalt, 1e5, VentEnvironment.DRY.withPond(5, null).withPondDensity(2000));
+        assertTrue(dry.fountainKgPerS > 0 && light.fountainKgPerS > 0, "it fountains");
+        assertTrue(light.massRateKgPerS < dry.massRateKgPerS && heavy.massRateKgPerS < light.massRateKgPerS,
+                dry.massRateKgPerS + ", " + light.massRateKgPerS + ", " + heavy.massRateKgPerS + " kg/s");
+        assertTrue(light.fountainHeightM < dry.fountainHeightM && heavy.fountainHeightM < light.fountainHeightM,
+                dry.fountainHeightM + ", " + light.fountainHeightM + ", " + heavy.fountainHeightM + " m");
+        assertTrue(light.pondKgPerS > 0);
+        // the fragmentation level stands nearer the pond's base by the load, so the dense column is longer: the drive falls by more
+        assertTrue(light.drivingPressurePa <= dry.drivingPressurePa - 1000 * Magma.GRAVITY * 5, light.drivingPressurePa + " Pa");
+    }
+
     private static Map<String, String> fields(String fingerprint) {
         Map<String, String> m = new LinkedHashMap<>();
         for (String kv : fingerprint.split(";")) {

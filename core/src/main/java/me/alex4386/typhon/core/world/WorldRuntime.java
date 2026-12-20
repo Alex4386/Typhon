@@ -263,10 +263,20 @@ public final class WorldRuntime implements AutoCloseable {
         lava.rockPicks = () -> settings.enabled(Settings.REWARD_ROCK_PICKS);
         lava.geodes = () -> settings.enabled(Settings.REWARD_GEODES);
         lava.geodeMinFlowM = () -> settings.get(Settings.REWARD_GEODE_MIN_FLOW);
-        // a fountain's jet goes through the lava standing over its vent (products P10, Wilson, Parfitt & Head 1995)
-        plumbing.standingLava((x, z) -> {
-            me.alex4386.typhon.core.lava.LavaField field = lava.fieldAt(x, z);
-            return field == null ? 0 : field.standingM(x, z);
+        // a fountain's jet goes through the lava standing over its vent (products P10, Wilson, Parfitt & Head 1995), and its
+        // weight loads the conduit's exit (products P16d, Huppert et al. 1982)
+        plumbing.standingLava(new me.alex4386.typhon.core.plumbing.PlumbingWorld.StandingLava() {
+            @Override
+            public double depthM(int x, int z) {
+                me.alex4386.typhon.core.lava.LavaField field = lava.fieldAt(x, z);
+                return field == null ? 0 : field.standingM(x, z);
+            }
+
+            @Override
+            public double densityKgPerM3(int x, int z) {
+                me.alex4386.typhon.core.lava.LavaField field = lava.fieldAt(x, z);
+                return field == null ? Double.NaN : field.standingDensityKgPerM3(x, z);
+            }
         });
         lava.heat = heat;
         lava.writer = writes;

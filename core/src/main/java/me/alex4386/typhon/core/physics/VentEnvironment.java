@@ -22,10 +22,12 @@ import java.util.Arrays;
  * @param drainbackKgPerS degassed lava falling back into a pipe's opening (kg/s), which mixes into the top of its column
  *        (Greenland, Okamura &amp; Stokes 1988); 0 for none
  * @param slotDrainbackKgPerS the same for each slot of a fissure, in the slots' order; null for a pipe or none
+ * @param pondDensityKgPerM3 the bulk density of the lava standing over the vent (kg/m³), vesicles in: its weight on the conduit's
+ *        exit ({@link #pondLoadPa}); NaN where not known: the magma's own, as Huppert et al. 1982 eq. 5.7 have it
  */
 public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
                               double aquiferDepthM, double rimHeadM, Aquifer aquifer, ConduitHole hole, double drainbackKgPerS,
-                              double[] slotDrainbackKgPerS) {
+                              double[] slotDrainbackKgPerS, double pondDensityKgPerM3) {
     /** A dry vent at the datum under standard calm air. */
     public static final VentEnvironment DRY = new VentEnvironment(0, 0, Column.Air.STANDARD);
 
@@ -35,7 +37,7 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
 
     public VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
                            double aquiferDepthM, double rimHeadM, Aquifer aquifer, ConduitHole hole) {
-        this(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, 0, null);
+        this(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, 0, null, Double.NaN);
     }
 
     public VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Column.Air air, double pondDepthM, double[] slotPondDepthM,
@@ -76,27 +78,27 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
 
     /** These surroundings with another aquifer inflow, whatever the conduit's pressure: the ground's samples are dropped. */
     public VentEnvironment withAquifer(double aquiferInflowKgPerS) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, null, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, null, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** These surroundings with the ground the conduit crosses, and the inflow and its depth at the conduit's present pressure. */
     public VentEnvironment withAquifer(Aquifer aquifer, double inflowKgPerS, double depthM) {
-        return new VentEnvironment(waterDepthM, inflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, inflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** These surroundings with the groundwater meeting the magma {@code depthM} below the vent. */
     public VentEnvironment withAquiferDepth(double depthM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, depthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** These surroundings with what stands in the conduit over its magma's level ({@link #hole}). */
     public VentEnvironment withHole(ConduitHole hole) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** These surroundings with the standing water's head over the rim it runs over ({@link #rimHeadM}). */
     public VentEnvironment withRimHead(double headM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, headM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, headM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** The head the standing water runs into the vent under (m): over the rim where one is known, else the depth over the vent. */
@@ -106,13 +108,29 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
 
     /** These surroundings with lava standing over the vent: a pipe's, and each slot's of a fissure (or null). */
     public VentEnvironment withPond(double pondDepthM, double[] slotPondDepthM) {
-        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS);
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole, drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
     }
 
     /** These surroundings with degassed lava falling back into the opening: a pipe's, and each slot's of a fissure (or null). */
     public VentEnvironment withDrainback(double drainbackKgPerS, double[] slotDrainbackKgPerS) {
         return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole,
-                drainbackKgPerS, slotDrainbackKgPerS);
+                drainbackKgPerS, slotDrainbackKgPerS, pondDensityKgPerM3);
+    }
+
+    /** These surroundings with the bulk density of the lava standing over the vent ({@link #pondDensityKgPerM3}). */
+    public VentEnvironment withPondDensity(double densityKgPerM3) {
+        return new VentEnvironment(waterDepthM, aquiferInflowKgPerS, air, pondDepthM, slotPondDepthM, aquiferDepthM, rimHeadM, aquifer, hole,
+                drainbackKgPerS, slotDrainbackKgPerS, densityKgPerM3);
+    }
+
+    /**
+     * The weight of the lava standing {@code depthM} deep over an opening, on the conduit's exit (Pa): ρ g h, ρ the standing lava's
+     * ({@link #pondDensityKgPerM3}) or, where not known, {@code magmaDensityKgPerM3}. Huppert et al. 1982 sec. 5d (read in full): the
+     * driving pressure falls as ρ g (h_f − h), so the extrusion rate falls linearly with the dome's height and stops at h_f.
+     */
+    public double pondLoadPa(double depthM, double magmaDensityKgPerM3) {
+        if (!(depthM > 0)) return 0;
+        return (pondDensityKgPerM3 > 0 ? pondDensityKgPerM3 : magmaDensityKgPerM3) * Magma.GRAVITY * depthM;
     }
 
     /** The degassed lava falling back into slot {@code i} of {@code n} (kg/s): its own where one is given a slot, else the pipe's. */
@@ -137,7 +155,8 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
                 && Double.compare(pondDepthM, e.pondDepthM) == 0 && Arrays.equals(slotPondDepthM, e.slotPondDepthM)
                 && Double.compare(aquiferDepthM, e.aquiferDepthM) == 0 && Double.compare(rimHeadM, e.rimHeadM) == 0
                 && java.util.Objects.equals(aquifer, e.aquifer) && java.util.Objects.equals(hole, e.hole)
-                && Double.compare(drainbackKgPerS, e.drainbackKgPerS) == 0 && Arrays.equals(slotDrainbackKgPerS, e.slotDrainbackKgPerS);
+                && Double.compare(drainbackKgPerS, e.drainbackKgPerS) == 0 && Arrays.equals(slotDrainbackKgPerS, e.slotDrainbackKgPerS)
+                && Double.compare(pondDensityKgPerM3, e.pondDensityKgPerM3) == 0;
     }
 
     @Override
@@ -145,13 +164,15 @@ public record VentEnvironment(double waterDepthM, double aquiferInflowKgPerS, Co
         return ((Double.hashCode(waterDepthM) * 31 + Double.hashCode(aquiferInflowKgPerS)) * 31 + air.hashCode()) * 31
                 + Double.hashCode(pondDepthM) * 17 + Arrays.hashCode(slotPondDepthM) + Double.hashCode(aquiferDepthM) * 13
                 + (rimHeadM == rimHeadM ? Double.hashCode(rimHeadM) * 7 : 0) + java.util.Objects.hashCode(aquifer) * 3 + java.util.Objects.hashCode(hole)
-                + Double.hashCode(drainbackKgPerS) * 11 + Arrays.hashCode(slotDrainbackKgPerS) * 5;
+                + Double.hashCode(drainbackKgPerS) * 11 + Arrays.hashCode(slotDrainbackKgPerS) * 5
+                + (pondDensityKgPerM3 == pondDensityKgPerM3 ? Double.hashCode(pondDensityKgPerM3) * 19 : 0);
     }
 
     @Override
     public String toString() {
         return "VentEnvironment[water " + waterDepthM + " m, aquifer " + aquiferInflowKgPerS + " kg/s, pond " + pondDepthM + " m"
                 + (slotPondDepthM != null ? " " + Arrays.toString(slotPondDepthM) : "")
+                + (pondDensityKgPerM3 == pondDensityKgPerM3 ? " at " + pondDensityKgPerM3 + " kg/m³" : "")
                 + (aquiferDepthM == aquiferDepthM ? ", aquifer at " + aquiferDepthM + " m" : "")
                 + (rimHeadM == rimHeadM ? ", over the rim " + rimHeadM + " m" : "") + (aquifer != null ? ", " + aquifer : "") + (hole != null ? ", " + hole : "")
                 + (drainbackKgPerS > 0 ? ", drainback " + drainbackKgPerS + " kg/s" : "")

@@ -2811,6 +2811,8 @@ public final class Plumbing {
         VentEnvironment env = new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
                 pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)))
                 .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN).withHole(hole);
+        // its weight on the conduit's exit at its own density, vesicles in: a fissure's the mean over its slots' columns by depth
+        if (env.pondDepthM() > 0 || env.slotPondDepthM() != null) env = env.withPondDensity(pondDensity(c, pipe, domain));
         // the clots falling back into the opening drain into the top of the column: a pipe's at its vent column, a fissure's slots
         // each what falls on their own columns (Greenland, Okamura & Stokes 1988)
         PlumbingWorld.StandingLava drained = world.bombs.drainback(uid, c.vent);
@@ -2989,6 +2991,32 @@ public final class Plumbing {
         boolean any = false;
         for (int i = 0; i < kgPerS.length; i++) any |= (kgPerS[i] = drainback(kgPerS[i])) > 0;
         return any ? kgPerS : null;
+    }
+
+    /**
+     * The bulk density of the lava standing over a conduit's vent (kg/m³), to 10 kg/m³ so that a solved style is not asked again for
+     * less: a pipe's over its vent column, a fissure's the mean over its slots' columns by depth (flag: one density for all its
+     * slots). NaN where the world does not know it: the conduit takes its magma's own.
+     */
+    private double pondDensity(ConduitState c, boolean pipe, ScaleDomain domain) {
+        PlumbingWorld.StandingLava at = world.lava;
+        double density;
+        if (pipe) {
+            density = at.densityKgPerM3(c.ventX, c.ventZ);
+        } else {
+            double mpb = domain.scale.metresPerBlock();
+            double[] depth = c.perSegment(mpb, at), mass = c.perSegment(mpb, (x, z) -> {
+                double h = at.depthM(x, z);
+                return h > 0 ? h * at.densityKgPerM3(x, z) : 0;
+            });
+            double d = 0, m = 0;
+            for (int i = 0; i < depth.length; i++) {
+                d += depth[i];
+                m += mass[i];
+            }
+            density = d > 0 ? m / d : Double.NaN;
+        }
+        return density > 0 ? Math.rint(density / 10) * 10 : Double.NaN;
     }
 
     static double pond(double depthM) {

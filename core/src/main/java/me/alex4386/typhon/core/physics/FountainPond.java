@@ -16,7 +16,8 @@ public final class FountainPond {
     public static final double ENTRAINMENT = 0.08;
     /**
      * Density of the pond lava (kg/m³): WPH's 1000, the vesicular lava of the 1974 Kīlauea rootless flow (Heslop et al.
-     * 1989, as they cite it). Flag: the lava field books its lava at {@code LavaConfig.densityKgPerM3}.
+     * 1989, as they cite it). Their tables' value; a conduit gives the pond's own density, the one its weight loads the exit with
+     * ({@link VentEnvironment#pondLoadPa}).
      */
     public static final double POND_DENSITY_KG_PER_M3 = 1000;
 
@@ -40,9 +41,16 @@ public final class FountainPond {
      */
     public static double speedMPerS(double surfaceSpeedMPerS, double massKgPerS, double gasShare, double gasRT, double liquidDensityKgPerM3,
                                     double ambientPa, double pondDepthM, double slotLengthM) {
+        return speedMPerS(surfaceSpeedMPerS, massKgPerS, gasShare, gasRT, liquidDensityKgPerM3, ambientPa, pondDepthM, slotLengthM,
+                POND_DENSITY_KG_PER_M3);
+    }
+
+    /** As {@link #speedMPerS(double, double, double, double, double, double, double, double)}, the pond lava {@code pondDensityKgPerM3} dense. */
+    public static double speedMPerS(double surfaceSpeedMPerS, double massKgPerS, double gasShare, double gasRT, double liquidDensityKgPerM3,
+                                    double ambientPa, double pondDepthM, double slotLengthM, double pondDensityKgPerM3) {
         double ua = surfaceSpeedMPerS, h = pondDepthM, m = massKgPerS;
-        if (!(h > 0 && ua > 0 && m > 0 && ambientPa > 0)) return ua;
-        double n = Math.clamp(gasShare, 0, 1), g = Magma.GRAVITY, rp = POND_DENSITY_KG_PER_M3;
+        if (!(h > 0 && ua > 0 && m > 0 && ambientPa > 0 && pondDensityKgPerM3 > 0)) return ua;
+        double n = Math.clamp(gasShare, 0, 1), g = Magma.GRAVITY, rp = pondDensityKgPerM3;
         double p = ambientPa + rp * g * h;
         double rhoA = density(n, gasRT, liquidDensityKgPerM3, ambientPa), rhoH = density(n, gasRT, liquidDensityKgPerM3, p);
         double uh2 = ua * ua + 2 * g * h - 2 * n * gasRT * Math.log(p / ambientPa) - 2 * (1 - n) / liquidDensityKgPerM3 * (p - ambientPa);
@@ -61,6 +69,20 @@ public final class FountainPond {
         // (M + k (u_h + u_f) / 2) u_f = M u_a
         double a = k / 2, b = m + k * uh / 2;
         return 2 * m * ua / (b + Math.sqrt(b * b + 4 * a * m * ua));
+    }
+
+    /**
+     * The jet's speed with no pond, u_a (m/s), from its speed at the pond's base u_h: eq. 5 the other way,
+     * u_a² = u_h² − 2 g h + 2 n Q T / m ln(P / P_a) + 2 (1 − n) (P − P_a) / ρ_l, P the pond's pressure at its base. 0 where the
+     * jet would not reach the pond's surface even with no pond to take in.
+     */
+    public static double surfaceSpeedMPerS(double baseSpeedMPerS, double gasShare, double gasRT, double liquidDensityKgPerM3, double ambientPa,
+                                           double pondDepthM, double pondDensityKgPerM3) {
+        double uh = Math.max(0, baseSpeedMPerS), h = pondDepthM;
+        if (!(h > 0 && ambientPa > 0 && pondDensityKgPerM3 > 0)) return uh;
+        double n = Math.clamp(gasShare, 0, 1), g = Magma.GRAVITY, p = ambientPa + pondDensityKgPerM3 * g * h;
+        double ua2 = uh * uh - 2 * g * h + 2 * n * gasRT * Math.log(p / ambientPa) + 2 * (1 - n) / liquidDensityKgPerM3 * (p - ambientPa);
+        return Math.sqrt(Math.max(0, ua2));
     }
 
     /** The jet's bulk density at a pressure (eq. 2): [n Q T / (m P) + (1 − n) / ρ_l]⁻¹. */

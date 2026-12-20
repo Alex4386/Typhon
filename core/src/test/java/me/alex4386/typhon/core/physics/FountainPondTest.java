@@ -59,6 +59,16 @@ class FountainPondTest {
         assertTrue(mi > 5e5 && mi < 7e5, "it takes in about twice its own mass: " + mi);
     }
 
+    /** Eq. 5 the other way: the speed at the pond's base taken up through it gives back the speed with no pond. */
+    @Test
+    void theSpeedAtThePondsBaseGivesBackTheSpeedWithNoPond() {
+        double ua = 80, h = 10, n = 0.003, rp = 2200, pa = 1e5, g = Magma.GRAVITY, p = pa + rp * g * h;
+        double uh = Math.sqrt(ua * ua + 2 * g * h - 2 * n * RT * Math.log(p / pa) - 2 * (1 - n) / 2600 * (p - pa));
+        assertEquals(ua, FountainPond.surfaceSpeedMPerS(uh, n, RT, 2600, pa, h, rp), 1e-9 * ua);
+        assertEquals(uh, FountainPond.surfaceSpeedMPerS(uh, n, RT, 2600, pa, 0, rp), "no pond");
+        assertEquals(0, FountainPond.surfaceSpeedMPerS(1, 0, RT, 2600, pa, 50, rp), "a slow, gasless jet does not reach the top");
+    }
+
     @Test
     void noPondNoChange() {
         assertEquals(80.0, FountainPond.speedMPerS(80, 3e5, 0.0025, RT, 2600, 1e5, 0, 0));

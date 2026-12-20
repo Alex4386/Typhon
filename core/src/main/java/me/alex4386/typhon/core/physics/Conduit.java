@@ -336,21 +336,28 @@ public final class Conduit {
         double rho = m.density(), rt = Magma.WATER_GAS_CONSTANT * m.temperatureK();
         double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber))) * shape.stiffer();
         double light = (1 - c.fragmentationPorosity) * rho;
+        // Lava standing over the opening weighs on its exit (Huppert et al. 1982 sec. 5d, read in full): the conduit flows
+        // against ambient + ρ g h, so its driving pressure falls as the dome or pond rises and the flow stops where ρ g h is
+        // all of it. The chamber does not feel it: the pile stands on the vent, not on the crust over the chamber (flag). A
+        // fragmented jet meets that same pressure at the pond's base and goes up through the pond from there (FountainPond).
+        double load = env.pondLoadPa(pondDepthM, rho), exit = ambient + load;
+        double pondDensity = load > 0 ? load / (g * pondDepthM) : 0;
 
         // Bubbles merge into slugs in fluid melt (coalescence closure); the slugs outrun slow magma (below).
         double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
         double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
         double slug = slugMPerS(shape, eta, rho);
 
-        // Coherent magma all the way up: chamber overpressure plus buoyancy, its bubbles weighed, against wall friction.
-        double coherentBase = overpressurePa + (crust - rho) * g * length;
-        double speed = riseSpeed(c, shape, eta, rho, coherentBase, length, ambient, m.waterWt(), rt, slug, bubbleRise, coalesced);
+        // Coherent magma all the way up: chamber overpressure plus buoyancy, its bubbles weighed, against wall friction and the
+        // load on the exit; the profile hangs from the exit's pressure.
+        double coherentBase = overpressurePa + (crust - rho) * g * length - load;
+        double speed = riseSpeed(c, shape, eta, rho, coherentBase, length, exit, m.waterWt(), rt, slug, bubbleRise, coalesced);
         if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
         double coherentDrive = friction(c, shape, eta, rho, speed) * length, drive = coherentDrive;
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
         // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
-        double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient));
+        double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(exit));
         double darcySpeed = c.permeabilityM2 / c.gasViscosityPaS * rho * g;
         // Coalesced gas rises as slugs at the slug's speed over the melt's: the share u_s / (u_s + u) of it outruns the magma
         // and leaves it as slugs that burst at the vent (drift flux, Ishii 1977; the slug speed of ConduitPressure). It is
@@ -369,18 +376,18 @@ public final class Conduit {
         double coherentSpeed = speed, dilution = 1, fragmentationPressure = 0, fragmentationDepth = 0;
         boolean fragmented = false;
         for (int pass = 0; ; pass++) {
-            fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber, dilution);
-            fragmented = fragmentationPressure > ambient;
+            fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, exit, chamber, dilution);
+            fragmented = fragmentationPressure > exit;
             fragmentationDepth = 0;
             drive = coherentDrive;
             speed = coherentSpeed;
             if (fragmented) {
                 // Above the fragmentation level the gas carries the clasts: light and nearly frictionless. Below it the
                 // coherent magma's bubbles are weighed as above, the profile hung from the fragmentation level.
-                fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
+                fragmentationDepth = Math.min(length - r, (fragmentationPressure - exit) / (light * g));
                 double viscousLength = length - fragmentationDepth;
                 double base = overpressurePa + (crust - rho) * g * viscousLength
-                        + (crust - light) * g * fragmentationDepth;
+                        + (crust - light) * g * fragmentationDepth - load;
                 speed = riseSpeed(c, shape, eta, rho, base, viscousLength, fragmentationPressure, m.waterWt(), rt, slug, bubbleRise, coalesced);
                 if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
                 drive = friction(c, shape, eta, rho, speed) * viscousLength;
@@ -398,7 +405,7 @@ public final class Conduit {
         // read only by the caller's profile, the groundwater's inflow and the water's conditions at the vent (below): a drain
         // alone (the searches over the pressure) and a dry vent leave it unmade (performance, not physics)
         ConduitPressure magmaPressure = profile != null || withWater && (aquifer != aquifer || waterDepth > 0 || aquifer > 0)
-                ? ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
+                ? ConduitPressure.flowing(exit, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : exit,
                         drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
                         gas(c, shape, eta, rho, speed, bubbleRise, coalesced), env.hole())
                 : null;
@@ -420,12 +427,12 @@ public final class Conduit {
         o.fragmentationDepthM = fragmentationDepth;
         if (!fragmented) {
             o.exitViscosityPaS = m.viscosity(dissolvedAtVent);
-            o.porosity = porosity(carriedGas, rho, rt, ambient);
+            o.porosity = porosity(carriedGas, rho, rt, exit);
             o.residualWaterWt = dissolvedAtVent;
             double domeShare = o.exitViscosityPaS / (o.exitViscosityPaS + c.domeViscosityPaS);
             // shortcut: a dome's collapsing share is taken as its remaining gas porosity relative to
             // the fragmentation porosity; replace with a dome stability model when domes are built in-world.
-            double collapsing = porosity(carriedGas, rho, rt, ambient) / c.fragmentationPorosity;
+            double collapsing = o.porosity / c.fragmentationPorosity;
             lava = main * (1 - domeShare);
             dome = main * domeShare * (1 - collapsing);
             pdc = main * domeShare * collapsing;
@@ -439,8 +446,9 @@ public final class Conduit {
             // share of the new magma's momentum (as Wilson, Parfitt & Head's eq. 7 shares the jet's; flag)
             double exitSpeed = speed / (1 - c.fragmentationPorosity) / dilution, jetGas = carriedGas / dilution;
             // up to the vent the gas's expansion drives the mix against its weight and the wall (Wilson & Head 1981 eq. 1): a
-            // fissure's narrow jet at a low rate per metre loses much of it to the wall (FragmentedRise)
-            jetSpeed = FragmentedRise.ventSpeedMPerS(exitSpeed, main + recycled, jetGas, rt, rho, fragmentationPressure, ambient,
+            // fissure's narrow jet at a low rate per metre loses much of it to the wall (FragmentedRise); under a pond the vent is
+            // the pond's base, at the pond's pressure
+            jetSpeed = FragmentedRise.ventSpeedMPerS(exitSpeed, main + recycled, jetGas, rt, rho, fragmentationPressure, exit,
                     crust, shape.slotLengthM(), c.gasViscosityPaS);
             // Papale (1999): melt strained faster than it can relax breaks into ash; fluid melt tears into clots.
             double brittleness = meltViscosity * jetSpeed / r / c.brittleStressPa;
@@ -450,8 +458,10 @@ public final class Conduit {
             // Lava standing over the vent: the jet takes some in at its edge and leaves it slower (Wilson, Parfitt & Head 1995;
             // FountainPond). The clasts' sizes are set above, at fragmentation; what the jet carries and throws, below. The
             // pond lava it takes in falls back on the pond: it is not moved (flag).
-            double surfaceJet = jetSpeed;
-            jetSpeed = FountainPond.speedMPerS(jetSpeed, main + recycled, jetGas, rt, rho, ambient, pondDepthM, shape.slotLengthM());
+            // The jet's speed at the pond's base is FragmentedRise's at the load; its speed with no pond, u_a, follows from it by
+            // their eq. 5 (one load: the pond's weight is not taken again).
+            double surfaceJet = load > 0 ? FountainPond.surfaceSpeedMPerS(jetSpeed, jetGas, rt, rho, ambient, pondDepthM, pondDensity) : jetSpeed;
+            jetSpeed = FountainPond.speedMPerS(surfaceJet, main + recycled, jetGas, rt, rho, ambient, pondDepthM, shape.slotLengthM(), pondDensity);
             o.pondKgPerS = FountainPond.entrainedKgPerS(main + recycled, surfaceJet, jetSpeed);
             // The jet carries clasts whose terminal velocity is below its speed; the rest fall back.
             double carriedSize = Math.min(c.bombSizeM, 3 * c.clastDragCoefficient * (ambient / rt) * jetSpeed * jetSpeed

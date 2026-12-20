@@ -227,6 +227,31 @@ class GuidedModeTest {
         assertTrue(eruptions >= 2, "it erupted again when the recharge broke the plug: " + eruptions);
     }
 
+    /**
+     * Under a dome standing over the vent (products P16d) the conduit's exit carries its weight: a lava-dome and a Pelean request
+     * are still served there, the solver supplying the extra head.
+     */
+    @Test
+    void aDomeOverTheVentStillLetsDomeStylesBeServed() {
+        for (Style style : new Style[] {Style.LAVA_DOME, Style.PELEAN}) {
+            PlumbingRig rig = rig();
+            Plumbing p = rig.plumbing;
+            p.mode(ControlMode.GUIDED);
+            rig.world.standingLava(PlumbingDomeLoadTest.dome(60));
+            Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, style, null, Double.NaN, 6 * 3600,
+                    Plumbing.defaultSupply());
+            assertNotNull(start.conduit(), style + " is feasible under a 60 m dome: " + start.solution());
+            ConduitState c = start.conduit();
+            VentEnvironment env = p.environment(c, rig.domain);
+            assertEquals(60, env.pondDepthM(), 1e-9, "the dome stands over the vent");
+            assertEquals(style, style(p, c, (GuidedFeed) c.feed, env), "the solved feed shows " + style + " under the dome");
+            // it starts on the step after the request
+            for (int i = 0; i < 3; i++) rig.tick(60);
+            assertTrue(p.conduit("main").system.erupting);
+            assertEquals(style, EruptionClassifier.style(p.conduit("main").lastOutput), "and the vent shows it");
+        }
+    }
+
     @Test
     void extendCountsFromNow() {
         PlumbingRig rig = rig();

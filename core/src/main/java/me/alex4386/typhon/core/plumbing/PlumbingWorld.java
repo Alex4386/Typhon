@@ -49,6 +49,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Lava standing in a column (m), crust included, 0 where there is none or nobody knows: never a world read. */
     public interface StandingLava {
         double depthM(int x, int z);
+
+        /** The bulk density of the lava standing in a column (kg/m³), vesicles in; NaN where none stands or it is not known. */
+        default double densityKgPerM3(int x, int z) {
+            return Double.NaN;
+        }
     }
 
     public final HeatField heat;

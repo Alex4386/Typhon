@@ -1406,6 +1406,15 @@ public final class LavaField {
         return cell == null || cell.field != this || cell.rock >= 0 ? Double.NaN : cell.crystals;
     }
 
+    /**
+     * The bulk density of the lava standing in a molten column (kg/m³): the field's lava density with the column's vesicles taken
+     * out, NaN where none stands; reading changes nothing. What its weight on a vent under it is reckoned with (products P16d).
+     */
+    public double standingDensityKgPerM3(int x, int z) {
+        double p = porosity(x, z);
+        return p == p ? config.densityKgPerM3 * (1 - Math.clamp(p, 0, 1)) : Double.NaN;
+    }
+
     /** Vesicles in the lava of a molten column (volume fraction), NaN where none stands; reading changes nothing. */
     double porosity(int x, int z) {
         Cell cell = lava.columns.get(Keys.column(x, z));
