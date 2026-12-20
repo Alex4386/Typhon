@@ -1447,7 +1447,7 @@ wall creep     τ_r = η_wall(T_shell, ΔP) / ΔP, η = σ/(3 dε/dt), dε/dt = 
                σ = 3/2 ΔP (Hansen & Carter 1983 as Jellinek & DePaolo 2003, eqs. 19 and 21);
                the share τ_c/(τ_c + τ_r) of an excess is absorbed as inelastic growth (booked as uplift)
 rupture        P_over ≥ 2 × tensile(wall) at the nucleation point defined above → a dike nucleates there
-roof collapse  P_over ≤ −rock.roofStrength → PlumbingEvent.RoofCollapse(volume = withdrawn volume) (caldera hook)
+roof collapse  (products P21.1) no scalar test: the ring the cascade breaks is traced by Caldera; the slip is P21.2's
 death          when the pool passes lock-up its cells are un-pooled once with the mean state and the reservoir
                leaves the list; the cells cool as mush, then plutonic rock
 ```
@@ -1787,7 +1787,10 @@ Everything not derived. Material properties and published law coefficients are n
 | sheet hand-over at `sheetM ≥ 0.5` | thin sheets | numerical | majority rule, the same as `m ≥ 0.5` |
 | dike plane from σ3 of the stress field, `site.stressAzimuthRad` where σ3 is not resolved; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | σ3 comes from the S8 stress field (Anderson 1951); the site azimuth is only the fallback boundary condition; breadth and excess are closures with a physical reading (2.6) |
 | laccolith transition at R > depth | sills | physical criterion | roof bending overtakes elastic opening (Pollard & Johnson 1973, *(verify)*) |
-| `rock.roofStrength` 2e7 Pa | roof collapse | uncertain coefficient | rock-mass strength at km scale, order of magnitude; setting |
+| `rock.roofStrength` 2e7 Pa | nothing since products P21.1 | to delete | the scalar collapse test is gone: a ring the cascade breaks takes its place. The setting goes in P21.2 |
+| ring trace: as many azimuth sectors as the ring's circumference at the ground holds cell diagonals (fewer than 3: no ring) | `Caldera.Trace` (products P21.1) | numerical | a ring of cells that touch each other then puts a cell in every sector; the cell is the resolution of the cascade |
+| ring trace reach: failures up to the body's radius plus its centre's depth from the axis (a 45° cone), not below the body's lowest point | `Caldera` (products P21.1) | numerical, flag | outward reverse rings (about 73°, Roche, Druitt & Merle 2000) and the inward normal faults outside them are steeper; failures along a dike further out are not the ring's |
+| a cell is on the ring's path if its last failure was a slip that let the side toward the axis down; paths join over the 26 neighbouring cells | `Caldera.Trace` (products P21.1) | numerical, flag | a tensile crack carries no piston, and a slip that lifted the inside is inflation's; only the last slip's rake is kept, so a cell that slipped both ways counts by its last. The trace adds no strength test of its own |
 | `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
 | wall creep by the power law of wet Westerly granite (A = 2e-4 MPa^−1.9 s^−1, G = 141 kJ/mol, n = 1.9), η = σ/(3 dε/dt) at the flow stress σ = 3/2 ΔP and the roof's temperature | reservoir growth, `Plumbing.wallViscosityPaS`, `Seismicity.creepViscosityPaS` (step 5g-wall-creep; owner decision 5f item 6, 2026-12-20) | physical relation, flag | Jellinek & DePaolo 2003 eqs. 4, 19 and 21 and p. 370 (the law from Hansen & Carter 1983, measured at 546–740 °C), read in full. Flags: the granite law for every wall rock and outside 546–740 °C; the roof's temperature for the whole wall. Replaces 1e19 Pa s at 700 °C with 300 kJ/mol, which the paper does not give |
 | 0.5 × ΔT_w in the solidus, solidus clamp 700–1000 °C | `PhaseModel` | chosen fit | water lowers the solidus less than the liquidus; the clamp is the hephaestus 700 °C floor and the dry basalt solidus |

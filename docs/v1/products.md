@@ -9018,6 +9018,86 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
 - Deletes: Paper `VolcanoVentCaldera` and its handler, `erupt collapse` verb.
 - Decisions: D15, D16.
 
+#### As built, P21.1
+
+The ring comes from the cascade; the scalar collapse test is gone.
+
+- New `plumbing/Caldera`, one per reservoir, saved in the plumbing file (`calderas`).
+  - A trace starts at the failed cells next to the body (the sphere the stress field has for it).
+    It follows cells failed in shear that touch each other up to the cells right under the ground.
+  - A cell is on a path only if its last slip let the side toward the axis down: reverse slip on an
+    outward-dipping plane, normal slip on an inward-dipping one. Inflation breaks rock too, but
+    lifts the inside; without this a sill's own intrusion linked a ring.
+  - Its cells at the ground are put into azimuth sectors around the axis. A sector is linked when a
+    path reaches the ground in it.
+  - All sectors linked: a closed ring. Some: an arc (trapdoor). None: no piston, and the roof refill
+    (stoping or sagging) goes on as before.
+  - Per linked sector the ring keeps its outermost cell at the ground and where it leaves the body.
+    From those: mean radii, mean dip.
+- Plumbing marks a body's ring due when a shear failure lands in its reach, and traces it after the
+  seismic step, within the step budget (resumable). No timer, no eruption test.
+- Deleted: the `RoofCollapse` firing, `Reservoir.collapsed` and `Reservoir.withdrawnM3`. The event
+  type stays until P21.2 replaces it with `CalderaSlip`; until then nothing counts towards the
+  campaign's CALDERA goal. `rock.roofStrength` is read nowhere and goes in P21.2.
+
+Measured (`CalderaRingTest`, 10 m blocks, 40 m underground):
+
+- Body 800 m down, radius 600 m, drawn 20 MPa: a closed ring of 49 sectors, 427 m at the ground,
+  654 m where it leaves the body, dipping outward at 73° (Roche, Druitt & Merle 2000: about 73°).
+  The same body inflating: no ring.
+- Drawn down 0.5 MPa at a time, the ring links at 15 MPa. The piston force balance 4Rτc (Roche &
+  Druitt 2001 via Stix & Kobayashi 2008) gives 13.0 MPa, with H and D measured on the traced ring
+  (621 m, 1199 m).
+- A body 1200 m down: 4Rτc is more than its lithostatic pressure, and no ring links.
+- Roof aspect ratio 2 (radius 150 m, top 600 m down): steep reverse faults over the roof, normal
+  ones on the sides, none above 500 m depth; no ring.
+- In the plumbing: a 1e8 m³ body 300 m down, held at 0.9 of its lithostatic pressure, gets an arc
+  of 11 of 54 sectors in the first step, and no more over 5 hours. Where the sill's intrusion lifted
+  the inside first, no path links. The arc reads back from the save.
+- The same body 700 m down links nothing (the force balance asks more than its lithostatic
+  pressure).
+
+Deviations from the plan:
+
+1. Sector count: the plan's "16-block cell" is not the cascade's cell (4 blocks, 40 m at the
+   default scale). The count is set by the ring's radius at the ground (thresholds table).
+2. R in the 4Rτc cross-check is measured on the traced ring, not on the body's top. A sphere's
+   ring leaves it near its middle, so its top gives a piston that does not exist. With the top,
+   R = 1/6 gives 2.9 MPa, a factor 5 off.
+3. The `!erupting` gate stays on the refill branch. Without an erupting conduit, the refill gives
+   the body back its deficit each step, so an underpressure only builds while the body's own
+   conduit erupts. Removing the gate there would refill during eruptions too, and no underpressure
+   would ever build. The collapse test itself, which the gate guarded, is gone.
+4. Not built, from the plan's tests:
+   - "A ring links while a conduit is erupting": a conduit on a body stops before the body is
+     drawn down far enough (basalt is about as dense as the crust).
+   - "Withdrawal into a lateral dike alone links a ring" (Bárðarbunga): for the same reason as
+     item 3, a dike's draw is refilled the next step.
+   - Both need the refill to depend on the roof (owner question below).
+
+Owner decisions:
+
+- Plan questions, recommended answers taken:
+  - Slip model: Segall & Anderson 2021 piston equations with rate-and-state friction, not the
+    closed-form Kumagai step. Owner: pending review.
+  - Tracks: P21.1 and P21.2 (core only) go ahead in track 가; P21.3 waits for P20 in v1.
+    Owner: pending review.
+  - Friction defaults: f0 = `stress.friction`, b − a 3e-3, dc 1 mm, flagged. Owner: pending review.
+  - Fields inside the piston are not translated; the surface drops and the roof loses the same
+    volume (flagged). Owner: pending review.
+  - Coarse sprints and previews form calderas too. Owner: pending review.
+  - Ring slip fed back into the cascade (Okada85 shear) if P20 makes it cheap, else deferred.
+    Owner: pending review.
+  - Trapdoor hinge as a flagged estimate on the linked arc's friction. Owner: pending review.
+- New: the roof refill gives a deficit back at once whenever the body's conduit is not erupting.
+  Recommended: refill only through a roof the cascade broke (failed cells over the body), and keep
+  the deficit as underpressure otherwise. Then a lateral dike can draw a body down and link a ring,
+  and the gate goes. This changes every body after an eruption, so it needs the full suites.
+  Owner: pending review.
+
+Thresholds: the ring-trace rows and the `rock.roofStrength` row in `docs/ai/subsurface-design.md`
+2.12.
+
 ### P22: flank stability
 
 - Goal: a factor of safety per flank, re-tested on change.
