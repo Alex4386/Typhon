@@ -1156,6 +1156,8 @@ Memory and cost at the default site (40 m cells, 256 per section):
 - Refinement starts to matter for a large source: 1e13 m³ (radius 13 km) gives about 22 000
   sections, about 90 MB.
 
+Refinement is still deferred after products P21: no caldera test needs a source that large.
+
 ## Step 7: forecast, inspect stress layer, default intensity
 
 - **Command.**
@@ -1313,7 +1315,9 @@ back as magma of its blade. Results of step 6 are unchanged (default site 600 y,
 - **Retirement.** A flank vent record is removed when its conduit is frozen and no reservoir
   connects, the same test as the derived genesis (design 7.2). Delete Paper's kill switch
   (`VolcanoVent.killAt`, `enableKillSwitch`).
-- Caldera-floor vents wait for the products stage (they need the caldera and ring faults).
+- Caldera-floor vents wait for the products stage (they need the caldera and ring faults). Done
+  in products P21.3: a vent on the floor goes down with it, and a dike from a body under a linked
+  ring starts on the ring.
 - **Tests:**
   - a fissure with uneven widths focuses on the widest segment, then becomes a crater;
   - a dead flank vent retires;

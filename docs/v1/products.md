@@ -9408,6 +9408,57 @@ Deviations from the plan:
 
 Owner decisions: none new; the plan's questions as in P21.1. Owner: pending review.
 
+#### As built, P21.5: the stage against its plan
+
+P21 is built. Where it differs from the plan, and why (details in the substeps above):
+
+1. Onset: no ΔP_c = 4τR rule. The ring is what the S8 cascade breaks, traced by `Caldera`. 4Rτc
+   (Roche & Druitt 2001 via Stix & Kobayashi 2008) is a test cross-check: the ring links at
+   15 MPa, the formula gives 13.0 MPa.
+2. Piston, trapdoor or stoping: nothing branches on R. A closed ring drops as a piston, an arc as
+   a trapdoor, and with no ring the roof refill (stoping, downsag) goes on. A roof of aspect ratio
+   2 breaks no ring, as Roche, Druitt & Merle 2000 found for nested faults and stoping.
+3. Slip: Segall & Anderson's (2021) piston equations with rate-and-state friction, not the
+   closed-form Kumagai step (which also lacked its factor 2). Stick-slip and smooth sinking come
+   from the same equations. The Kīlauea rig, its σf fitted to the recurrence as theirs is, gives
+   their Table 1 values.
+4. b − a is 2.5e-3, not 3e-3: 3e-3 gives 3.8 MPa steps, outside their Table 1.
+5. The `!erupting` gate stays on the roof refill (P21.1, deviation 3). The collapse test it
+   guarded is gone. Until the refill depends on the roof, a lateral dike alone does not link a ring
+   (the Bárðarbunga test is not built).
+6. The fields inside the block (heat, stress, water) do not move with it. The body loses the
+   block's volume at its top cells (flagged).
+7. Budget: the plan's 1e5–3e5 writes is per block of drop, not per caldera. A 1 km ring moves
+   31 469 columns per block.
+8. The floor is booked into `deform.columns` and written by the P20 writer; no drop per column is
+   kept in the caldera record.
+9. Ring-fault vents needed code (`Plumbing.ringRoot`): a dike from the body's top never took the
+   ring. In the test rig the ring dike turns into a sill part way up.
+10. Not built:
+    - the Fabric game test of a sinking floor with a player on it (`DeformationGameTest` covers the
+      column moves);
+    - ring slip fed back into the cascade (Okada85 shear on the ring cells), deferred;
+    - a caldera layer of its own (the `ground` layer shows the floor);
+    - coarse-first heat refinement, not needed by any P21 test (leftovers list below).
+
+Owner decisions, all owner: pending review:
+
+- The plan's seven questions, recommended answers taken (listed in P21.1), with b − a 2.5e-3 in
+  place of 3e-3.
+- Smooth sinking counts toward a campaign's caldera goal by whole blocks of drop (P21.2's question,
+  built in P21.3).
+- Open, recommended answers not built:
+  - the roof refill only through a roof the cascade broke, so the gate can go (P21.1);
+  - a block pressed up by a strongly pressed body stops at zero drop until resurgence is planned
+    (P21.3).
+
+Thresholds: every row the plan lists is in `docs/ai/subsurface-design.md` 2.12: f0 =
+`stress.friction`, a, b − a, dc, σ' on the ring, the ring trace's sectors, the trapdoor hinge and
+the fields inside the block. `rock.roofStrength` is gone from the settings. `s8-design.md`: the
+caldera-floor vents are done, the footprint refinement stays deferred.
+
+Tests: `SettingsDocTest`. Docs only.
+
 ### P22: flank stability
 
 - Goal: a factor of safety per flank, re-tested on change.
@@ -10726,8 +10777,9 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
   the conduit flows and the repeat emerges from the refill. Guided starts still wait (P17, "as a
   whole").
 - **Coarse-first heat refinement** (S8 step 1, "Footprint sections"): deferred. 248 sections
-  (about 1 MB) at the default site; about 22 000 sections (about 90 MB) for a 1e13 m³ source. With
-  P21 or a large-source campaign (G10).
+  (about 1 MB) at the default site; about 22 000 sections (about 90 MB) for a 1e13 m³ source. Not
+  needed in P21: its bodies in a heat field are 1e9 m³ at most, and the Kīlauea rig (3 km³) is
+  lumped. With a large-source campaign (G10).
 - **Sprint cost** (S8 step 6): `SprintBenchmark` about 17 s against 10 s. Affects G10 previews and
   P8.
 - **Aged eruptions are dry and build nothing** (`subsurface-design.md` open points, S8 step 6):
@@ -10736,7 +10788,8 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
   is fixed in P20a; scarps are booked in P20b and written by the column moves of P20c–P20e.
 - **Per-column alteration weakness** for flank collapse (S8 step 5): P22.
 - **Steam-blast ejecta** instead of the direct apron write (S8 step 5): P5.
-- **Caldera-floor vents** (S8 step 8): P21.
+- **Caldera-floor vents** (S8 step 8): done in P21.3. A vent on the floor goes down with it; a dike
+  from a body under a linked ring starts on the ring (`Plumbing.ringRoot`).
 - **Lava underfill of caves** (S8 v0-parity rows): P19.
 - **Columnar-joint axis of frozen dikes and sills** (S8 v0-parity rows): G1.
 - **Still unbudgeted** (`subsurface-design.md`): `Groundwater.explode` (up to 46 ms) touches P5;
