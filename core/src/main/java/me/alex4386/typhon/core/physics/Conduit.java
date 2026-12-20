@@ -337,8 +337,7 @@ public final class Conduit {
         double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber))) * shape.stiffer();
         double light = (1 - c.fragmentationPorosity) * rho;
 
-        // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
-        // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
+        // Bubbles merge into slugs in fluid melt (coalescence closure); the slugs outrun slow magma (below).
         double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
         double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
         double slug = slugMPerS(shape, eta, rho);
@@ -353,7 +352,15 @@ public final class Conduit {
         // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
         double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient));
         double darcySpeed = c.permeabilityM2 / c.gasViscosityPaS * rho * g;
-        double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * Math.exp(-darcySpeed / speed);
+        // Coalesced gas rises as slugs at the slug's speed over the melt's: the share u_s / (u_s + u) of it outruns the magma
+        // and leaves it as slugs that burst at the vent (drift flux, Ishii 1977; the slug speed of ConduitPressure). It is
+        // a share of every parcel's gas: the magma keeps the rest, which is what fragments it and drives its jet (flags: the
+        // share at the coherent column's speed, as the Darcy loss; taken from all the gas the magma exsolves on the way up).
+        double separated = slug / (slug + speed) * coalesced;
+        double gasFraction = (m.waterWt() - dissolvedAtVent) / 100;
+        double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * (1 - separated) * Math.exp(-darcySpeed / speed);
+        // a bursting slug throws the magma over it: that share does not go up the jet
+        double burstShare = Math.min(1, separated * gasFraction * c.slugEjectaMassRatio);
         // Degassed lava falling back into the opening mixes into the top of the column (Greenland, Okamura & Stokes 1988, eqs.
         // 8-9, read in full): f kg of it a kg of new magma dilutes the gas the mix holds by 1 + f, so the mix reaches the
         // fragmentation porosity at a lower pressure, nearer the vent, and the jet has less gas to drive it. f is the drainback over
@@ -379,14 +386,13 @@ public final class Conduit {
                 drive = friction(c, shape, eta, rho, speed) * viscousLength;
             }
             if (!(drainbackKgPerS > 0) || !fragmented || pass >= DRAINBACK_PASSES) break;
-            double erupting = rho * area * speed * (1 - bubbleRise / (bubbleRise + speed) * coalesced);
+            double erupting = rho * area * speed * (1 - burstShare);
             double next = 1 + drainbackKgPerS / Math.max(erupting, 1e-9);
             if (Math.abs(next - dilution) <= DRAINBACK_TOLERANCE * next) break;
             dilution = next;
         }
         // a mix that no longer fragments is the dense plug they describe: no fountain, and the drained lava stays in the conduit
         if (!fragmented) dilution = 1;
-        double segregated = bubbleRise / (bubbleRise + speed) * coalesced;
         // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
         // pressure over its length; its gas is all the water exsolved, moving through the melt by drift flux
         // read only by the caller's profile, the groundwater's inflow and the water's conditions at the vent (below): a drain
@@ -399,10 +405,9 @@ public final class Conduit {
         if (profile != null) profile[0] = magmaPressure;
 
         double rising = rho * area * speed; // kg/s
-        double gasFraction = (m.waterWt() - dissolvedAtVent) / 100;
-        double slugGas = rising * segregated * gasFraction;
-        double burst = Math.min(rising * segregated, slugGas * c.slugEjectaMassRatio);
-        double main = rising * (1 - segregated);
+        double slugGas = rising * separated * gasFraction;
+        double burst = rising * burstShare;
+        double main = rising - burst;
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
         // all the drained lava is thrown again (the fixed point's last f is within its tolerance of it)
         double recycled = dilution > 1 ? drainbackKgPerS : 0;
@@ -480,8 +485,12 @@ public final class Conduit {
             o.fallHotShare = alone;
         }
 
+        // A bursting slug's gas expands from its pressure to the air's, isothermally (the clots keep it hot), and shares its
+        // work with the clots it throws. Of that work, p0 ΔV goes into pushing the air aside: the clots and the gas get only
+        // ∫(p − p0) dV = R T [ln(p/p0) − 1 + p0/p] a kilogram of gas, a closed volume's available work (exergy). The steady
+        // jet's ln(p/p0) (FragmentedRise) is a flowing gas's, whose flow work is its own.
         double slugPressure = ambient + rho * g * c.slugLengthRadii * r;
-        double burstSpeed = Math.sqrt(2 * rt / (1 + c.slugEjectaMassRatio) * Math.log(slugPressure / ambient));
+        double burstSpeed = Math.sqrt(2 * rt / (1 + c.slugEjectaMassRatio) * burstWork(slugPressure / ambient));
         o.jetSpeedMPerS = jetSpeed;
         o.burstSpeedMPerS = burstSpeed;
         o.bombSpeedMPerS = bombs + burst > 0 ? (bombs * jetSpeed + burst * burstSpeed) / (bombs + burst) : 0;
@@ -615,7 +624,7 @@ public final class Conduit {
         o.pdcKgPerS = pdc;
         o.domeCollapseKgPerS = pdc;
         o.fountainHeightM = jetSpeed * jetSpeed / (2 * g);
-        o.h2oKgPerS = slugGas + main * gasFraction;
+        o.h2oKgPerS = rising * gasFraction;
         species(o, m, erupted, ambient);
         o.magmaDensityKgPerM3 = rho;
         o.ascentSpeedMPerS = speed;
@@ -980,6 +989,17 @@ public final class Conduit {
         double share = laminar + turbulent > 0 ? laminar / (laminar + turbulent) : 1;
         boolean slot = shape.slotLengthM() > 0;
         return share * (slot ? PEAK_LAMINAR_SLOT : PEAK_LAMINAR_PIPE) + (1 - share) * (slot ? PEAK_TURBULENT_SLOT : PEAK_TURBULENT_PIPE);
+    }
+
+    /**
+     * The work a kilogram of gas at pressure ratio {@code ratio} over the air does on what it throws as it expands isothermally
+     * to the air's pressure, over R T: ln(p/p0) − 1 + p0/p, the expansion work less the work done on the air, p0 ΔV.
+     */
+    static double burstWork(double ratio) {
+        if (!(ratio > 1)) return 0;
+        // near 1 the two terms cancel: the series (x − 1)²/2 − (x − 1)³·2/3 + … keeps the precision
+        double x = ratio - 1;
+        return x < 1e-3 ? x * x / 2 - 2 * x * x * x / 3 : Math.log(ratio) - 1 + 1 / ratio;
     }
 
     /** A slug's rise speed through still melt, Fr √(g D) (m/s; {@link #gas}). */
