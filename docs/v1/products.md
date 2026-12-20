@@ -9374,6 +9374,40 @@ Owner: pending review.
 
 Thresholds: the caldera floor rows in `docs/ai/subsurface-design.md` 2.12.
 
+#### As built, P21.4
+
+The v0 caldera is gone from the hosts; a caldera only forms through the plumbing (D16).
+
+- Deleted on Paper:
+  - `VolcanoVentCaldera`, the vent's `caldera` field, and the vent's own `calderaRadius` (saved in
+    the vent's config; the core's vent report fills `calderaRadius` from the ring since P21.3).
+  - `VolcanoEruptStyle.canFormCaldera` and the caldera start in `VolcanoErupt.startExploding`.
+  - The `isForming()` gates in `VolcanoLavaFlow` and `VolcanoAutoStart`, and
+    `VolcanoManager.isInAnyCaldera` / `isInAnyFormingCaldera` (no callers).
+  - `VolcanoAutoStart`'s cone sized from the summed `CalderaSlip` volumes.
+- Deleted in core: the `erupt collapse` verb (`TyphonCommands`, `HostActions.Verb.COLLAPSE`) and its
+  row in `.github/docs/commands.md`. Paper's `PaperActions` loses its COLLAPSE case.
+- `CalderaSlip` is logged as the other events are:
+  - Paper: a line in the volcano's log under the `Caldera` class (drop, duration, ring, linked
+    share, volume, pressure step).
+  - Fabric: announced like a flank breakout or a density current (drop and ring).
+- `.github/docs/volcano/caldera.md` rewritten short: the caldera forms by itself, how it sinks, stay
+  off the floor while it erupts, where to see it.
+
+Tests: `CommandTreeTest` (tree and the generated commands table without the verb) and
+`NoRandomTest` (no `createExplosion` in product code) pass; Paper and Fabric compile with no caldera
+references left. The Fabric game tests and the vanilla-compat runs are left to the integration
+build.
+
+Deviations from the plan:
+
+1. The plan names `FabricVolcano` for the Fabric log; the events are drained in `TyphonMod`, so
+   the announcement is there.
+2. `Math.random` is still in Paper's other v0 engines (sounds, landslide, metamorphism); the
+   caldera's own uses went with its class. The rest go with their stages (P23, P28).
+
+Owner decisions: none new; the plan's questions as in P21.1. Owner: pending review.
+
 ### P22: flank stability
 
 - Goal: a factor of safety per flank, re-tested on change.
@@ -10727,7 +10761,7 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
 | `conduit.domeViscosity`, the dome split | P16 |
 | `erupt dome`, `explosion.*`, `VolcanoExplosion`, `VolcanoExplosionSettings` | P17 (deleted in P17d) |
 | drained tube roofs freezing solid | P18 |
-| `VolcanoVentCaldera`, `erupt collapse`, `rock.roofStrength`, `!erupting` gate | P21 |
+| `VolcanoVentCaldera`, `erupt collapse`, `rock.roofStrength`, `!erupting` gate | P21 (deleted in P21.2 and P21.4; the gate stays, P21.1) |
 | `VolcanoLandslide`, `erupt slide`, `slide.angle` | P23 |
 | `VolcanoSuccession`, `recovery.*` | P25 |
 | `TyphonSounds` random picks | P28 |
