@@ -80,6 +80,10 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
             return v == null ? null : Plumbing.Line.of(v.shape(), v.length(), v.angleRad());
         };
         p.campaignHost = this;
+        // where heated pore water's pressure moved, the flank search reads the ground again (products P22d)
+        p.onThermalChanged((x0, z0, x1, z1) -> {
+            if (world.products.flank() != null) world.products.flank().waterChanged(x0, z0, x1, z1);
+        });
         return p;
     }
 

@@ -197,9 +197,17 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         this.ceilingY = ceilingY;
     }
 
-    /** Is told the key of every section whose clock moved (stepped, caught up, or its time given up): the magma looks at those only. */
+    /** The Y above the highest block the world can hold, or {@link HostWorld#UNKNOWN}. */
+    public int ceilingY() {
+        return ceilingY.getAsInt();
+    }
+
+    /**
+     * Is told the key of every section whose clock moved (stepped, caught up, or its time given up): the magma looks at
+     * those only, and the thermal pressurisation of the pore water. Listeners add up.
+     */
     public void onStepped(java.util.function.LongConsumer listener) {
-        this.steppedListener = listener;
+        this.steppedListener = steppedListener == null ? listener : steppedListener.andThen(listener);
     }
 
     private java.util.function.LongConsumer steppedListener;

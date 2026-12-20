@@ -111,6 +111,67 @@ public final class Iapws97 {
         write(pPa, tK, pi, tau, g, gp, gt, gtt, out);
     }
 
+    /** Indices of what {@link #expansivity} writes. */
+    public static final int ALPHA = 0, KAPPA = 1, DENSITY = 2;
+
+    /**
+     * The isobaric cubic expansion coefficient α_v = (1/v)(∂v/∂T)_p (1/K), the isothermal compressibility
+     * κ_T = −(1/v)(∂v/∂p)_T (1/Pa) and the density (kg/m³) of water at p and T, into {@code out} ({@link #ALPHA},
+     * {@link #KAPPA}, {@link #DENSITY}): what thermal pressurisation needs (Rice 2006, λ_f and β_f).
+     *
+     * <p>From the same Gibbs energy as the other properties: v = RT γ_π / p* gives α_v = (1 − τ γ_πτ / γ_π) / T and
+     * κ_T = −γ_ππ / (γ_π p*), in both regions (p* 16.53 MPa in region 1, 1 MPa in region 2). The release's Table 3 lists
+     * v, u, s, h, c_p, c_v and w; these two are derived here from its γ the same way (flag: not a tabulated relation).
+     * Liquid (region 1) below the saturation temperature of p, vapour (region 2) above it. At and above
+     * {@link #MAX_PRESSURE_PA} and 623.15 K lies region 3 (and beyond the critical point the dense fluid), not
+     * implemented: there region 1 is taken at 623.15 K, so the properties go on from the liquid's without a jump
+     * (flagged: the dense fluid's expansivity and compressibility grow towards the critical point and are understated).
+     */
+    public static void expansivity(double pPa, double tK, double[] out) {
+        double[][] scratch = SCRATCH.get();
+        double g1, gpp, gpt, pStar, tau;
+        boolean dense = pPa >= MAX_PRESSURE_PA;
+        boolean liquid = dense || tK <= 623.15 && tK < saturationTemperatureK(pPa);
+        if (dense) tK = Math.min(tK, 623.15);
+        if (liquid) {
+            double pi = pPa / 16.53e6;
+            tau = 1386 / tK;
+            double a = 7.1 - pi, b = tau - 1.222;
+            double[] ap = powers(a, A1, scratch[0]), bp = powers(b, B1, scratch[1]);
+            g1 = 0;
+            gpp = 0;
+            gpt = 0;
+            for (int i = 0; i < N1.length; i++) {
+                int ii = I1[i], jj = J1[i];
+                if (ii == 0) continue;
+                double n = N1[i], bj = bp[jj - B1[0]];
+                g1 -= n * ii * ap[ii - 1 - A1[0]] * bj;
+                if (ii != 1) gpp += n * ii * (ii - 1) * ap[ii - 2 - A1[0]] * bj;
+                if (jj != 0) gpt -= n * ii * ap[ii - 1 - A1[0]] * jj * bp[jj - 1 - B1[0]];
+            }
+            pStar = 16.53e6;
+        } else {
+            double pi = pPa / 1e6;
+            tau = 540 / tK;
+            double b = tau - 0.5;
+            double[] pp = powers(pi, PR, scratch[3]), bp = powers(b, BR, scratch[4]);
+            g1 = 1 / pi;
+            gpp = -1 / (pi * pi);
+            gpt = 0;
+            for (int i = 0; i < NR.length; i++) {
+                int ii = IR[i], jj = JR[i];
+                double n = NR[i], bj = bp[jj - BR[0]];
+                g1 += n * ii * pp[ii - 1 - PR[0]] * bj;
+                if (ii != 1) gpp += n * ii * (ii - 1) * pp[ii - 2 - PR[0]] * bj;
+                if (jj != 0) gpt += n * ii * pp[ii - 1 - PR[0]] * jj * bp[jj - 1 - BR[0]];
+            }
+            pStar = 1e6;
+        }
+        out[ALPHA] = (1 - tau * gpt / g1) / tK;
+        out[KAPPA] = -gpp / (g1 * pStar);
+        out[DENSITY] = pStar / (R * tK * g1);
+    }
+
     /** The properties from γ and its derivatives (the release's Tables 3 and 12). */
     private static void write(double pPa, double tK, double pi, double tau, double g, double gp, double gt, double gtt, double[] out) {
         double rt = R * tK;
@@ -126,7 +187,7 @@ public final class Iapws97 {
      * and, for the derivatives, n − 1 and n − 2 where they are taken. Each power is worked out once per call, by {@link #pow},
      * so the sums are the same to the bit as with a power per term.
      */
-    private static final int[] A1 = exponents(I1, 1), B1 = exponents(J1, 2), T0 = exponents(J0, 2), PR = exponents(IR, 1), BR = exponents(JR, 2);
+    private static final int[] A1 = exponents(I1, 2), B1 = exponents(J1, 2), T0 = exponents(J0, 2), PR = exponents(IR, 2), BR = exponents(JR, 2);
 
     private static int[] exponents(int[] table, int derivatives) {
         java.util.TreeSet<Integer> used = new java.util.TreeSet<>();

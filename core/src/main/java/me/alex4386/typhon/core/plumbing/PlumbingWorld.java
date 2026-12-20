@@ -189,6 +189,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         // the heat field names the sections it stepped: the magma there is looked at, and no other
         heat.onStepped(key -> {
             if (cells.sections.containsKey(key)) cells.due.add(key);
+            // and the pore water's thermal pressurisation reads its temperature (products P22d)
+            for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).heatStepped(key);
         });
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
@@ -222,6 +224,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             int x = me.alex4386.typhon.core.platform.Keys.columnX(column), z = me.alex4386.typhon.core.platform.Keys.columnZ(column);
             for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).weakened(x, z);
         });
+        // a failed cell opens fractures: the permeability the thermal pressurisation reads there changes (products P22d)
+        stress.listen((x, y, z) -> {
+            for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).porousChanged(x, z);
+        });
         // what the ground gives way to is booked where it happens, as a point source at its depth
         cells.displaced = (x, y, z, v) -> {
             if (!bookDisplaced) return;
@@ -241,6 +247,14 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     public void bottomY(IntSupplier bottomY) {
         this.bottomY = bottomY;
+    }
+
+    /** Where the thermal pressurisation of the pore water solves (products P22d); null: it does not run. */
+    java.util.concurrent.Executor workers;
+
+    /** Sets where the off-thread solvers of the volcanoes run ({@code WorkerPool.shared()}). */
+    public void workers(java.util.concurrent.Executor workers) {
+        this.workers = workers;
     }
 
     public void standingLava(StandingLava lava) {
@@ -574,6 +588,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             finder.heirs.clear();
         }
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt, budget);
+        // the pore water's thermal pressurisation: a pass goes on, or starts where the heat stepped (products P22d)
+        for (int i = 0; i < volcanoes.size() && !budget.spent(); i++) volcanoes.get(i).stepThermal(clockS, budget);
         // the ground the failures and bodies of this step moved, within what is left of the budget (or the next steps')
         deformation.drain(budget);
         // the block columns under the cells it changed: what each owes now, and the moves owed queued

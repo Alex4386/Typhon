@@ -2735,7 +2735,7 @@ public final class Plumbing {
                 double lith = r.crustDensityKgPerM3 * Magma.GRAVITY * (ground - el), pore = 0;
                 if (el < table) {
                     int y = (int) Math.floor(domain.scale.yAtElevation(el));
-                    pore = PorePressure.pressurePa(el, table, ground, world.heat.temperatureC(bx, y, bz));
+                    pore = PorePressure.pressurePa(el, table, ground, world.heat.temperatureC(bx, y, bz), thermalExcessPa(bx, el, bz));
                 }
                 sum += lith - pore;
                 count++;
@@ -2934,7 +2934,8 @@ public final class Plumbing {
                 double table = world.water.headM(bx, bz);
                 if (!(elevation < table)) return 0;
                 int y = (int) Math.floor(domain.scale.yAtElevation(elevation));
-                return PorePressure.pressurePa(elevation, table, surfaceM(bx, bz, domain), world.heat.temperatureC(bx, y, bz));
+                return PorePressure.pressurePa(elevation, table, surfaceM(bx, bz, domain), world.heat.temperatureC(bx, y, bz),
+                        thermalExcessPa(bx, elevation, bz));
             });
         }
         return seismicity = s;
@@ -3005,6 +3006,128 @@ public final class Plumbing {
     /** Acid altered the rock of a column: its cells are tested again with the weaker rock. */
     void weakened(int x, int z) {
         if (seismicity != null) seismicity.weakened(x, z);
+        porousChanged(x, z);
+    }
+
+    // ---- the pore water's thermal pressurisation (products P22d) ----
+
+    /** The excess pore pressure of heated pore water under the volcano; null until the first step that can make it. */
+    private me.alex4386.typhon.core.water.ThermalPressure thermal;
+    /** Told of the block columns whose excess moved: the flank search reads them again. */
+    private me.alex4386.typhon.core.water.ThermalPressure.Listener thermalListener;
+
+    /** The volcano's thermal pressurisation, or null while it has none. */
+    public me.alex4386.typhon.core.water.ThermalPressure thermal() {
+        return thermal;
+    }
+
+    /** Who is told of the block columns whose excess pore pressure moved (besides the stress test). */
+    public void onThermalChanged(me.alex4386.typhon.core.water.ThermalPressure.Listener listener) {
+        this.thermalListener = listener;
+    }
+
+    /** The excess pore pressure at a block column and elevation (Pa); 0 where none is kept. */
+    public double thermalExcessPa(int x, double elevationM, int z) {
+        return thermal == null ? 0 : thermal.excessPa(x, elevationM, z);
+    }
+
+    void heatStepped(long sectionKey) {
+        if (thermal != null) thermal.sectionStepped(sectionKey);
+    }
+
+    /** The rock of a cell column changed its pores (alteration, a failure's fractures): its permeability is read again. */
+    void porousChanged(int x, int z) {
+        if (thermal == null) return;
+        int c = me.alex4386.typhon.core.water.ThermalPressure.CELL, x0 = Math.floorDiv(x, c) * c, z0 = Math.floorDiv(z, c) * c;
+        thermal.groundChanged(x0, z0, x0 + c - 1, z0 + c - 1);
+    }
+
+    /**
+     * Goes on with the thermal pressurisation within the budget: made on the first step with a scale domain, the
+     * groundwater and a place to solve, over the stress field's inner patch (16-block columns, the heat field's
+     * sections from the bottom of the world to its ceiling).
+     */
+    void stepThermal(double clockS, StepBudget work) {
+        if (thermal == null) {
+            ScaleDomain domain = domainOf.get();
+            if (domain == null || world.water == null || world.workers == null || !(mu > 0)) return;
+            int half = STRESS_PATCH_CELLS / 2, cell = me.alex4386.typhon.core.water.ThermalPressure.CELL;
+            int x0 = ((site.x >> 4) - half) * cell, z0 = ((site.z >> 4) - half) * cell;
+            int ceiling = world.heat.ceilingY();
+            // a world that does not say its ceiling: sixteen sections over the vent (flagged)
+            int sy1 = ceiling != me.alex4386.typhon.core.platform.HostWorld.UNKNOWN ? (ceiling - 1) >> 4 : (ventY >> 4) + 16;
+            int sy0 = world.bottomY() >> 4;
+            if (sy1 < sy0) return;
+            thermal = new me.alex4386.typhon.core.water.ThermalPressure(domain.scale, x0, z0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, sy0, sy1, mu, nu,
+                    domain::hydrothermalSpeed, new ThermalWorld(domain), world.workers);
+            thermal.listen((ax0, az0, ax1, az1) -> {
+                // the stress test reads the pore pressure of the columns again, and so does the flank search
+                for (int x = ax0; x <= ax1; x += 256) {
+                    for (int z = az0; z <= az1; z += 256) poreChanged(Seismicity.patchOf(x, z));
+                }
+                poreChanged(Seismicity.patchOf(ax1, az1));
+                if (thermalListener != null) thermalListener.changed(ax0, az0, ax1, az1);
+            });
+        }
+        thermal.step(clockS, work);
+    }
+
+    /** What the thermal pressurisation reads of the world: the heat field, the groundwater, the ground and the rock. */
+    private final class ThermalWorld implements me.alex4386.typhon.core.water.ThermalPressure.World {
+        private final ScaleDomain domain;
+        private double[] temperatures = new double[0];
+
+        ThermalWorld(ScaleDomain domain) {
+            this.domain = domain;
+        }
+
+        @Override
+        public double sectionMeanC(long sectionKey) {
+            me.alex4386.typhon.core.heat.HeatSection sec = world.heat.heldSection(sectionKey);
+            if (sec == null) return Double.NaN;
+            me.alex4386.typhon.core.field.CellGrid grid = sec.domain.grid;
+            int n = grid.cellsPerSection();
+            if (temperatures.length < n) temperatures = new double[n];
+            world.heat.temperatures(sec, temperatures);
+            // weighted by the cells' heights: a block layer is a layer of cells
+            int y0 = me.alex4386.typhon.core.platform.Keys.sectionY(sectionKey) << 4;
+            double sum = 0, weight = 0;
+            for (int l = 0; l < 16; l++) {
+                double dy = grid.dyM(y0 + l), layer = 0;
+                for (int i = l * grid.layer, end = i + grid.layer; i < end; i++) layer += temperatures[i];
+                sum += layer * dy;
+                weight += grid.layer * dy;
+            }
+            return weight > 0 ? sum / weight : Double.NaN;
+        }
+
+        @Override
+        public double backgroundC(int x, int y, int z) {
+            return world.heat.backgroundC(x, y, z);
+        }
+
+        @Override
+        public double tableM(int x, int z) {
+            return world.water.headM(x, z);
+        }
+
+        @Override
+        public double groundM(int x, int z) {
+            return world.surfaceM(domain, x, z);
+        }
+
+        @Override
+        public double permeabilityM2(int x, int z, double depthM) {
+            double speed = domain.hydrothermalSpeed();
+            if (!(speed > 0)) return 0;
+            return world.water.conductivity(x, z, depthM) / speed / me.alex4386.typhon.core.field.RockTable.CONDUCTIVITY_PER_PERMEABILITY;
+        }
+
+        @Override
+        public me.alex4386.typhon.core.platform.BlockKind kind(int x, int y, int z) {
+            me.alex4386.typhon.core.platform.BlockKind k = world.heat.material(x, y, z);
+            return k != null ? k : site.crust.kindAt(domain.scale.elevationM(y + 0.5));
+        }
     }
 
     /**

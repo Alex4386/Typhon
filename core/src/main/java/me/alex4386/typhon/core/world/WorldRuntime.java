@@ -231,6 +231,8 @@ public final class WorldRuntime implements AutoCloseable {
         this.plumbing = new PlumbingWorld(heat, this::domainAt, domains, surface, water, gas, service, store);
         plumbing.bottomY(this::sourceY);
         plumbing.terrain(terrain);
+        // the pore water's thermal pressurisation solves off the world's thread (products P22d)
+        plumbing.workers(me.alex4386.typhon.core.job.WorkerPool.shared());
         plumbing.atmosphere(atmosphere);
         // a vent's own column is not one the surface model samples: asked for here, read by a later serve (products P14c)
         plumbing.standingWater(new PlumbingWorld.StandingWater() {
@@ -1326,6 +1328,7 @@ public final class WorldRuntime implements AutoCloseable {
     private final class FlankGround implements me.alex4386.typhon.core.products.flank.FlankInputs.Ground {
         me.alex4386.typhon.core.settings.GeoScale scale;
         me.alex4386.typhon.core.field.CrustColumn crust;
+        WorldVolcano volcano;
 
         private int y(double elevationM) {
             return (int) Math.floor(scale.yAtElevation(elevationM));
@@ -1366,6 +1369,11 @@ public final class WorldRuntime implements AutoCloseable {
         public double temperatureC(int x, double elevationM, int z) {
             return heat.temperatureC(x, y(elevationM), z);
         }
+
+        @Override
+        public double excessPa(int x, double elevationM, int z) {
+            return volcano == null ? 0 : volcano.plumbing.thermalExcessPa(x, elevationM, z);
+        }
     }
 
     /** A column's ground for the flank search, levels {@code from} to {@code to} of its profile ({@link me.alex4386.typhon.core.products.flank.FlankInputs}). */
@@ -1375,6 +1383,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (v == null) return;
         flankGround.scale = v.scale();
         flankGround.crust = v.plumbing.site().crust;
+        flankGround.volcano = v;
         flankReader.column(flankGround, x, z, groundM, reliefM, v.settings.get(Settings.STRESS_RESIDUAL_FRICTION), from, to, out);
     }
 

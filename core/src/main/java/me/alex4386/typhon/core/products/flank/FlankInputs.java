@@ -33,7 +33,8 @@ import java.util.List;
  * <li>Water: the water table is the piezometric surface, no higher than the ground (water standing over the ground
  * loads the rock as much as its pores, as {@link PorePressure} takes it). Where the ground boils the liquid is at
  * the saturation pressure of its temperature; what that adds over the hydrostatic pressure is the level's extra pore
- * pressure.</li>
+ * pressure. The excess pressure of heated pore water (thermal pressurisation, P22d) is added to the hydrostatic one
+ * first, and boiling sets a floor under the sum ({@link PorePressure}).</li>
  * </ul>
  * One unit weight per column: that of the top level's rock (flagged; Bishop takes one γ per column).
  */
@@ -57,6 +58,11 @@ public final class FlankInputs {
 
         /** Temperature of the rock at a point (°C). */
         double temperatureC(int x, double elevationM, int z);
+
+        /** Excess pore pressure of heated pore water at a point (Pa; {@code water.ThermalPressure}, products P22d). */
+        default double excessPa(int x, double elevationM, int z) {
+            return 0;
+        }
     }
 
     /** tan 28° / tan 40°: what full alteration leaves of tan φ (Reid et al. 2001's highly altered over fresh rock). */
@@ -162,7 +168,7 @@ public final class FlankInputs {
             double extra = 0;
             if (e < table) {
                 double t = ground.temperatureC(x, e, z);
-                extra = Math.max(0, PorePressure.pressurePa(e, table, groundM, t) - PorePressure.pressurePa(e, table, groundM, Double.NaN));
+                extra = Math.max(0, PorePressure.pressurePa(e, table, groundM, t, ground.excessPa(x, e, z)) - PorePressure.pressurePa(e, table, groundM, Double.NaN));
             }
             out.cohesion[k] = (float) c;
             out.tanPhi[k] = (float) tan;

@@ -44,7 +44,19 @@ public final class PorePressure {
      * @param groundM elevation of the ground at the column (m)
      */
     public static double pressurePa(double elevationM, double tableM, double groundM, double temperatureC) {
-        double p = pressurePa(elevationM, tableM, temperatureC);
+        return pressurePa(elevationM, tableM, groundM, temperatureC, 0);
+    }
+
+    /**
+     * The same with an excess pressure over the hydrostatic one ({@code excessPa}, the thermal pressurisation of
+     * {@code water.ThermalPressure}): the liquid is at the hydrostatic pressure plus the excess, and where the ground
+     * boils at no less than the saturation pressure of its temperature; liquid pressed above that no longer boils.
+     */
+    public static double pressurePa(double elevationM, double tableM, double groundM, double temperatureC, double excessPa) {
+        if (!(elevationM < tableM)) return 0;
+        double p = WATER_DENSITY * GRAVITY * (tableM - elevationM) + excessPa;
+        if (temperatureC >= WaterSaturation.boilingPointC(tableM - elevationM, tableM))
+            p = Math.max(p, WaterSaturation.saturationPressurePa(temperatureC) - WaterSaturation.atmosphericPressurePa(tableM));
         if (tableM > groundM) p -= WATER_DENSITY * GRAVITY * (tableM - groundM);
         return Math.max(0, p);
     }
