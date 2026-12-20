@@ -9296,6 +9296,84 @@ Owner decisions:
 - New: should smooth sinking count toward a campaign's caldera goal? Recommended: yes, once P21.3
   writes the floor, by a whole block of drop. Owner: pending review.
 
+#### As built, P21.3
+
+The block's drop is written to blocks through the P20 writer.
+
+- `Deformation.caldera` books a drop over the ring as it is now (`Caldera.Floor`):
+  - The outline is the ring at the ground, per sector, taken between sector centres by azimuth. An
+    unlinked sector has the mean radius.
+  - A closed ring drops rigidly: share 1 inside, 0 outside.
+  - An arc tilts toward the arc: share 1 + s / R̄, from 2 on the arc's side to 0 at the hinge. Its
+    mean over the block is the block's drop.
+  - The cells take the share at their centres. The columns near the ring book the rest as a step,
+    as a fault trace does, so the ring is a scarp and not the cells' 16-block blur.
+- `Plumbing.piston` books the drop once it is a quarter block from what was booked
+  (`Caldera.bookedM`, saved). The writer then writes whole blocks; players, builds and entities move
+  with their column as in P20d.
+- The cells the block presses out of the body no longer book a Mogi source: the floor is that
+  movement. A save and a load catch up through the same layers (`deform.columns`, `deform.written`).
+- Vents: a column move takes a vent on that column with it, in the volcano record, the plumbing and
+  the conduit. The conduit keeps its base, so its length and head follow. Campaigns and forecasts
+  read the moved vent.
+- Ring-fault vents: the plan's test showed that a dike left from the body's top, inside the ring, and
+  never took the ring. So `Plumbing.ringRoot` now starts a dike from a body under a linked ring at
+  the ring's root, in the linked sector whose failed plane the magma opens by the most (Delaney et
+  al. 1986, the rule a tip already uses). The dike then walks the stress field as any other.
+- Inspect: the `ground` line adds, on a caldera floor, the drop booked at the column, the block's
+  drop and the ring's linked sectors (four new slots at the end of the wire). The vent report fills
+  `calderaRadius` and `caldera`.
+- Smooth sinking counts toward a campaign's caldera goal by whole blocks of drop (P21.2's owner
+  question, recommended answer).
+
+Measured (`CalderaFloorTest`, 10 m blocks):
+
+- A ring of 1000 ± 60 m dropped 14.6 m in five steps: every column's field is the drop's share
+  within 1e-6 m. Written, 31 469 columns move one block each, every one within half a block of what
+  it wants. The ring's area is 31 400 columns.
+- A save with the floor half booked and the quads half scanned, then a load: the same blocks owed
+  per column as a run straight through.
+- A trapdoor of 600 m, 5 m mean drop: 9.6 m on the arc's side, 5.0 m at the axis, 0.4 m at the
+  hinge's side; mean 5.0 m.
+- In the plumbing (P21.2's arc over a sill 300 m down): 13.7 m dropped, 13.4 m booked; the ground at
+  the axis down by the booked drop; 1.5 km away, nothing.
+- In a world (`RuntimeRig`): a 2.5-block drop round the main vent is written as two blocks in six
+  ticks. The main vent and a vent inside go down two blocks; one outside stays.
+- A dike from that sill at 1.3 times its rupture limit starts 315 m from the axis, where the ring
+  leaves the body (318 m), and not over the body's top.
+
+Deviations from the plan:
+
+1. The floor is booked into `deform.columns` and the per-column step, not kept as a separate drop
+   per column in the caldera record. The writer's own whole-block rule and residual then serve it.
+2. The volume at the ground is the outline's area times the drop, not the volume pressed out of the
+   body: an outward ring is narrower at the ground (thresholds table).
+3. Ring-fault vents needed code (above). In the test rig the dike does not reach the ground: part way up
+   the ring the stress over the shallow, strongly pressed sill turns it into a sill. Whether a ring
+   dike reaches the ground is left to the stress field; the plan's test "reaches the surface on the
+   ring" is built as "starts on the ring".
+4. Not built:
+   - The Fabric game test (a scaled caldera sinking with a player on it). The floor is written by
+     the P20 column moves, which `DeformationGameTest` covers in both runs.
+   - Ring slip fed back into the cascade (Okada85 shear on the ring cells), the optional item.
+     P20's surface rectangles are for patches near the ground; the ring's cells would need a source
+     per cell per event. Deferred.
+   - A layer of its own for the caldera: the `ground` layer shows it instead.
+
+Found on the way (P21.2, not changed here):
+
+- A body pressed far over its lithostatic pressure (a sill 300 m down at 30-40 MPa over) makes the
+  block rise and fall within each step, and each rise is a `CalderaSlip` with negative slip. Owner
+  question: should the piston stop at the drop it started from (the block cannot rise above the
+  ground it broke from), or should a rising block be resurgence in its own right? Recommended: stop
+  it at zero drop until resurgence is planned. Owner: pending review.
+- `WorldRuntimeTest.aRescaleFreezesTheLavaAndStartsANewField` fails on v1 before this step too.
+
+Owner decisions: the plan's questions as in P21.1. New, from this step: the piston question above.
+Owner: pending review.
+
+Thresholds: the caldera floor rows in `docs/ai/subsurface-design.md` 2.12.
+
 ### P22: flank stability
 
 - Goal: a factor of safety per flank, re-tested on change.

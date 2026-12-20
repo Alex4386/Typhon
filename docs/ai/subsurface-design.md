@@ -1446,8 +1446,10 @@ outgassing     exsolved gas leaves through the roof with e-folding time 2R / v_S
 wall creep     τ_r = η_wall(T_shell, ΔP) / ΔP, η = σ/(3 dε/dt), dε/dt = A exp(−G/RT) σ^n of wet Westerly granite at
                σ = 3/2 ΔP (Hansen & Carter 1983 as Jellinek & DePaolo 2003, eqs. 19 and 21);
                the share τ_c/(τ_c + τ_r) of an excess is absorbed as inelastic growth (booked as uplift)
-rupture        P_over ≥ 2 × tensile(wall) at the nucleation point defined above → a dike nucleates there
-roof collapse  (products P21.1) no scalar test: the ring the cascade breaks is traced by Caldera; the slip is P21.2's
+rupture        P_over ≥ 2 × tensile(wall) at the nucleation point defined above → a dike nucleates there;
+               under a linked ring it starts on the ring plane the magma opens most (products P21.3)
+roof collapse  (products P21.1) no scalar test: the ring the cascade breaks is traced by Caldera; the slip is P21.2's,
+               the floor written to blocks P21.3's
 death          when the pool passes lock-up its cells are un-pooled once with the mean state and the reservoir
                leaves the list; the cells cool as mush, then plutonic rock
 ```
@@ -1808,7 +1810,14 @@ Everything not derived. Material properties and published law coefficients are n
 | an arc (trapdoor): friction on the linked share of the ring only, the hinge holds nothing; the lumped drop is the block's mean | `Caldera.advance` (products P21.2) | estimate, flag | no sourced hinge model (Lipman 1997 and Acocella 2007 are closed) |
 | the fields inside the block (heat, stress, water) do not move with it; the body loses the block's volume at its top cells | `Plumbing.press` (products P21.2) | simplification, flag | shifting fields by fractions of a 40 m underground block costs much and changes little |
 | a body held at a pressure keeps its block still | `Plumbing.piston` (products P21.2) | consequence of the hold | the hold fixes the pressure that a drop would raise, which is what stops a falling block |
-| the block's drop does not raise the vent's head (eq. 2's ρ g u) | `Plumbing` (products P21.2) | follows from the conduit | the conduit's own head carries it; the caldera floor is not written yet (P21.3) |
+| the block's drop raises the vent's head (eq. 2's ρ g u) only through the conduit | `Plumbing` (products P21.2, P21.3) | follows from the conduit | a vent on the floor goes down with it by whole blocks as the writer moves its column (P21.3); the conduit keeps its base, so its head follows |
+| caldera floor: the ground over the block drops by the block's drop, rigid, over the ring's outline at the ground (per sector, taken between sector centres by azimuth; an unlinked sector at the mean radius); nothing outside | `Deformation.caldera`, `Caldera.Floor` (products P21.3) | geometric closure, flag | Segall & Anderson's cylinder. The volume at the ground (outline area × drop) is not the volume pressed out of the body (πR² at the root × drop): an outward ring is narrower at the ground, and the gap is the ring's |
+| trapdoor floor: share 1 + s / R̄ toward the arc's direction, clamped to 0..2 (mean 1); the hinge a straight line at R̄ on the far side | `Caldera.Floor` (products P21.3) | estimate, flag | as the arc's balance above; no sourced hinge model |
+| the floor is booked once the block is a quarter of a surface block from what was booked | `Plumbing.FLOOR_LAG_BLOCKS` (products P21.3) | cost limit, flag | each booking goes over the whole ring; the stick phase creeps by fractions of a millimetre. A Kīlauea step (3.6 m at 10 m a block) is booked at once |
+| the cells the block presses out of the body book no Mogi source | `Plumbing.piston` (products P21.3) | follows from the floor | the floor is that volume's movement at the ground; booking both counted it twice |
+| caldera floor cost: 60 ns a cell, 10 ns a column passed by, 400 ns a column near the ring | `Deformation.FLOOR_*_NS` (products P21.3) | estimate, flag | not measured; charged per row like the other sources |
+| smooth sinking counts toward a campaign's caldera goal by whole blocks of drop (πR² at the root × drop) | `Caldera.quietDrop` (products P21.3) | owner question of P21.2, recommended answer | events count by their volume as before |
+| a dike leaving a body under a linked ring starts at the ring's root, in the linked sector whose failed plane the magma opens by the most; the failed cell looked for at the root's radius and sector centre, then in the 8 cells round it at that level | `Plumbing.ringRoot` (products P21.3) | physical rule (Delaney et al. 1986), search flag | a failed plane has no tensile strength. The ring keeps the root's radius per sector, not its cell |
 | `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
 | wall creep by the power law of wet Westerly granite (A = 2e-4 MPa^−1.9 s^−1, G = 141 kJ/mol, n = 1.9), η = σ/(3 dε/dt) at the flow stress σ = 3/2 ΔP and the roof's temperature | reservoir growth, `Plumbing.wallViscosityPaS`, `Seismicity.creepViscosityPaS` (step 5g-wall-creep; owner decision 5f item 6, 2026-12-20) | physical relation, flag | Jellinek & DePaolo 2003 eqs. 4, 19 and 21 and p. 370 (the law from Hansen & Carter 1983, measured at 546–740 °C), read in full. Flags: the granite law for every wall rock and outside 546–740 °C; the roof's temperature for the whole wall. Replaces 1e19 Pa s at 700 °C with 300 kJ/mol, which the paper does not give |
 | 0.5 × ΔT_w in the solidus, solidus clamp 700–1000 °C | `PhaseModel` | chosen fit | water lowers the solidus less than the liquidus; the clamp is the hephaestus 700 °C floor and the dry basalt solidus |
