@@ -8024,6 +8024,33 @@ P16c as built (2026-12-20): yield strength of crystal-rich lava; domes checked.
     (Heymann: smaller crystals, larger τ*; no crystal size is tracked), or Castruccio et al. 2010
     (requested in REQUESTS.md).
 
+P16d as built (2026-12-20): the dome's weight loads the conduit.
+
+- Owner question 4, recommended answer taken (owner: pending review): every vent. A dome, a pond or
+  a lava lake over a vent weighs on its conduit alike.
+- Law: Huppert et al. 1982 sec. 5d (read in full). The conduit flows against ambient + ρ g h, so
+  the driving pressure falls by ρ g h. The rate falls linearly with the dome's height and stops at
+  hydrostatic balance (their eq. 5.8, Q = K (h_f − h)). Physics ends the dome, not a timer.
+- The pile loads the vent only, not the crust over the chamber (flagged).
+- ρ is the standing lava's own: the field's 2600 kg/m³ less its vesicles, which P16b carries
+  (`LavaField.standingDensityKgPerM3`). A fissure takes the mean over its slots' columns by depth.
+  Without a lava field it is the magma's density, as Huppert's eq. 5.7.
+- A fountain meets the same load once. The jet leaves the conduit at the pond's base, at the
+  pond's pressure. Its speed with no pond, which `FountainPond` starts from, is worked back by WPH
+  eq. 5 (`FountainPond.surfaceSpeedMPerS`). Under a pond the fragmentation level sits nearer the
+  vent, so a fountain's drive falls by more than ρ g h.
+- Guided mode: the solver sees the dome in the surroundings and supplies the extra head. Lava-dome
+  and Pelean starts under a 60 m dome are served (`GuidedModeTest`).
+- Tests: `ConduitTest` (rate linear in h, nothing past h_f; unknown density; a fountain under a
+  light and a heavy pond), `PlumbingDomeLoadTest` (Soufrière's 3.2 MPa: 2.6 m³/s with no dome,
+  falling linearly to 0.2 m³/s at 120 m, stopping between 129 and 131 m; a fissure's density),
+  `FountainPondTest` (eq. 5 both ways), `GuidedModeTest`.
+- Failures this step adds (each passes on P16c; none changed, each waits on the owner):
+  - `FountainPondTest.aConduitsFountainIsLowerUnderAPond` and
+    `VentPondTest.aFissuresSlotsEachMeetTheLavaOverTheirOwnColumns` ask that a pond leaves the
+    conduit's flow as it was. With the load it is 3.6 % and 0.7 % less (5 m and 2 m of pond).
+    WPH take the flow as given; the answer to owner question 4 makes the pond load it.
+
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 
 - Goal: one plug-failure explosion model for domes and summit explosions.
