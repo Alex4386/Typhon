@@ -542,10 +542,36 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         return deposits.at(x, floorY, z);
     }
 
-    /** A frozen cell's rock is in the world as {@code kind}: the column's ledger entry is what it left. */
+    /** A frozen cell's rock is in the world as {@code kind}: the column's ledger entry is what it left, a drained tube's void included. */
     private void deposit(Cell cell, BlockKind kind) {
+        double voidM = LavaField.voidM(cell);
+        int lo = cell.voidLo < 0 ? me.alex4386.typhon.core.deposit.DepositGround.NO_Y : cell.base + cell.voidLo;
+        int hi = cell.voidLo < 0 ? me.alex4386.typhon.core.deposit.DepositGround.NO_Y : cell.base + cell.voidHi;
         deposits.lavaFroze(cell.x, cell.z, cell.base, cell.rock, cell.residual, cell.veneer, cell.field.scale.metresPerBlock(), cell.frozenC,
-                cell.slabM, cell.frozenAt, cell.age, cell.silica, kind, cell.water > cell.rock);
+                cell.slabM, cell.frozenAt, cell.age, cell.silica, kind, cell.water > cell.rock, lo, hi, voidM, voidM > 0 ? cell.crust : 0);
+    }
+
+    /**
+     * The lava tube at a column (products P18c) into {@code out}: the height of its void and the thickness of its roof
+     * (m). True where there is one: molten lava under a roof with headspace, a drained tube whose rock waits to be
+     * written, or a void the ledger keeps at the column's cached floor. Reads nothing from the world.
+     */
+    public boolean tube(int x, int z, double[] out) {
+        for (Cell c = columns.get(Keys.column(x, z)); c != null; c = c.below) {
+            double voidM = LavaField.voidM(c);
+            if (!(voidM > 0)) continue;
+            out[0] = voidM;
+            out[1] = c.crust;
+            return true;
+        }
+        if (!reads.cached(x, z)) return false;
+        int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+        if (floor == HostWorld.UNKNOWN) return false;
+        Column g = deposits.storedIfLoaded(x, floor, z);
+        if (g == null || g.topY != floor || !(g.voidM > 0)) return false;
+        out[0] = g.voidM;
+        out[1] = g.tubeRoofM;
+        return true;
     }
 
     // ---- cells ----

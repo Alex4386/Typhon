@@ -63,7 +63,9 @@ import java.util.PriorityQueue;
  *       spans its tube as a beam ({@link TubeRoof}): a roof over headspace. Under it the flow is driven by
  *       the melt's own surface; a tube that fills again is full, and its crust rides on the melt, so the
  *       crust's weight counts in the head (inflation). A roof that no longer spans its tube falls in: a
- *       skylight.
+ *       skylight. A tube that drains or freezes under its roof freezes hollow: the melt left lines its floor,
+ *       the void stays, and the roof's rock stands over it. The deposit ledger keeps the void; a void lower
+ *       than a block is drawn as a one-block passage where {@code display.tubePassages} says so (D9).
  *   <li><b>Stopping</b>: a cell is rock once its core is at the solidus or its crust has reached the
  *       floor. Nothing else stops lava: no timers, no dice.
  *   <li><b>Deposit</b>: by real volume. Frozen lava raises the column by the whole blocks it makes
@@ -90,8 +92,8 @@ import java.util.PriorityQueue;
  *
  * <p>Simplifications: cells are updated in place, in order, so volume can cross more than one cell in
  * an internal step along that order; the terrain under a cell is read once, when lava first reaches
- * it; a crust never leaves its cell, and a tube roof closes onto the floor when its cell freezes (no
- * hollow tubes yet); under a roof the melt that freezes is booked to the roof's underside; the stream's
+ * it; a crust never leaves its cell; under a roof the melt that freezes is booked to the roof's underside, so
+ * a tube that freezes keeps its headspace and only what is left of the melt lines the floor; the stream's
  * heat to a crust has the laminar Nusselt number of a fully developed duct whatever the speed, and
  * none where the melt did not move in its last update (flagged until Kerr 2001); there is no viscous
  * heating; the whole core of a column has one temperature, so the
@@ -177,6 +179,11 @@ public final class LavaField {
         /** Once frozen: what the column keeps ({@link Column}), and the order it froze in. */
         double residual, frozenC, slabM, frozenAt;
         long seq;
+        /**
+         * Once frozen hollow (a drained tube): the blocks over the floor block its void is drawn as, lowest and highest
+         * (0: the floor block itself, carved as a passage under a one-block roof); −1 where none is drawn.
+         */
+        int voidLo = -1, voidHi = -1;
         /** Position in the active list, or in the heap of sleeping cells. */
         int index;
         /** Sleeping: out of the sweep, in the heap, until the internal step {@link #due}. */
@@ -652,11 +659,17 @@ public final class LavaField {
      * ({@link Column#residualM}), written with the blocks.
      */
     private void freeze(Cell cell) {
-        cell.roof = 0; // shortcut until P18c: the void of a drained tube closes, the roof's rock lies on the floor
-        double total = cell.above();
+        // A tube with headspace freezes hollow: the melt left lines its floor, the void stays, the roof stands over it.
+        double total = cell.extent();
         long whole = (long) Math.floor(total / block + 1e-9); // ten flows of a tenth of a block are one block
         cell.rock = (int) Math.clamp(whole, 0, Math.max(0, (long) ceiling - cell.base));
-        cell.residual = Math.max(0, total - cell.rock * block);
+        cell.voidLo = cell.voidHi = -1;
+        double voidM = voidM(cell);
+        if (voidM > 0) hollow(cell, cell.veneer + Math.max(0, cell.h - cell.crust), voidM);
+        // a roof raised to a block over a carved passage stands ahead of the rock: the residual is what it lacks
+        double residual = total - cell.rock * block;
+        cell.residual = cell.voidLo == 0 ? residual : Math.max(0, residual);
+        int placed = rockBlocks(cell);
         // the rock starts at the solidus at most, as one slab with what is still warm beneath it
         double frozen = Math.min(cell.t, LavaRheology.solidusC(cell.silica));
         cell.slabM = cell.h + cell.groundSlabM;
@@ -672,10 +685,10 @@ public final class LavaField {
         lava.owe(cell, sensible);
 
         solidifiedM3 += cell.h * area;
-        residualM3 += (cell.h - cell.rock * block) * area;
+        residualM3 += (cell.h - placed * block) * area;
         standingM -= cell.h;
-        placedBlocks += cell.rock;
-        waitingBlocks += cell.rock;
+        placedBlocks += placed;
+        waitingBlocks += placed;
         waitingCells++;
 
         // it stays the top of its column until its rock is written: the column is taken throughout
@@ -692,6 +705,60 @@ public final class LavaField {
         if (liveCells == 0) standingM = 0;
         lava.touch(cell.region);
         queue(cell);
+    }
+
+    /** The void of a cell's tube (m): from the melt's surface up to the roof's underside; 0 without headspace. */
+    static double voidM(Cell cell) {
+        return cell.roof > 0 ? cell.roof - Math.max(0, cell.h - cell.crust) : 0;
+    }
+
+    /** Blocks of rock a frozen cell writes: its column less the void drawn inside it. */
+    static int rockBlocks(Cell cell) {
+        return cell.rock - (cell.voidLo >= 1 ? cell.voidHi - cell.voidLo + 1 : 0);
+    }
+
+    /**
+     * Where a freezing tube's void of {@code voidM} over a lining {@code liningM} thick (over the floor block, m) is drawn
+     * ({@link Cell#voidLo}). The blocks whose centres lie in the void are air, under at least the top block of the
+     * column, which is the roof. A void with no such block, at least {@code display.tubePassageMin} high, is drawn as
+     * one block where {@code display.tubePassages} is on (D9): inside the rock where the column stands two blocks or
+     * more, else in the floor block under a one-block roof, so the column keeps the height its lava showed (owner
+     * question 1, pending review). The floor block is carved only where it is natural ground when the rock is written
+     * ({@link #carvable}): never a player's block (G6).
+     */
+    private void hollow(Cell cell, double liningM, double voidM) {
+        double top = liningM + voidM;
+        int roof = cell.rock - 1;
+        long lo = Math.max(1, (long) Math.ceil(liningM / block + 0.5)), hi = Math.min(roof, (long) Math.floor(top / block + 0.5));
+        if (lo <= hi) {
+            cell.voidLo = (int) lo;
+            cell.voidHi = (int) hi;
+            return;
+        }
+        if (!settings.enabled(Settings.DISPLAY_TUBE_PASSAGES) || voidM < settings.get(Settings.DISPLAY_TUBE_PASSAGE_MIN)) return;
+        if (cell.rock >= 2) {
+            cell.voidLo = cell.voidHi = (int) Math.clamp((long) Math.floor((liningM + top) / 2 / block) + 1, 1, roof);
+        } else if ((long) cell.base + 1 <= ceiling) {
+            cell.rock = 1;
+            cell.voidLo = cell.voidHi = 0;
+        }
+    }
+
+    /**
+     * Whether the floor block under a frozen cell may be carved as a passage now: natural ground that no player placed,
+     * asked of the world where the caller owns it, else as the cached reads know the column (ground a player built reads
+     * as {@link BlockKind#BUILT} there). The host's convert also leaves block entities and unbreakable blocks.
+     */
+    private boolean carvable(HostWorld world, Cell cell) {
+        BlockKind floor;
+        if (world != null) {
+            if (world.built(cell.x, cell.base, cell.z)) return false;
+            floor = world.kind(cell.x, cell.base, cell.z);
+        } else {
+            if (!lava.reads.cached(cell.x, cell.z) || lava.reads.floorY(cell.x, cell.z, HostWorld.UNKNOWN) != cell.base) return false;
+            floor = lava.reads.surfaceKind(cell.x, cell.z);
+        }
+        return floor != null && HostWorld.ground(floor) && floor != BlockKind.BUILT;
     }
 
     /**
@@ -864,8 +931,9 @@ public final class LavaField {
         cell.growth = grown / step;
         melt -= grown;
         if (spare > 0) enthalpy += spare / (density * melt);
-        // Under a roof the crust's underside moves with what freezes onto it or melts off it: the headspace stays.
-        if (cell.roof > 0) cell.roof = melt > 0 && cell.crust > 0 && cell.roof - grown > melt ? cell.roof - grown : 0;
+        // Under a roof the crust's underside moves with what freezes onto it or melts off it: the headspace stays, also
+        // where the last of the melt froze (the tube then freezes hollow).
+        if (cell.roof > 0) cell.roof = cell.crust > 0 && cell.roof - grown > Math.max(0, melt) ? cell.roof - grown : 0;
         if (melt <= 0) return;
 
         // A crust too weak to stand against the drag of the melt is carried along and stirred back in.
@@ -1007,7 +1075,7 @@ public final class LavaField {
             // our own frozen lava, not written yet: the ground it will be
             lookBase = top.base + top.rock;
             lookWater = Math.max(0, top.water - top.rock);
-            lookVeneer = top.residual;
+            lookVeneer = Math.max(0, top.residual); // a roof raised over a passage stands ahead of its rock
             lookGroundC = lava.temperatureC(top.frozenC, top.slabM, top.frozenAt, config, lava.ambientC(x, z));
             lookSlabM = top.slabM;
             lookAge = remembered(top.age, top.frozenAt);
@@ -1213,8 +1281,10 @@ public final class LavaField {
             // lava that froze there before already made it so
             BlockKind floor = solid && blocks == 0 ? rock(cell, 0) : null;
             boolean convert = floor != null && cell.veneer == 0;
+            // a drained tube's passage in the floor block
+            boolean carve = solid && cell.voidLo == 0;
             int cost = (solid || kind != cell.shownKind ? Math.max(blocks, cell.shown) : Math.abs(blocks - cell.shown))
-                    + (convert ? 1 : 0);
+                    + (convert || carve ? 1 : 0);
             if (written > 0 && written + syncAlters + cost > budget) break; // the rest keeps its place for the next step
             // through the world's writer a column taller than the allowance waits for a tick that has room for it,
             // unless no tick ever has (it is taller than the whole budget)
@@ -1243,8 +1313,13 @@ public final class LavaField {
             cell.queued = false;
             BlockKind top = floor, shown = floor;
             if (convert) put(cell, 0, floor, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
+            if (carve) {
+                // never a player's block (G6); where the floor may not be carved the roof's block stands on it, no passage drawn
+                if (!carvable(world, cell)) cell.voidLo = cell.voidHi = -1;
+                else put(cell, 0, cell.water > 0 ? BlockKind.WATER : BlockKind.AIR, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
+            }
             for (int i = 1; i <= Math.max(blocks, cell.shown); i++) {
-                if (i > blocks) {
+                if (i > blocks || solid && i >= cell.voidLo && i <= cell.voidHi) {
                     put(cell, i, i <= cell.water ? BlockKind.WATER : BlockKind.AIR, HostWorld.MODE_PLACE, HostWorld.AXIS_Y);
                 } else if (solid) {
                     top = shown = rock(cell, i);
@@ -1259,7 +1334,7 @@ public final class LavaField {
             cell.shown = solid ? 0 : blocks; // rock is the world's from here on
             cell.shownKind = kind;
             if (solid) {
-                waitingBlocks -= blocks;
+                waitingBlocks -= rockBlocks(cell);
                 waitingCells--;
                 lava.written(cell, top, shown);
             } else if (!cell.region.dirty) {
@@ -1327,7 +1402,7 @@ public final class LavaField {
             if (cell.airC != cell.airC) cell.airC = lava.ambientC(cell.x, cell.z);
             double topC = underWater(cell) ? config.waterC : cell.airC;
             double diffusivity = config.crustConductivityWPerMK / (config.densityKgPerM3 * config.specificHeatJPerKgK);
-            rate = LavaRheology.blockCoolingRateKPerS(cell.silica, cell.veneer, cell.above(), (above - 1) * block, above * block,
+            rate = LavaRheology.blockCoolingRateKPerS(cell.silica, cell.veneer, cell.extent(), (above - 1) * block, above * block,
                     topC, cell.groundC, diffusivity);
         }
         return LavaRheology.rock(cell.silica, above <= cell.water && cell.water > 0,
@@ -1423,7 +1498,7 @@ public final class LavaField {
     private byte axis(Cell cell, int above) {
         if (above <= 0) return HostWorld.AXIS_Y;
         double centre = (above - 0.5) * block;
-        double nearest = Math.min(cell.above() - centre, centre - cell.veneer);
+        double nearest = Math.min(cell.extent() - centre, centre - cell.veneer);
         byte axis = HostWorld.AXIS_Y;
         int y = cell.base + above;
         for (int d = 0; d < 4; d++) {
@@ -1571,7 +1646,8 @@ public final class LavaField {
 
     /**
      * Takes the melt under the crust of a column back into the vent under it (m³ taken): a pond draining back into its
-     * vent. The crust left behind freezes there as rock (Swanson et al. 1979: "leaving a glaze on the ramparts"); the
+     * vent. A crust that spans the pond as a tube roof does ({@link TubeRoof}) stays where it was, over the void the melt
+     * leaves; a weaker one sinks and freezes there as rock (Swanson et al. 1979: "leaving a glaze on the ramparts"). The
      * neighbours standing higher flow into the hole. What is taken leaves the books as if it had never erupted.
      */
     public double drain(int x, int z) {
@@ -1579,6 +1655,10 @@ public final class LavaField {
         if (cell == null) return 0;
         double melt = cell.h - cell.crust;
         if (!(melt > 0)) return 0;
+        if (cell.roof == 0 && cell.crust > 0 && roofStands(cell)) {
+            cell.roof = melt; // its underside stays where the melt's surface was
+            wakeRoofs(cell);
+        }
         cell.h -= melt;
         standingM -= melt;
         double m3 = melt * area;

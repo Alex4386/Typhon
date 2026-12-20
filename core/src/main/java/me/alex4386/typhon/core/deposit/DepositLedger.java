@@ -299,6 +299,20 @@ public final class DepositLedger {
      */
     public void lavaFroze(int x, int z, int base, int rock, double residualM, double veneerM, double blockM, double frozenC, double slabM,
             double frozenAtS, double heatedS, double silica, BlockKind kind, boolean belowWater) {
+        lavaFroze(x, z, base, rock, residualM, veneerM, blockM, frozenC, slabM, frozenAtS, heatedS, silica, kind, belowWater,
+                DepositGround.NO_Y, DepositGround.NO_Y, 0, 0);
+    }
+
+    /**
+     * {@link #lavaFroze(int, int, int, int, double, double, double, double, double, double, double, double, BlockKind, boolean)}
+     * of a drained lava tube (products P18c): its rock stands over a void {@code voidM} high under a roof {@code roofM} thick,
+     * whose top is the top of this rock. The void is no deposit: the layer the lava leaves is its rock only. {@code voidBaseY}
+     * to {@code voidTopY} are the blocks the void is drawn as ({@link DepositGround#NO_Y}: none, it is thinner than a block
+     * and not drawn as a passage). A column keeps one void: a later tube over it takes its place, a flow without one leaves it.
+     */
+    public void lavaFroze(int x, int z, int base, int rock, double residualM, double veneerM, double blockM, double frozenC, double slabM,
+            double frozenAtS, double heatedS, double silica, BlockKind kind, boolean belowWater, int voidBaseY, int voidTopY,
+            double voidM, double roofM) {
         int topY = base + rock;
         long oldKey = Keys.regionOf(x, base, z), newKey = Keys.regionOf(x, topY, z);
         int local = DepositGround.local(x, z);
@@ -333,7 +347,14 @@ public final class DepositLedger {
         g.silica = (float) silica;
         g.lastAtS = frozenAtS;
         g.belowWater = belowWater;
-        double thickness = Math.max(0, rock * blockM + residualM - veneerM);
+        boolean hollow = voidM > 0;
+        if (hollow) {
+            g.voidBaseY = voidBaseY;
+            g.voidTopY = voidTopY;
+            g.voidM = (float) voidM;
+            g.tubeRoofM = (float) roofM;
+        }
+        double thickness = Math.max(0, rock * blockM + residualM - veneerM - (hollow ? voidM : 0));
         g.push((float) thickness, kind, Source.LAVA, (float) silica, (float) frozenC, frozenAtS);
         // nothing that grew on the column lives under lava rock: its succession begins on the rock (P25)
         g.kill(SuccessionConstants.ALL, frozenAtS);

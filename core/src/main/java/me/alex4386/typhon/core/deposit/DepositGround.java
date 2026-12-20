@@ -62,7 +62,10 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * <li>{@code solubleFKgPerM2}: soluble fluoride on the surface (kg/m², filled by tephra, P7);
      * <li>{@code glassKgPerM2}, {@code hairKgPerM2}: Pele's hair and tears in the tephra that came to rest here, and of it
      * the hair (kg/m², P10);
-     * <li>{@code voidBaseY}, {@code voidTopY}: a drained tube's void in the column (P18), {@link #NO_Y} for none;
+     * <li>{@code voidBaseY}, {@code voidTopY}: the blocks a drained tube's void is drawn as in the column, lowest and
+     * highest (P18), {@link #NO_Y} where none is drawn;
+     * <li>{@code voidM}, {@code tubeRoofM}: the height of that void and the thickness of the rock roofing it (m, 0 for
+     * none); the roof's top was the column's top when the tube froze, and later deposits lie on it;
      * <li>{@code underfillM}: lava gone into voids under the column (m, P19);
      * <li>{@code roofAshM}, {@code roofLapilliM}, {@code roofKgPerM2}, {@code roofWaterKgPerM2}, {@code roofFKgPerM2}: tephra
      * lying on a player's roof over this floor (P7): its ash and lapilli thickness (true metres), dry load, the rain
@@ -86,6 +89,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         public float solubleFKgPerM2;
         public float glassKgPerM2, hairKgPerM2;
         public int voidBaseY = NO_Y, voidTopY = NO_Y;
+        public float voidM, tubeRoofM;
         public float underfillM;
         public float roofAshM, roofLapilliM, roofKgPerM2, roofWaterKgPerM2, roofFKgPerM2;
         public double vegStartS = Double.NEGATIVE_INFINITY;
@@ -249,6 +253,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             residualM *= f;
             slabM *= f;
             underfillM *= f;
+            voidM *= f;
+            tubeRoofM *= f;
             for (int i = 0; i < layers; i++) thicknessM[i] *= f;
             blockM = (float) toBlockM;
         }
@@ -336,7 +342,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 4;
+        return 5;
     }
 
     @Override
@@ -378,6 +384,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         out.writeFloat(g.hairKgPerM2);
         out.writeInt(g.voidBaseY);
         out.writeInt(g.voidTopY);
+        out.writeFloat(g.voidM);
+        out.writeFloat(g.tubeRoofM);
         out.writeFloat(g.underfillM);
         out.writeFloat(g.roofAshM);
         out.writeFloat(g.roofLapilliM);
@@ -518,6 +526,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         g.hairKgPerM2 = in.readFloat();
         g.voidBaseY = in.readInt();
         g.voidTopY = in.readInt();
+        g.voidM = in.readFloat();
+        g.tubeRoofM = in.readFloat();
         g.underfillM = in.readFloat();
         g.roofAshM = in.readFloat();
         g.roofLapilliM = in.readFloat();
@@ -563,7 +573,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
                 || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
                 || !(g.glassKgPerM2 >= 0) || !(g.hairKgPerM2 >= 0)
-                || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
+                || !(g.underfillM >= 0) || !(g.voidM >= 0) || !(g.tubeRoofM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
                 || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
             return "a column that is not a number";
         if (!time(g.vegStartS) || g.shownStage < SuccessionConstants.SHOWN_NONE || g.shownStage >= SuccessionConstants.FORMS)

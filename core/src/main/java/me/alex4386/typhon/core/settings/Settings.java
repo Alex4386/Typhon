@@ -666,6 +666,22 @@ public final class Settings {
     public static final Setting DISPLAY_RAFT_FOOTING = register(Setting.toggle("display.raftFooting",
             Scope.GLOBAL, true, "Whether players can stand on pumice rafts: invisible solid entities under them where a raft floats"));
 
+    /**
+     * Whether a drained lava tube whose void is lower than a block is drawn as a one-block passage (products P18c,
+     * decision D9). A presentation setting: the deposit ledger keeps the void in metres either way. A void of a block
+     * or more is drawn at true scale whatever this says.
+     */
+    public static final Setting DISPLAY_TUBE_PASSAGES = register(Setting.toggle("display.tubePassages",
+            Scope.VOLCANO, true, "Whether a drained lava tube lower than a block is drawn as a one-block passage"));
+
+    /**
+     * The least void a drained tube needs to be drawn as a passage under {@code display.tubePassages} (m, D9). A
+     * presentation threshold, flagged: at 1 m most Hawaiian tubes (1-4 m tall, Keszthelyi 1994 Table 5-1) are drawn.
+     */
+    public static final Setting DISPLAY_TUBE_PASSAGE_MIN = register(Setting.number("display.tubePassageMin",
+            Apply.LIVE, Scope.VOLCANO, 0, 1000, 1, "m",
+            "Least height of a drained lava tube's void that is drawn as a one-block passage"));
+
     private Settings() {}
 
     /**

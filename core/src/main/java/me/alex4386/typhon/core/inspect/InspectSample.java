@@ -43,6 +43,11 @@ public final class InspectSample {
      * lava of a vent.
      */
     public double pileHeightM = Double.NaN, pileRadiusM = Double.NaN, pileVolumeM3 = Double.NaN;
+    /**
+     * The lava tube at the column (products P18c), molten or drained: the height of its void (m) and the thickness of the
+     * roof over it (m). NaN where there is none.
+     */
+    public double tubeVoidM = Double.NaN, tubeRoofM = Double.NaN;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
@@ -91,8 +96,8 @@ public final class InspectSample {
             FORECAST_PDC_HIGH = 56, WRITTEN_UP = 57, WRITTEN_EAST = 58, WRITTEN_NORTH = 59, OWED_UP = 60, STEP_UP = 61, STEP_SIDE = 62,
             CRACK_DEPTH = 63, RIDGE = 64, PLANT_SHOWN = 65, PLANT_COMPUTED = 66, PLANT_CRYPTOGAM = 67, PLANT_HERB = 68, PLANT_SHRUB = 69,
             PLANT_TREE = 70, PLANT_AGE = 71, PLANT_SOURCE = 72, PLANT_TREELINE = 73, PLANT_HOLD = 74, PUNISHING_ODDS = 75, BOMB_REACH = 76,
-            PILE_HEIGHT = 77, PILE_RADIUS = 78, PILE_VOLUME = 79,
-            SLOTS = 80;
+            PILE_HEIGHT = 77, PILE_RADIUS = 78, PILE_VOLUME = 79, TUBE_VOID = 80, TUBE_ROOF = 81,
+            SLOTS = 82;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -104,7 +109,7 @@ public final class InspectSample {
             "forecastPdcLowM", "forecastPdcHighM", "writtenUp", "writtenEast", "writtenNorth", "owedUp", "stepUpM", "stepSideM", "crackDepth",
             "ridge", "plantShown", "plantComputed", "plantCryptogam", "plantHerb", "plantShrub", "plantTree", "plantAgeYears", "plantSourceM",
             "plantTreelineK", "plantHold", "punishingOdds", "bombReachM",
-            "pileHeightM", "pileRadiusM", "pileVolumeM3"};
+            "pileHeightM", "pileRadiusM", "pileVolumeM3", "tubeVoidM", "tubeRoofM"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -189,6 +194,8 @@ public final class InspectSample {
         v[PILE_HEIGHT] = (float) pileHeightM;
         v[PILE_RADIUS] = (float) pileRadiusM;
         v[PILE_VOLUME] = (float) pileVolumeM3;
+        v[TUBE_VOID] = (float) tubeVoidM;
+        v[TUBE_ROOF] = (float) tubeRoofM;
         return v;
     }
 
@@ -283,6 +290,8 @@ public final class InspectSample {
         pileHeightM = at(v, PILE_HEIGHT);
         pileRadiusM = at(v, PILE_RADIUS);
         pileVolumeM3 = at(v, PILE_VOLUME);
+        tubeVoidM = at(v, TUBE_VOID);
+        tubeRoofM = at(v, TUBE_ROOF);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

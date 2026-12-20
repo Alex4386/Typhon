@@ -282,6 +282,7 @@ public final class Inspector {
         forecast(p, out);
         punishing(v, out);
         pile(v, x, z, out);
+        tube(x, z, out);
         out.probeDepth = 0;
         out.probeM = 0;
         return out;
@@ -301,6 +302,16 @@ public final class Inspector {
             return;
         }
     }
+
+    /** The lava tube at (x, z), molten or drained (products P18c): its void and roof; NaN where there is none. */
+    private void tube(int x, int z, InspectSample out) {
+        out.tubeVoidM = out.tubeRoofM = Double.NaN;
+        if (runtime.lava == null || !runtime.lava.tube(x, z, tube)) return;
+        out.tubeVoidM = tube[0];
+        out.tubeRoofM = tube[1];
+    }
+
+    private final double[] tube = new double[2];
 
     /** The stress layer of a sample: the rock of the stress field of the volcano whose ground it is. */
     private void stress(int x, int y, int z, InspectSample out) {
@@ -783,7 +794,8 @@ public final class Inspector {
             case LAVA -> s.f.lavaThicknessM > 0
                     ? f("Lava %.1f m thick, %.0f C, crust %.2f m", s.f.lavaThicknessM, s.f.lavaTemperatureC, s.f.lavaCrustM)
                     + (s.pileHeightM > 0 ? f(" | over its vent %.1f m, %.0f m3 reaching %.0f m out", s.pileHeightM, s.pileVolumeM3, s.pileRadiusM) : "")
-                    : f("No lava here (ground %.0f C)", s.f.temperatureC);
+                    + tubeText(s)
+                    : f("No lava here (ground %.0f C)", s.f.temperatureC) + tubeText(s);
             case MAGMA -> (s.f.magmaFraction > 0
                     ? f("Magma %.1f wt%% SiO2, %.0f C, %.0f %% crystals (%s)", s.f.silicaWt, s.f.temperatureC, s.f.crystalFraction * 100, drawn(s))
                     : f("No magma here (rock %.0f C)", s.f.temperatureC))
@@ -849,6 +861,11 @@ public final class Inspector {
             case InspectSample.FORECAST_COMPUTING -> " | forecast: being made";
             default -> "";
         };
+    }
+
+    /** The lava tube of a sample, as the lava line ends: its void and roof; nothing where there is none. */
+    private static String tubeText(InspectSample s) {
+        return s.tubeVoidM > 0 ? f(" | tube: %.1f m void under a %.2f m roof", s.tubeVoidM, s.tubeRoofM) : "";
     }
 
     /** What expression draws at a magma cell: lava, a mush of magma blocks, or the pluton it froze to. */

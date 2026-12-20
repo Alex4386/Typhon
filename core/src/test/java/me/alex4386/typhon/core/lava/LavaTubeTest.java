@@ -8,11 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import me.alex4386.typhon.core.deposit.DepositGround;
+import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.StoreIo;
 import me.alex4386.typhon.core.store.WorldStore;
 import me.alex4386.typhon.core.testing.TerrainWorld;
@@ -29,8 +33,8 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Tube roofs in the lava field (products P18a, P18b): when a crust stands over headspace, when it falls in, and the heat
- * the stream under it gives it.
+ * Tube roofs in the lava field (products P18a, P18b, P18c): when a crust stands over headspace, when it falls in, the
+ * heat the stream under it gives it, and the hollow rock a drained tube leaves.
  */
 class LavaTubeTest {
     /** One block = 10 m: the scale the tube width of 4 m is a sub-grid width at. */
@@ -466,6 +470,208 @@ class LavaTubeTest {
             // Keszthelyi 1994 Table 5-1: Wahaula roofs 1-3 m
             assertTrue(steady >= 1 && steady <= 3, "steady roof " + steady + " m " + at);
             assertTrue(a.crust < steady && b.crust > steady, "both on their way to the steady roof of " + steady + " m " + at);
+        }
+    }
+
+    // ---- hollow tubes (P18c) ----
+
+    /** The benchmark's channel ({@link #channelFloor}) as blocks, walled to Y 300. */
+    static TerrainWorld channel() {
+        return new TerrainWorld((x, z) -> z == 0 && x >= 0 && x <= SINK ? (int) Math.floor(channelFloor(x)) : 300);
+    }
+
+    /**
+     * The benchmark's channel fed 3 m³/s of liquidus basalt for three hours, then roofed by hand to {@link #KNEE}: 0.3 m of
+     * each cell's melt becomes its crust, which stands 1.5 m over the melt left (the volume stays; on a channel this
+     * fast the crust never stands by itself, see {@link #wahaula}). The supply ends then. What melt still moves runs out
+     * through the tube to the ocean entry at {@link #SINK}; the rest freezes under the roof. Forty days in host steps of 10 s.
+     */
+    static LavaField drainedChannel(TerrainWorld world, SettingsLayer settings) {
+        LavaField field = new LavaWorld(new WorldReads(world)).field(1, "main", unbounded(), TEN, settings, 0, 0);
+        double block = TEN.metresPerBlock();
+        for (int x = 1; x <= SINK; x++) {
+            double floor = channelFloor(x);
+            int base = (int) Math.floor(floor);
+            field.lava.deposits.lavaFroze(x, 0, base, 0, (floor - base) * block, 0, block, field.lava.ambientC(x, 0), 0, -1e9, 0,
+                    HOT.silicaWt(), BlockKind.BASALT, false);
+        }
+        field.source(0, 0, 3, HOT);
+        int tick = 10;
+        for (int t = 0; t < 40 * DAY; t += tick) {
+            if (t == 3 * HOUR) {
+                for (int x = 1; x < KNEE; x++) {
+                    LavaField.Cell c = field.lava.columns.get(Keys.column(x, 0));
+                    double melt = c.h - 0.3;
+                    c.crust = 0.3;
+                    c.roof = melt + 1.5;
+                    field.wake(c);
+                }
+                field.source(0, 0, 0, HOT);
+            }
+            field.lava.advance(world, tick);
+            field.step(world, tick);
+            field.drain(SINK, 0);
+        }
+        return field;
+    }
+
+    /** A layer of global settings with the passage display (D9) as given. */
+    static SettingsLayer passages(boolean on, double minM) {
+        SettingsLayer layer = LavaFieldTest.settings();
+        assertTrue(layer.set(Settings.DISPLAY_TUBE_PASSAGES, on ? 1 : 0).applied());
+        assertTrue(layer.set(Settings.DISPLAY_TUBE_PASSAGE_MIN, minM).applied());
+        return layer;
+    }
+
+    @Test
+    void aTubeWhoseSupplyEndsFreezesHollowWithAirInItsVoidAndRockAboveAndBelow() {
+        TerrainWorld world = channel();
+        LavaField field = drainedChannel(world, LavaFieldTest.settings());
+        double[] tube = new double[2];
+        int hollow = 0, passages = 0;
+        for (int x = 1; x < KNEE; x++) {
+            if (field.lava.columns.get(Keys.column(x, 0)) != null) continue; // still molten under its roof
+            int base = (int) Math.floor(channelFloor(x)), top = world.surfaceY(x, 0);
+            DepositGround.Column g = field.lava.deposits.stored(x, top, 0);
+            String at = "at x " + x + ": " + world.kind(x, base - 1, 0) + " " + world.kind(x, base, 0) + " " + world.kind(x, base + 1, 0)
+                    + (g == null ? "" : ", void " + g.voidM + " m in Y " + g.voidBaseY + ".." + g.voidTopY + " under " + g.tubeRoofM + " m");
+            assertTrue(g != null && g.topY == top, "the ledger lists the rock " + at);
+            if (!(g.voidM > 0)) continue; // its roof fell in first: a skylight, frozen solid
+            hollow++;
+            assertTrue(g.tubeRoofM > 0.3, "under the roof that grew " + at);
+            assertTrue(field.lava.tube(x, 0, tube), at);
+            assertEquals(g.voidM, tube[0], 1e-6);
+            assertEquals(g.tubeRoofM, tube[1], 1e-6);
+            if (g.voidBaseY == DepositGround.NO_Y) {
+                // lower than display.tubePassageMin: kept, not drawn
+                assertTrue(g.voidM <= 1 + 1e-6, at);
+                assertTrue(DepositLedger.solid(world.kind(x, base, 0)), at);
+                continue;
+            }
+            passages++;
+            assertTrue(g.voidM >= 1 - 1e-6, at);
+            // lower than a block, under a column whose lava showed one block: the passage is the floor block, the roof the block on it
+            assertEquals(base, g.voidBaseY, at);
+            assertEquals(base, g.voidTopY, at);
+            assertEquals(base + 1, top, at);
+            assertEquals(BlockKind.AIR, world.kind(x, base, 0), "air in the void " + at);
+            BlockKind roof = world.kind(x, base + 1, 0);
+            assertTrue(DepositLedger.solid(roof) && roof != BlockKind.ROCK, "lava rock over it " + at);
+            assertEquals(BlockKind.ROCK, world.kind(x, base - 1, 0), "the ground under it " + at);
+        }
+        assertTrue(hollow >= 20 && passages >= 20, hollow + " tube cells froze hollow, " + passages + " drawn as passages");
+        assertConserved(field, world);
+    }
+
+    /** A pit one cell across, its floor at Y 100, walled to Y 130. */
+    static TerrainWorld pit() {
+        return new TerrainWorld((x, z) -> x == 0 && z == 0 ? 100 : 130);
+    }
+
+    /** 3 m of lava settled in the pit for ten minutes; then {@code crustM} of its melt is its crust (the volume stays), and it drains back into its vent. */
+    static LavaField drainedPit(TerrainWorld world, SettingsLayer settings, double crustM) {
+        LavaField field = new LavaWorld(new WorldReads(world)).field(1, "main", unbounded(), TEN, settings, 0, 0);
+        field.add(0, 0, 3 * TEN.columnAreaM2(), HOT);
+        LavaFieldTest.run(field, world, 10 * MINUTE);
+        LavaField.Cell c = field.lava.columns.get(Keys.column(0, 0));
+        assertEquals(3, c.h, 1e-3);
+        c.crust = crustM;
+        assertEquals((3 - crustM) * TEN.columnAreaM2(), field.drain(0, 0), 0.1, "the melt under the crust is taken");
+        LavaFieldTest.run(field, world, MINUTE);
+        assertEquals(0, field.stats().cells() + field.stats().waitingCells(), "frozen and written");
+        return field;
+    }
+
+    @Test
+    void aPondDrainedUnderACrustThatSpansItFreezesHollowAndThePassageSettingDrawsItOrNot() {
+        // on: a 2.5 m void under a 0.5 m roof, lower than a block: a passage in the floor block under a one-block roof
+        TerrainWorld on = pit();
+        LavaField shown = drainedPit(on, passages(true, 1), 0.5);
+        assertEquals(BlockKind.ROCK, on.kind(0, 99, 0));
+        assertEquals(BlockKind.AIR, on.kind(0, 100, 0));
+        assertTrue(DepositLedger.solid(on.kind(0, 101, 0)) && on.kind(0, 101, 0) != BlockKind.ROCK, "lava rock roofs it: " + on.kind(0, 101, 0));
+        assertEquals(BlockKind.AIR, on.kind(0, 102, 0));
+        DepositGround.Column g = shown.lava.deposits.stored(0, 101, 0);
+        assertEquals(101, g.topY);
+        assertEquals(100, g.voidBaseY);
+        assertEquals(100, g.voidTopY);
+        assertEquals(2.5, g.voidM, 1e-3);
+        assertEquals(0.5, g.tubeRoofM, 1e-3);
+        assertEquals(g.tubeRoofM, g.thicknessM(0), 1e-6, "its layer is the roof's rock: the void is no rock");
+        assertEquals(g.voidM + g.tubeRoofM - 10, g.residualM, 1e-4, "the roof's block stands ahead of the lava's top, 3 m over the floor");
+        assertEquals(1, shown.stats().placedBlocks(), "one block of rock: the roof");
+        assertConserved(shown, on);
+
+        // off: nothing lower than a block is carved; the floor turns to lava rock, and the ledger keeps the void all the same
+        TerrainWorld off = pit();
+        LavaField hidden = drainedPit(off, passages(false, 1), 0.5);
+        assertTrue(DepositLedger.solid(off.kind(0, 100, 0)) && off.kind(0, 100, 0) != BlockKind.ROCK, "" + off.kind(0, 100, 0));
+        assertEquals(BlockKind.AIR, off.kind(0, 101, 0));
+        DepositGround.Column h = hidden.lava.deposits.stored(0, 100, 0);
+        assertEquals(100, h.topY);
+        assertEquals(DepositGround.NO_Y, h.voidBaseY);
+        assertEquals(g.voidM, h.voidM, 1e-9);
+        assertEquals(g.tubeRoofM, h.tubeRoofM, 1e-9);
+        assertEquals(0, hidden.stats().placedBlocks());
+        assertConserved(hidden, off);
+
+        // a void lower than display.tubePassageMin is not drawn either
+        TerrainWorld low = pit();
+        drainedPit(low, passages(true, 3), 0.5);
+        assertTrue(DepositLedger.solid(low.kind(0, 100, 0)));
+
+        // a floor a player built is never carved (G6): the roof's block stands on it, and the void is kept, not drawn
+        TerrainWorld built = pit();
+        built.place(0, 100, 0, BlockKind.BUILT);
+        LavaField over = drainedPit(built, passages(true, 1), 0.5);
+        assertEquals(BlockKind.BUILT, built.kind(0, 100, 0));
+        assertTrue(DepositLedger.solid(built.kind(0, 101, 0)));
+        DepositGround.Column b = over.lava.deposits.stored(0, 101, 0);
+        assertEquals(DepositGround.NO_Y, b.voidBaseY);
+        assertEquals(g.voidM, b.voidM, 1e-9);
+
+        // a crust too thin to span the pond (0.2 m over a 4 m tube) sinks with the melt: a glaze on the floor, no void
+        TerrainWorld glaze = pit();
+        LavaField glazed = drainedPit(glaze, passages(true, 1), 0.1);
+        assertTrue(DepositLedger.solid(glaze.kind(0, 100, 0)));
+        assertEquals(0, glazed.lava.deposits.stored(0, 100, 0).voidM);
+        assertConserved(glazed, glaze);
+    }
+
+    /** The pit at 5 m a block, its lava set to the melt, crust and roof given (m) and frozen: at the solidus, or drained to a film. */
+    static TerrainWorld frozenPit(SettingsLayer settings, double meltM, double crustM, double roofM) {
+        TerrainWorld world = pit();
+        LavaField field = new LavaWorld(new WorldReads(world)).field(1, "main", unbounded(), LavaFieldTest.SCALE, settings, 0, 0);
+        field.add(0, 0, 3 * LavaFieldTest.SCALE.columnAreaM2(), HOT);
+        LavaFieldTest.run(field, world, 10 * MINUTE);
+        LavaField.Cell c = field.lava.columns.get(Keys.column(0, 0));
+        c.h = meltM + crustM;
+        c.crust = crustM;
+        c.roof = roofM;
+        if (meltM > field.config.minFilmM) c.t = LavaRheology.solidusC(c.silica);
+        field.wake(c);
+        LavaFieldTest.run(field, world, MINUTE);
+        assertEquals(0, field.stats().cells() + field.stats().waitingCells(), "frozen and written");
+        return world;
+    }
+
+    @Test
+    void aVoidOfABlockOrMoreIsDrawnTrueToScaleAndALowerOneInsideTallRock() {
+        for (boolean on : new boolean[] {true, false}) {
+            // 12 m of void under a 1 m roof at 5 m a block: two blocks of rock, the lower one in the void
+            TerrainWorld tall = frozenPit(passages(on, 1), 0.0005, 1, 12);
+            assertEquals(BlockKind.ROCK, tall.kind(0, 100, 0), "the floor stays");
+            assertEquals(BlockKind.AIR, tall.kind(0, 101, 0), "true to scale, whatever the setting");
+            assertTrue(DepositLedger.solid(tall.kind(0, 102, 0)), "the roof");
+            assertEquals(BlockKind.AIR, tall.kind(0, 103, 0));
+
+            // a 1.5 m void over 6 m of lava that froze at the solidus, under a 3 m roof: two blocks, the passage inside them
+            TerrainWorld lined = frozenPit(passages(on, 1), 6, 3, 7.5);
+            assertEquals(BlockKind.ROCK, lined.kind(0, 100, 0), "the floor stays");
+            if (on) assertEquals(BlockKind.AIR, lined.kind(0, 101, 0), "the passage, under the roof's block");
+            else assertTrue(DepositLedger.solid(lined.kind(0, 101, 0)), "nothing lower than a block carved");
+            assertTrue(DepositLedger.solid(lined.kind(0, 102, 0)), "the roof");
+            assertEquals(BlockKind.AIR, lined.kind(0, 103, 0));
         }
     }
 }

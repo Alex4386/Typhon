@@ -51,8 +51,12 @@ class LavaStoreTest {
         final LavaField field;
 
         Session(TestWorld world) throws IOException {
+            this(world, dir);
+        }
+
+        Session(TestWorld world, Path at) throws IOException {
             this.world = world;
-            store = WorldStore.open(dir, io);
+            store = WorldStore.open(at, io);
             lava = new LavaWorld(new WorldReads(world), store);
             field = lava.field(7, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
         }
@@ -488,6 +492,96 @@ class LavaStoreTest {
                 return all.anyMatch(p -> Files.isRegularFile(p) && dir.relativize(p).toString().contains(layer));
             }
         }
+    }
+
+    /** A pit one block across at the origin, its floor at Y 100, walled to Y 130. */
+    static TestWorld pit() {
+        TestWorld world = new TestWorld();
+        for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) world.fill(x, z, 40, x == 0 && z == 0 ? 100 : 130, BlockKind.ROCK);
+        return world;
+    }
+
+    /**
+     * 3 m of liquidus basalt in the pit, settled for ten minutes; then 0.5 m of its melt is its crust (the volume stays),
+     * which spans the pit as a tube roof, and the melt drains back into its vent (products P18c).
+     */
+    static void drainPit(LavaField field, TestWorld world) {
+        field.add(0, 0, 3 * SCALE.columnAreaM2(), LavaTubeTest.HOT);
+        for (int t = 0; t < 10 * MINUTE; t += 10) {
+            field.lava.advance(world, 10);
+            field.step(world, 10);
+        }
+        field.lava.columns.get(Keys.column(0, 0)).crust = 0.5;
+        assertTrue(field.drain(0, 0) > 0);
+    }
+
+    static String column(TestWorld world) {
+        StringBuilder sb = new StringBuilder();
+        for (int y = 98; y <= 103; y++) sb.append(y).append('=').append(world.kind(0, y, 0)).append(' ');
+        return sb.toString();
+    }
+
+    @Test
+    void aDrainedTubesVoidIsSavedAndAClosedColumnGetsItWhenItOpens() throws IOException {
+        // written at once, in a world without a store
+        TestWorld direct = pit();
+        LavaWorld lava = new LavaWorld(new WorldReads(direct));
+        LavaField field = lava.field(7, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
+        drainPit(field, direct);
+        for (int t = 0; t < MINUTE; t += 10) {
+            lava.advance(direct, 10);
+            field.step(direct, 10);
+        }
+        assertEquals(0, field.stats().cells() + field.stats().waitingCells());
+        assertEquals(BlockKind.AIR, direct.kind(0, 100, 0), "a passage in the floor block: " + column(direct));
+        Column expected = lava.deposits.at(0, 101, 0);
+        assertNotNull(expected);
+        assertEquals(100, expected.voidBaseY);
+        assertTrue(expected.voidM > 2 && expected.tubeRoofM >= 0.5, expected.voidM + " m void, " + expected.tubeRoofM + " m roof");
+
+        // the same into a column that is closed when the tube freezes: its rock waits, through a restart
+        TestWorld world = pit();
+        long column = Keys.column(0, 0);
+        JsonObject saved;
+        try (Session s = new Session(world)) {
+            drainPit(s.field, world);
+            world.closed.add(column);
+            s.run(MINUTE);
+            assertEquals(0, s.field.stats().cells());
+            assertEquals(1, s.field.stats().waitingCells(), "frozen hollow, waiting for its column");
+            assertEquals(BlockKind.ROCK, world.kind(0, 100, 0));
+            saved = s.save();
+        }
+        try (Session s = new Session(world)) {
+            s.field.restore(saved);
+            world.closed.remove(column);
+            s.run(MINUTE);
+            assertEquals(0, s.field.stats().waitingCells());
+            assertEquals(column(direct), column(world), "the catch-up writes what the direct run wrote");
+            Column caught = s.lava.deposits.at(0, 101, 0);
+            assertNotNull(caught);
+            assertEquals(expected.voidBaseY, caught.voidBaseY);
+            assertEquals(expected.voidTopY, caught.voidTopY);
+            assertEquals(expected.voidM, caught.voidM);
+            assertEquals(expected.tubeRoofM, caught.tubeRoofM);
+            assertEquals(expected.residualM, caught.residualM);
+            assertEquals(expected.thicknessM(0), caught.thicknessM(0));
+            s.save();
+        }
+        // and the ledger keeps the void through a save
+        try (Session s = new Session(world)) {
+            Column kept = s.lava.deposits.at(0, 101, 0);
+            assertNotNull(kept);
+            assertEquals(expected.voidBaseY, kept.voidBaseY);
+            assertEquals(expected.voidTopY, kept.voidTopY);
+            assertEquals(expected.voidM, kept.voidM);
+            assertEquals(expected.tubeRoofM, kept.tubeRoofM);
+            double[] tube = new double[2];
+            s.lava.reads.floorY(0, 0, me.alex4386.typhon.core.platform.HostWorld.UNKNOWN); // the column read, as a served world has it
+            assertTrue(s.lava.tube(0, 0, tube), "the inspect tool finds it");
+            assertEquals(expected.voidM, tube[0], 1e-6);
+        }
+        assertTrue(log.isEmpty(), log.toString());
     }
 
     @Test

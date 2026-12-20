@@ -83,7 +83,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public int version() {
-        return 4;
+        return 5;
     }
 
     @Override
@@ -249,6 +249,8 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             out.writeDouble(c.slabM);
             out.writeDouble(c.frozenAt);
             out.writeLong(c.seq);
+            out.writeInt(c.voidLo);
+            out.writeInt(c.voidHi);
         }
     }
 
@@ -296,6 +298,8 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
                 c.slabM = in.readDouble();
                 c.frozenAt = in.readDouble();
                 c.seq = in.readLong();
+                c.voidLo = in.readInt();
+                c.voidHi = in.readInt();
                 // what freezes from now on froze later: it sorts after every stored cell
                 if (c.seq >= lava.sequence) lava.sequence = c.seq + 1;
             }
@@ -303,6 +307,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0) || !(c.veneer >= 0)
                     || !(c.uncooled >= 0) || !(c.crystals >= 0 && c.crystals <= 1) || !(c.porosity >= 0 && c.porosity < 1)
                     || !(c.roof >= 0) || c.roof > 0 && !(c.h - c.crust < c.roof)
+                    || (c.voidLo < 0 ? c.voidHi != -1 || c.voidLo != -1 : c.voidHi < c.voidLo || c.voidHi >= Math.max(1, rock) || c.roof <= 0)
                     || !Double.isFinite(c.h + c.t + c.crust + c.silica + c.age + c.groundC + c.groundSlabM + c.veneer + c.uncooled
                             + c.residual + c.frozenC + c.slabM + c.frozenAt + c.roof))
                 throw new IOException("a cell that is not a number");

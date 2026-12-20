@@ -390,6 +390,8 @@ class DepositLedgerTest {
             c.voidBaseY = 50;
             c.voidTopY = 52;
             c.underfillM = 0.25f;
+            c.voidM = 1.4f;
+            c.tubeRoofM = 0.6f;
             c.solubleFKgPerM2 = 0.001f;
             c.roofAshM = 0.12f;
             c.roofLapilliM = 0.03f;
@@ -406,6 +408,9 @@ class DepositLedgerTest {
                 assertArrayEquals(column(r, region.columns.get(local)), column(r, back.columns.get(local)), "what is read writes back the same");
             Column read = back.columns.get(DepositGround.local(0, 2));
             assertEquals(50, read.voidBaseY);
+            assertEquals(52, read.voidTopY);
+            assertEquals(1.4f, read.voidM);
+            assertEquals(0.6f, read.tubeRoofM);
             assertEquals(0.25f, read.underfillM);
             assertEquals(210f, read.roofKgPerM2);
             assertEquals(40f, read.roofWaterKgPerM2);
@@ -435,6 +440,31 @@ class DepositLedgerTest {
         assertEquals(2.3, c.thicknessM(1), 1e-6, "two blocks and 0.3 m of lava");
         assertEquals(0.7, c.residualM, 1e-6, "the ash lies on the lava's residual");
         assertTrue(!c.lavaOnTop());
+    }
+
+    /** A drained lava tube (products P18c): the ledger keeps its void, which is no deposit, and later rock leaves it. */
+    @Test
+    void aDrainedTubeKeepsItsVoidAndTheVoidIsNoRock() {
+        Rig r = new Rig(flat());
+        r.world.fill(1, 1, 65, 66, BlockKind.BASALT);
+        r.world.set(1, 65, 1, BlockKind.AIR);
+        // two blocks over the floor at 64 and 0.3 m more; the void the lower block is drawn as is 1.8 m of it, under a 0.9 m roof
+        r.ledger.lavaFroze(1, 1, 64, 2, 0.3, 0, 1, 1100, 2.3, 0, 600, 50, BlockKind.BASALT, false, 65, 65, 1.8, 0.9);
+        Column c = r.ledger.at(1, 66, 1);
+        assertNotNull(c);
+        assertEquals(65, c.voidBaseY);
+        assertEquals(65, c.voidTopY);
+        assertEquals(1.8f, c.voidM);
+        assertEquals(0.9f, c.tubeRoofM);
+        assertEquals(0.5, c.thicknessM(0), 1e-6, "the lava's layer is its rock: 2.3 m less the void");
+
+        // lava without a void over it: the column carries on, and keeps the void under it
+        r.world.fill(1, 1, 67, 67, BlockKind.BASALT);
+        r.ledger.lavaFroze(1, 1, 66, 1, 0, 0.3, 1, 1100, 1, 10, 600, 50, BlockKind.BASALT, false);
+        Column over = r.ledger.at(1, 67, 1);
+        assertEquals(65, over.voidBaseY);
+        assertEquals(1.8f, over.voidM);
+        assertEquals(0.9f, over.tubeRoofM);
     }
 
     /** Grass, flowers and a snow layer are buried; a trunk or a block a player built is not. */

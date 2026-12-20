@@ -159,6 +159,8 @@ Every setting is looked up through four layers:
 | `display.pdcPuffs` | 128 | displays | live | global | Most grey puffs drawn at once for the ash clouds of pyroclastic density currents, for players without the mod. A puff stands where the cloud passes, as high as the cloud, and goes when it has passed. 0 draws none. |
 | `display.pdcTimeScale` | 0 | s/s | live | global | Slows down how pyroclastic density currents are drawn: screen seconds per physical second. Only the drawing is slowed; what a current buries, fells, breaks and burns happens at the world clock. 0 draws them at the world clock. |
 | `display.raftFooting` | 1 (on) | toggle | live | global | Whether players can stand on pumice rafts. Under a player over a raft the server keeps invisible shulkers, which do nothing; every client stands on them, with or without the mod. Paper does not save them. A Fabric server may save them with the chunk, and Typhon removes them when the chunk loads again; a world opened without the mod keeps them until `/kill @e[tag=typhon_raft_top]`. Off: rafts are only shown. |
+| `display.tubePassages` | 1 (on) | toggle | live | volcano | Whether a drained lava tube lower than a block is drawn as a one-block passage you can walk through. A tube a block or more tall is always drawn as it is. |
+| `display.tubePassageMin` | 1 | m | live | volcano | How tall a drained tube has to be to be drawn as a passage. Hawaiian tubes are 1 to 4 m tall, so at 1 m most are. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -269,6 +271,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `display.fountainPieces` | 0 to 64 |
 | `display.pdcPuffs` | 0 to 1024 |
 | `display.pdcTimeScale` | 0 to 20 |
+| `display.tubePassageMin` | 0 to 1000 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.treeSize` | `real`, `apparent`, `world` |
 | `effects.copperDose` | 1 to 1e12 |
