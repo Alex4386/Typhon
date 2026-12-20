@@ -7913,6 +7913,32 @@ whole wall.
 - Deletes: `conduit.domeViscosity`.
 - Decisions: D13.
 
+P16a as built (2026-12-20): Costa et al. 2009 in `Magma.viscosity`.
+
+- Owner question 1, recommended answer taken (owner: pending review): Costa et al. 2009 replaces
+  Einstein–Roscoe for every magma and lava, so the code has one crystal law.
+- Law: Costa et al. 2009 eqs. 1–2, Table 1 row 7 (φ* 0.592, γ 7.462, ξ 4.75e-4, δ = 13 − γ,
+  B 2.5). Paper read in full. Flagged row in subsurface-design 2.12.
+- `Magma.relativeViscosity` reads a 4096-step table (within 1e-4 of the law), because the lava
+  field asks per cell and step. `Magma.costaRelativeViscosity` is the exact law.
+- The 1e14 Pa·s cap stays as a numeric cap. `MAX_PACKING` 0.6 is now only the cumulate packing.
+- The law is softer than Einstein–Roscoe below φ*: 4.8 times the melt at 40 % crystals (15.6
+  before), 92 times at 55 % (499 before). It is finite above it: about 1.6e6 times at φ = 1.
+- The plan's check "Krieger–Dougherty within a percent below 0.3" does not hold for the law
+  itself. It is within 1 % up to φ 0.1, 2 % at 0.2 and 6 % under at 0.3. `MagmaTest` checks
+  that.
+- Tests: `MagmaTest` (new). `MagmaSystemTest` re-derives its crystal case: 4.81 times at 40 %.
+- Failures this step adds (each passes on v1; none changed, each waits on the owner):
+  - `LavaFieldTest.rheologySeparatesBasaltFromRhyoliteAndStiffensOnCooling`: basalt lava at
+    1020 °C is 92 times as viscous as at 1150 °C, against more than 100 asked. Its crystals are
+    still capped at 0.55 (`LavaRheology.MAX_CRYSTALS`); P16b drops the cap.
+  - `FissureTest.aWaningFissureFreezesFromItsEndsAndFocusesOnItsWidestMiddle`: the ends still
+    freeze first, but the last 3 segments freeze together on day 65, so it never focuses on one.
+    The cooled magma at the walls no longer jams at φ 0.6 (`ConduitState.split`), so the ends
+    choke later.
+  - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: 3.1e7 of 1.6e8 kg is
+    still in the air at the end (under 5 % asked).
+
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 
 - Goal: one plug-failure explosion model for domes and summit explosions.
