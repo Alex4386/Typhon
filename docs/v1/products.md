@@ -7535,6 +7535,13 @@ Fix round 1 after the build (2026-12-20): the failures of the steps after produc
 - Pre-existing: Mauna Ulu's ratio (18.3 along against 1.9 across) and its coalescing reach
   (80 m).
 
+Fix round 2 after the build (2026-12-20): nothing changed.
+
+- `CampaignTest` passes after round 1. The build's other failures are the ones round 1 left.
+- Each needs an owner decision, as round 1 says: a test's expectation or rig, a premise, or
+  physics that was tried and not kept. None was changed.
+- One number moved: the sparse fissure's coalesced share is 0.644 against 0.623 in this build.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
