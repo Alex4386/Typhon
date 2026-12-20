@@ -3191,6 +3191,7 @@ public final class Plumbing {
                         c.recCollapsed = world.pdc.summary(c.recCollapse, config, m != null ? m.silicaWt() : Double.NaN);
                     }
                     if (r.ended()) ended(c, env, domain);
+                    plug(c, r.vent(), dtS, erupting);
                     c.aged(dtS); // the magma's own clock: its transit and contact are on it
                     c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
                     if (erupting > 0) {
@@ -3230,6 +3231,39 @@ public final class Plumbing {
             }
         }
         return true;
+    }
+
+    /**
+     * Drumbeat quakes told per conduit and step (products plan P17a, owner question 6): every slip of a dome plug is
+     * booked, at most this many are told as quakes, the felt-amplitude rule deciding the shaking. Presentation, not
+     * physics; flagged.
+     */
+    static final int DRUMBEATS_TOLD_PER_STEP = 8;
+
+    /**
+     * A conduit's dome plug over its step (products plan P17a): a pipe whose flow leaves the vent unfragmented and
+     * degassed until it jams forms one ({@link DomePlug#form}); a flow that fragments below it clears it. Under way, the
+     * flow over the step comes in under it and all of it solidifies onto its base (B = Q, flag), and its slips are
+     * told as quakes at the vent.
+     */
+    private void plug(ConduitState c, VentOutput out, double dtS, double eruptingS) {
+        Magma m = c.magma();
+        boolean flowing = eruptingS > 0 && out.massRateKgPerS > 0;
+        if (flowing && out.fragmentationDepthM > 0) c.plug = null;
+        else if (c.plug == null && flowing && c.segments.isEmpty()) {
+            c.plug = DomePlug.form(m, out, c.radiusM, c.lengthM, c.crustDensityKgPerM3, mu, settings.get(Settings.PLUMBING_MELT_COMPRESSIBILITY));
+        }
+        DomePlug p = c.plug;
+        if (p == null) return;
+        // the step's mean flow, as magma at the base's density
+        double q = flowing ? out.massRateKgPerS / p.magmaDensityKgPerM3 : 0;
+        p.step(dtS, q, q);
+        long slips = p.takeQuakes();
+        if (silent) return; // a sprint is silent
+        double moment = p.lastMomentNm();
+        for (long i = 0; i < Math.min(slips, DRUMBEATS_TOLD_PER_STEP); i++) {
+            event(new PlumbingEvent.Quake(SeismicEvent.of(c.ventX, c.ventY, c.ventZ, moment, Double.NaN, Double.NaN, Double.NaN)));
+        }
     }
 
     /** The parts of {@link #after}. */

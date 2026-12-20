@@ -151,6 +151,11 @@ public final class ConduitState implements MagmaFeed {
      * (Pa), and the held recharge brings the feed back to it. NaN: no plug, a single eruption.
      */
     public double guidedPlugPa = Double.NaN;
+    /**
+     * The plug of degassed, jammed magma in its top (products plan P17a), or null: formed by the flow, moved by the magma
+     * under it, gone where the flow fragments below it.
+     */
+    public DomePlug plug;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
     /** The surroundings over which the configuration last solved for a requested style keeps it; null for none known. Not saved. */
@@ -706,8 +711,16 @@ public final class ConduitState implements MagmaFeed {
         return held || manual != null;
     }
 
+    /**
+     * The overpressure at the inlet that moves its dome plug (its static limit, {@link DomePlug#inletOverpressurePa}), or
+     * the guided plug's ({@link #guidedPlugPa}, until P17b gives guided repeats to the dome plug), whichever is more;
+     * else the feed's.
+     */
     @Override
     public double plugPa() {
+        double own = plug != null ? plug.inletOverpressurePa(lengthM, crustDensityKgPerM3) : Double.NaN;
+        if (own == own && guidedPlugPa == guidedPlugPa) return Math.max(own, guidedPlugPa);
+        if (own == own) return own;
         return guidedPlugPa == guidedPlugPa ? guidedPlugPa : feed.plugPa();
     }
 
@@ -779,12 +792,13 @@ public final class ConduitState implements MagmaFeed {
         com.google.gson.JsonArray collapsed = new com.google.gson.JsonArray();
         if (recCollapsed != null) for (double v : recCollapsed) collapsed.add(v);
         o.add("collapsed", collapsed); // empty where nothing collapsed
+        o.add("plug", plug != null ? plug.toJson() : new JsonObject()); // empty where it has none
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "crustAgeS", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
-            "collapsed"};
+            "collapsed", "plug"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -821,6 +835,8 @@ public final class ConduitState implements MagmaFeed {
             recCollapsed = new double[collapsed.size()];
             for (int i = 0; i < recCollapsed.length; i++) recCollapsed[i] = collapsed.get(i).getAsDouble();
         }
+        JsonObject plugged = Json.object(o, "plug");
+        plug = plugged.size() > 0 ? DomePlug.fromJson(plugged) : null;
         segments.clear();
         for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
             if (!e.isJsonObject()) throw new IOException("a segment is not an object");
