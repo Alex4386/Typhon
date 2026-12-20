@@ -9473,6 +9473,65 @@ Tests: `SettingsDocTest`. Docs only.
 - S8 leftover: the per-column alteration weakness kept for flank collapse (`s8-design.md` step 5).
 - Decisions: D16, D17.
 
+#### As built, P22a
+
+The solver for one spherical trial surface, and the rock-mass strength for slopes. Nothing calls them
+yet; the search is P22b, the world inputs P22c.
+
+- New `products/flank`:
+  - `FlankColumns`: the ground as square columns, with c, tan φ, unit weight, a piezometric surface
+    and an extra pore pressure per column. Corner heights are the mean of the cells around them.
+  - `TrialSurface`: the sphere, the options (k_eq, extra slip directions) and the result (F, the
+    Ordinary F, converged, volume, slip area, weight, slip and fall directions, column counts).
+  - `Bishop3D`: Scoops3D ch. 2 (read). Full and partial columns, the prismoid volume, ε and α from
+    the sphere at the centroid of each column's inside part, the Ordinary start value plus β3D,
+    Bishop's iteration with Scoops3D's limits, and the special cases of sec. 2.5. The quake term is
+    in the equations; nothing sets k_eq yet.
+- `RockTable.hoekBrownSlope`: the Hoek et al. 2002 equivalent c', φ' for a slope (eq. 12, 13, 17,
+  19). `RockTable.slopeStrength(kind, H)` uses it with the kind's σ_ci, m_i, GSI and density, and
+  D = `FLANK_DISTURBANCE` (0). Loose kinds give NaN. The stress test's cohesion and μ 0.6 are not
+  used for flanks.
+
+Measured (`Bishop3DTest`, `RockTableTest`):
+
+- Gens sphere (Scoops3D 6.1): F 1.397 against 1.402 (−0.3 %) and volume 0.6543 against 0.654, on
+  21 208 columns. On 344 columns: F 1.384 (−1.3 %), volume 0.648 (−1.0 %).
+- The same slope falling at 30° to the grid: F 1.396, slip direction 30°.
+- A 30° slope, c 20 kPa, φ 30°: Ordinary F is at most Bishop F on 12 surfaces; a water table 10 m
+  down lowers F, 2 m down lowers it more.
+- Pore pressure far above the weight: with no cohesion F is 0, not negative; with cohesion, more
+  pressure changes nothing.
+- 200 solves allocate nothing once the scratch arrays have grown.
+- Hoek 2002's example (σ_ci 50 MPa, m_i 10, GSI 45, D 1, 100 m): 27.61° and 0.348 MPa with
+  γ 27 kN/m³. The paper does not give its γ; 27 kN/m³ is the value that reproduces both numbers.
+
+Deviations and limits:
+
+1. A column with two corners inside on a diagonal is left out. Scoops3D does not say what it does
+   with one; on a sphere cutting smooth ground it is rare.
+2. Where the slip surface crosses a column side is found on the sphere by bisection, with the
+   ground linear along the side.
+3. One unit weight per column. Scoops3D splits it at the water table into partly saturated and
+   saturated weights; not done here (flag).
+4. One sphere is one mass. A sphere that cuts the ground in separate masses gives them as one;
+   splitting them (Scoops3D: up to 10) is part of the search, P22b.
+5. If a base's m_α turns zero or negative during the iteration, the surface is marked not
+   converged (F 111). Scoops3D says such iterations do not reach the right answer.
+6. Fresh lava rock comes out much stronger than Reid et al. 2001's fresh edifice rock: basalt over
+   a 1 km relief gives about 49° and 9 MPa, against their 40° and 500 kPa. P22c maps alteration
+   from the Hoek-Brown fresh value towards the altered values, as the plan says; the gap is worth
+   a look then.
+7. Thresholds rows (D = 0, iteration limits, F clipped at 100, the single unit weight) are written
+   in P22f.
+
+Owner decisions taken as recommended (owner: pending review):
+
+- Q1, strength for FS: the Hoek-Brown 2002 equivalent c', φ' for slopes, per rock kind and slope
+  height. Not the stress test's cohesion with μ 0.6, which is fault friction and would make every
+  steep flank fail.
+- Q7, disturbance factor: D = 0 for natural flanks, flagged. Broken ground gets the residual
+  strength of failed cells instead (Reid et al. 2010), in P22c.
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
