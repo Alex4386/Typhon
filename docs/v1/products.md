@@ -7912,6 +7912,22 @@ whole wall.
 - Hosts: none.
 - Deletes: `conduit.domeViscosity`.
 - Decisions: D13.
+- Plan notes, 2026-12-20:
+  - "Lift the cap to `MAX_PACKING` so lava can jam" does not fit Costa et al. 2009: the law is
+    finite at every crystal fraction. The 0.55 cap goes instead; lava stalls by its yield
+    strength and viscosity, not by a jam.
+  - Costa's law goes into `Magma.viscosity`, so the conduit and the lava field share one
+    crystal law (owner question 1).
+  - The plan had no yield strength. The old one gave about 500 Pa at 40–45 % crystals, against
+    0.4–5e5 Pa inside active domes (Fink & Griffiths 1998). Added as P16c (owner question 3).
+  - The dome's weight on the conduit was missing. Added as P16d (owner question 4).
+  - The dome-collapse shortcut cannot go before P17 has a collapse model. P16 removes only the
+    lava/dome split; `conduit.domeViscosity` stays until P17 (owner question 2).
+  - Hosts did change: both build the lava magma and read the dome rate.
+  - Checks: Blake 1990 and Watts et al. 2002 could not be had. Huppert et al. 1982 (JVGR,
+    Soufrière 1979) and Fink & Griffiths 1998 stand in.
+  - Steps: P16a Costa law; P16b crystals and vesicles carried; P16c yield strength; P16d dome
+    load; P16e no dome product; P16f as built.
 
 P16a as built (2026-12-20): Costa et al. 2009 in `Magma.viscosity`.
 
@@ -8082,6 +8098,71 @@ P16e as built (2026-12-20): no dome product; `LavaField.remove`; the observed do
   - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` and four `LavaStoreTest` cases;
   - `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` and
     `aVentInItsCrustingTailDrainsNothingBack`, `PlumbingPdcTest.aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad`.
+
+As built, P16 (2026-12-20): the step as a whole.
+
+- Built:
+  - One crystal law for every magma and lava: Costa et al. 2009 (P16a).
+  - The vent's crystals and vesicles go into the lava field; surface lava crystallises to
+    equilibrium as it cools (P16b).
+  - Crystal-rich lava has the yield strength of dome interiors (P16c).
+  - Lava standing over a vent loads its conduit; a dome's effusion falls with its height and
+    stops at hydrostatic balance (P16d).
+  - No dome product: a dome is the lava that piles up over the vent, read as `LavaField.pile`
+    in the vent report and the inspect tool. `LavaField.remove` is ready for P17 (P16e).
+- Deleted:
+  - `LavaRheology.MAX_CRYSTALS` (0.55) and Ryerson's yield law.
+  - `VentOutput.domeKgPerS` and `domeM3PerS`, and the dome terms of the classifier, the coarse
+    sprint, the record and both hosts.
+  - Not deleted: `conduit.domeViscosity` and the collapse shortcut. They stay until P17.
+- Deviations from the plan: see the plan notes above.
+- Papers (D39):
+  - Read: Costa et al. 2009, Huppert et al. 1982 (JVGR), Huppert 1982 (JFM), Fink & Griffiths
+    1998, Mueller et al. 2010.
+  - Not read, in REQUESTS.md: Blake 1990, Watts et al. 2002, Griffiths & Fink 1993 and 1997,
+    Caricchi et al. 2007, Castruccio et al. 2010.
+  - Not read, not requested: Hammer & Rutherford 2002 (microlite kinetics, only if owner
+    question 6 changes).
+  - Moitra & Gonnermann 2015 came in from the owner on 2026-12-20, after P16c. Not read yet.
+- Costs:
+  - `Magma.relativeViscosity` reads a 4096-step table, since the lava field asks per cell.
+  - The pile over the vent is kept until the field steps or changes.
+  - The dome load is one more term in the conduit solve.
+  - The tick guard and the full suites were not run on this branch; the integration build runs
+    them.
+- Tests:
+  - New: `MagmaTest`, `PlumbingDomeLoadTest`, `SoufriereDomeTest` (long).
+  - Changed: `LavaFieldTest`, `LavaRheologyTest`, `LavaStoreTest`, `ConduitTest`,
+    `FountainPondTest`, `GuidedModeTest`, `MagmaSystemTest`. Seven more only lose the dome rate.
+  - Failing, each waiting on the owner (none changed):
+    - 14 `LavaFieldTest` cases: basalt holds 28 % crystals at 1150 °C and stands about 4 m on a
+      1-in-3 slope before it moves (P16b, P16c).
+    - `FissureTest.aWaningFissureFreezesFromItsEndsAndFocusesOnItsWidestMiddle` and
+      `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun` (P16a).
+    - `FountainPondTest.aConduitsFountainIsLowerUnderAPond` and
+      `VentPondTest.aFissuresSlotsEachMeetTheLavaOverTheirOwnColumns` (P16d).
+    - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore`, four `LavaStoreTest` cases, two
+      `PlumbingBombsTest` cases and one `PlumbingPdcTest` case, listed in P16e.
+- Found, not changed:
+  - One τ* cannot fit both domes and basalt. FLOWGO's Mauna Loa data fit τ* about 1e2 Pa;
+    Fink & Griffiths' domes fit 1.25e4 Pa. Crystal size (Heymann) or Castruccio et al. 2010
+    could tell them apart.
+  - Instant crystallisation stops cooling flows sooner than before. Microlite kinetics would
+    lag it.
+  - The Soufrière replay is 17 % short at day 90, because no carapace holds the front (P18).
+- Owner decisions, recommended answers taken, all pending review:
+  - Question 1: Costa's law everywhere (P16a).
+  - Question 2: the collapse shortcut stays until P17 (P16e).
+  - Question 3: the Heymann form with τ* from Fink & Griffiths (P16c).
+  - Question 4: every vent's standing lava loads its conduit (P16d).
+  - Question 5: the carapace waits for P18, with a known-gap row (P16c).
+  - Question 6: crystals at instant equilibrium (P16b).
+  - Question 7: P16 runs in track 나, ahead of P18 (as run).
+  - Open, new in P16c: how to calibrate τ* for both basalt and domes.
+- Settings: none added or removed. `conduit.domeViscosity` now says it weighs the collapse
+  share.
+- Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P16a" to "P16e",
+  and the lock-up row.
 
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 

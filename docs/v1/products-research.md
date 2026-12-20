@@ -659,6 +659,22 @@ explosions and collapses. Format change in the single step-3 bump.
 
 **Cost.** Plug and gas O(1) per vent. FS sweep about 1 µs per woken cell, resumable.
 
+**After P16 (2026-12-20).** What the papers read for P16 changed in this model. Details are in
+`products.md`, P16.
+
+- Costa et al. 2009 (read) is finite at every crystal fraction, so there is no jam to lift a
+  cap to. The 0.55 cap is gone; lava stalls by its yield strength and viscosity. Row 7 of
+  their Table 1 is used for every magma and lava.
+- The yield strength of dome interiors is 0.4–5e5 Pa (Fink & Griffiths 1998, read). The
+  Heymann form as Mueller et al. 2010 give it (read) is calibrated on two of their domes.
+- Huppert et al. 1982 (JVGR, read): the Soufrière 1979 dome slowed linearly with its height
+  and stopped at hydrostatic balance. The lava over a vent now loads its conduit.
+- The dome-collapse shortcut stays until the FS collapse above replaces it (P17).
+- Fink & Griffiths' regime ranges (Table 2) are read; the **verify** above is closed.
+- Checks run: Soufrière Table II (heights 17 % short by day 90) and the Ψ_B regime order.
+  Not read: Blake 1990, Watts et al. 2002, Griffiths & Fink 1993 and 1997. Fink & Griffiths
+  quote the dome rates used instead of Watts.
+
 ## Lava tubes, underfill and cooling columns
 
 **Scale finding.** Most real tubes (1–10 m) and inflated sheets (1–5 m) are below one 10 m
