@@ -280,6 +280,7 @@ public final class Inspector {
         ash(x, z, out);
         plants(x, z, out);
         forecast(p, out);
+        punishing(v, out);
         out.probeDepth = 0;
         out.probeM = 0;
         return out;
@@ -363,6 +364,20 @@ public final class Inspector {
     }
 
     private final SuccessionWorld.Report plantReport = new SuccessionWorld.Report();
+
+    /**
+     * The punishing layer's disclosure (products P27b): where {@code punishing.enabled} and {@code punishing.disclose} are on at the
+     * volcano, its bomb odds and how far the bombs its vents throw now land ({@code BombField.reachM}). NaN otherwise.
+     */
+    private void punishing(WorldVolcano v, InspectSample out) {
+        out.punishingOdds = out.bombReachM = Double.NaN;
+        if (v == null || !v.settings.enabled(Settings.PUNISHING_ENABLED) || !v.settings.enabled(Settings.PUNISHING_DISCLOSE)) return;
+        out.punishingOdds = v.settings.get(Settings.PUNISHING_BOMBS_PLAYER_ODDS);
+        var bombs = runtime.products.bombs();
+        double reach = 0;
+        if (bombs != null) for (var vent : v.vents()) reach = Math.max(reach, bombs.reachM(v.uid(), vent.name()));
+        out.bombReachM = reach;
+    }
 
     /** Thickness of the fallen tephra at a column (m): the raster cell's clast volume over the packing and the cell's area; NaN if not known now. */
     private double ashM(int x, int z) {
@@ -742,7 +757,7 @@ public final class Inspector {
         return switch (layer) {
             case OVERVIEW -> f("%s | %.0f C | %s | %s", s.volcano.isEmpty() ? "No volcano" : s.volcano, s.f.temperatureC,
                     s.f.tableDepthM == s.f.tableDepthM ? f("table %.0f m", s.f.tableDepthM) : "no water table",
-                    f("%s %.3g ppm", worstSpecies(s), worstPpm(s)));
+                    f("%s %.3g ppm", worstSpecies(s), worstPpm(s))) + punishingText(s);
             case HEAT -> f("Heat %.0f C (peak %.0f C, background %.0f C) | steam %.3g g/s/m2", s.f.temperatureC, s.f.peakC, s.f.backgroundC,
                     s.f.steamFluxKgPerM2S * 1000);
             case WATER -> s.f.tableDepthM == s.f.tableDepthM
@@ -775,6 +790,17 @@ public final class Inspector {
             case GROUND -> ground(s);
             case PLANTS -> plants(s);
         };
+    }
+
+    /**
+     * The punishing layer's disclosure on the overview line, "" where it is off or not disclosed: its odds, the most it multiplies
+     * a player's hits by ((1 + k) / (1 + k·P_S) ≤ 1 + k), and how far the bombs land now.
+     */
+    static String punishingText(InspectSample s) {
+        if (!(s.punishingOdds == s.punishingOdds)) return "";
+        String reach = s.bombReachM > 0 ? f(", bombs land up to %.0f m from a vent", s.bombReachM) : ", no bombs now";
+        return f(" | punishing layer on: bombs lean toward players in the open, odds %.2f (at most %.2fx hits)%s", s.punishingOdds,
+                1 + s.punishingOdds, reach);
     }
 
     /** A thickness as mm, cm or m. */

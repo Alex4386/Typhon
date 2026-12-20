@@ -321,6 +321,18 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         int entry(int dx, int dz) {
             return index.get(pack(dx, dz));
         }
+
+        /** Per size, the share of the launch's mass landing anywhere in that size: {@link #hitShare} summed over the entries; made once. */
+        private double[] sizeShares;
+
+        /** {@link #sizeShares}, summed on the first call (the work: the entries looked at, 0 after). */
+        double[] sizeShares(StepBudget budget) {
+            if (sizeShares != null) return sizeShares;
+            double[] sum = new double[SIZES];
+            for (int e = 0; e < n; e++) for (int s = 0; s < SIZES; s++) sum[s] += hitShare.get(e * SIZES + s);
+            budget.work(n);
+            return sizeShares = sum;
+        }
     }
 
     /** A pattern being worked out, a piece at a time. */
@@ -1041,6 +1053,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         BlockKind kind;
         /** Hit areas at the apparent scale (D6, {@code bombs.apparentHitArea}). */
         boolean apparent = true;
+        /** k of the punishing layer's bomb tilt (products P27b): {@code punishing.bombs.playerOdds} where {@code punishing.enabled}, else 0. */
+        double odds;
         boolean fed;
         /** The vent of an eruption of a sprint (P8): not drawn, hits nothing, splashes nothing; booked at {@link #bookC}, of {@link #silicaWt}. */
         boolean aged;
@@ -1160,6 +1174,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
         v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
         v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
+        v.odds = playerOdds(settings);
         // a fissure's segments throw what their own slots throw (flag: one share a segment for all three launches)
         List<ConduitState.Source> sources = c.sources(v.metresPerBlock, out.slotThrownShare);
         if (sources.isEmpty()) sources = List.of(new ConduitState.Source(c.ventX, c.ventZ, 1));
@@ -2557,21 +2572,29 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[] hits = new double[LAUNCHES * SIZES];
         double breaks, ignitions;
         long seen;
+        /** All hits ever owed (whole or not), for tests. */
+        double total;
     }
 
     /** One vent's mass handed to a hit pass: per launch, with the pattern it landed by and the vent's sources. */
     private record Thrown(double[] kg, Pattern[] pattern, int[] srcX, int[] srcZ, double[] srcShare, double metresPerBlock, double areaM2,
-                          boolean apparent, int x, int z) {}
+                          boolean apparent, int x, int z, double odds) {}
 
     /** A pass of the event tier over every target, for the mass thrown since the last one; a target at a time, within the budget. */
     private static final class HitPass {
         final List<Thrown> thrown;
         final BombTargets.View targets;
+        /**
+         * Per thrown vent, per launch and size: E[w] = 1 + k·P_S of the punishing layer's tilt (products P27b), or null where
+         * nothing is tilted (the layer off, k = 0, or no eligible player in the open).
+         */
+        final double[][] mean;
         int cursor;
 
         HitPass(List<Thrown> thrown, BombTargets.View targets) {
             this.thrown = thrown;
             this.targets = targets;
+            this.mean = new double[thrown.size()][];
         }
     }
 
@@ -2585,6 +2608,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** Books of the event tier since this was made: hits owed (whole or not), hits fired, roofs broken, fires lit, player hits. */
     public double hitsOwedTotal;
     public long hitsFired, roofsBroken, firesLit, playerHits;
+    /** What the punishing layer's tilt added to the hits owed (products P27b): owed minus the natural rate, every target; 0 while it is off. */
+    public double hitsTiltedExtra;
     /** Wall time of the event tier (ns), for the benchmark. */
     public long hitNanos;
 
@@ -2658,7 +2683,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (kg == null) continue;
             if (thrown == null) thrown = new ArrayList<>();
             thrown.add(new Thrown(kg, patterns, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.metresPerBlock, v.areaM2, v.apparent, v.x,
-                    v.z));
+                    v.z, v.odds));
             // the chunks the patterns reach from the vent's sources
             int reach = (int) Math.ceil(reachM / v.metresPerBlock) + 2;
             int x0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
@@ -2686,8 +2711,83 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
         prunePlayers(view);
         hitPass = new HitPass(thrown, view);
+        tilt(hitPass, budget);
         hitPasses++;
         return true;
+    }
+
+    /** k of the bomb tilt a vent's settings give: {@code punishing.bombs.playerOdds} where {@code punishing.enabled} is on, else 0. */
+    private static double playerOdds(SettingsLayer settings) {
+        if (!settings.enabled(Settings.PUNISHING_ENABLED)) return 0;
+        double k = settings.get(Settings.PUNISHING_BOMBS_PLAYER_ODDS);
+        return k > 0 ? k : 0;
+    }
+
+    /**
+     * The punishing layer's bomb tilt (products P27b, gameplay, not physics): the exact rate form of rejection sampling with
+     * w = 1 + k·T, T = 1 for a clast that lands on an eligible player in the open. Each clast is kept with probability w / (1 + k),
+     * the launch repeated until one is kept: a clast lands where it would with probability p·w / E[w]. In the event tier, which owes
+     * expected hits, an eligible player in the open owes λ·(1 + k) / E[w] and every other target λ / E[w], where
+     * E[w] = 1 + k·P_S and P_S is the share of the pass's clasts that land on eligible players in the open (their natural λ summed
+     * over the clasts thrown), per vent, launch and size. A player the pattern does not reach owes 0 at any k; the mass tier,
+     * the deposits and the launches never change. Swept over the players first, once per pass.
+     */
+    private void tilt(HitPass pass, StepBudget budget) {
+        BombTargets.View t = pass.targets;
+        for (int j = 0; j < pass.thrown.size(); j++) {
+            Thrown th = pass.thrown.get(j);
+            if (!(th.odds() > 0)) continue;
+            double[] onPlayers = null;
+            for (int i = 0; i < t.players; i++) {
+                if (!t.eligible[i] || t.sheltered[i]) continue;
+                if (onPlayers == null) onPlayers = new double[LAUNCHES * SIZES];
+                budget.work(1 + natural(th, (int) Math.floor(t.px[i]), (int) Math.floor(t.pz[i]), onPlayers));
+            }
+            if (onPlayers == null) continue;
+            double sources = 0;
+            for (double share : th.srcShare()) sources += share;
+            double[] mean = new double[LAUNCHES * SIZES];
+            Arrays.fill(mean, 1);
+            for (int l = 0; l < LAUNCHES; l++) {
+                Pattern pt = th.pattern()[l];
+                if (pt == null) continue;
+                double[] shares = pt.sizeShares(budget);
+                for (int s = 0; s < SIZES; s++) {
+                    int k = l * SIZES + s;
+                    double clasts = th.kg()[l] * sources * shares[s] / BombImpact.mass(pt.sizes[s], pt.key.density);
+                    double ps = clasts > 0 ? Math.min(1, onPlayers[k] / clasts) : 0;
+                    mean[k] = 1 + th.odds() * ps;
+                }
+            }
+            pass.mean[j] = mean;
+        }
+    }
+
+    /** Adds the natural hits a player in the open at a column owes one vent's throw, per launch and size, to {@code into}; returns the work. */
+    private static int natural(Thrown th, int x, int z, double[] into) {
+        int work = 0;
+        for (int l = 0; l < LAUNCHES; l++) {
+            Pattern pt = th.pattern()[l];
+            if (pt == null) continue;
+            double reachBlocks = pt.reachM / th.metresPerBlock() + 2;
+            work += th.srcX().length;
+            for (int src = 0; src < th.srcX().length; src++) {
+                int dx = x - th.srcX()[src], dz = z - th.srcZ()[src];
+                if (Math.abs(dx) > reachBlocks || Math.abs(dz) > reachBlocks) continue;
+                int e = pt.entry(dx, dz);
+                if (e < 0) continue;
+                work += SIZES;
+                double kg = th.kg()[l] * th.srcShare()[src];
+                for (int s = 0; s < SIZES; s++) {
+                    int h = e * SIZES + s;
+                    double share = pt.hitShare.get(h);
+                    if (!(share > 0) || !(pt.speeds[s] > 0)) continue;
+                    double clasts = kg * share / BombImpact.mass(pt.sizes[s], pt.key.density);
+                    into[l * SIZES + s] += clasts * BombImpact.playerAreaM2(pt.hitSin.get(h), th.apparent(), th.metresPerBlock()) / th.areaM2();
+                }
+            }
+        }
+        return work;
     }
 
     /** Forgets what roofs that are gone owed. */
@@ -2709,10 +2809,17 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         void fire(int whole, double diameterM, double energyJ, double surfaceC);
     }
 
-    /** Owes a target the clasts of a pass that land on its column; returns the work: sources looked at and entries found. */
-    private int owe(HitPass pass, int x, int z, Owed owed, boolean roof, Fire fire) {
+    /**
+     * Owes a target the clasts of a pass that land on its column; returns the work: sources looked at and entries found.
+     *
+     * @param leans an eligible player in the open: where the pass is tilted ({@link #tilt}), owed (1 + k) / E[w] of the natural rate;
+     *              any other target 1 / E[w]
+     */
+    private int owe(HitPass pass, int x, int z, Owed owed, boolean roof, boolean leans, Fire fire) {
         int work = 0;
-        for (Thrown th : pass.thrown) {
+        for (int j = 0; j < pass.thrown.size(); j++) {
+            Thrown th = pass.thrown.get(j);
+            double[] mean = pass.mean[j];
             for (int l = 0; l < LAUNCHES; l++) {
                 Pattern pt = th.pattern[l];
                 if (pt == null) continue;
@@ -2735,7 +2842,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                                 : BombImpact.playerAreaM2(pt.hitSin.get(h), th.apparent, th.metresPerBlock);
                         double lambda = clasts * area / th.areaM2;
                         int k = l * SIZES + s;
+                        if (mean != null) {
+                            double tilted = lambda * ((leans ? 1 + th.odds : 1) / mean[k]);
+                            hitsTiltedExtra += tilted - lambda;
+                            lambda = tilted;
+                        }
                         owed.hits[k] += lambda;
+                        owed.total += lambda;
                         hitsOwedTotal += lambda;
                         if (owed.hits[k] >= 1) {
                             double whole = Math.floor(owed.hits[k]);
@@ -2764,7 +2877,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double[] event = new double[2]; // hits, hardest energy
         Owed o = owed;
         double cushion = cushionM(x, y, z);
-        int work = owe(pass, x, z, owed, true, (whole, d, energy, surface) -> {
+        int work = owe(pass, x, z, owed, true, false, (whole, d, energy, surface) -> {
             event[0] += whole;
             event[1] = Math.max(event[1], energy);
             o.breaks += whole * BombImpact.breakShare(energy, cladding, cushion);
@@ -2803,7 +2916,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         Owed owed = playerOwed.computeIfAbsent(id, k -> new Owed());
         double[] event = new double[3]; // hits, hardest energy, damage
         boolean[] burn = {false};
-        int work = owe(pass, x, z, owed, false, (whole, d, energy, surface) -> {
+        int work = owe(pass, x, z, owed, false, t.eligible[i], (whole, d, energy, surface) -> {
             event[0] += whole;
             event[1] = Math.max(event[1], energy);
             event[2] += whole * BombImpact.damageHp(energy);
@@ -2844,6 +2957,18 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double sum = 0;
         if (o != null) for (double h : o.hits) sum += h;
         return sum;
+    }
+
+    /** All hits a player was ever owed (whole or not; forgotten once they leave), 0 for none; for tests. */
+    double playerOwedTotal(java.util.UUID id) {
+        Owed o = playerOwed.get(id);
+        return o == null ? 0 : o.total;
+    }
+
+    /** All hits a roof column was ever owed while it was kept (whole or not), 0 for none; for tests. */
+    double roofOwedTotal(int x, int z) {
+        Owed o = roofOwed.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
+        return o == null ? 0 : o.total;
     }
 
     /** All hits owed and not fired, every target; for tests. */
@@ -2939,6 +3064,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
         v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
         v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
+        v.odds = playerOdds(settings);
         v.kind = kind;
         v.srcX = new int[] {x};
         v.srcZ = new int[] {z};

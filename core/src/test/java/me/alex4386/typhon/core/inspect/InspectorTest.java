@@ -245,4 +245,25 @@ class InspectorTest {
             assertTrue(Double.isNaN(rig.runtime.inspect.sample(5, 200, 3).stressRatio), "no stress in the air");
         }
     }
+
+    /** Products P27b: the overview line says the punishing layer is on, with its odds and the bombs' reach, only where it is on and disclosed. */
+    @Test
+    void theOverviewDisclosesThePunishingLayerWhereItIsOn() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.tick(2);
+            String off = Inspector.line(InspectLayer.OVERVIEW, rig.runtime.inspect.sample(0, 100, 0));
+            assertFalse(off.contains("punishing"), off);
+            rig.runtime.settings.set(me.alex4386.typhon.core.settings.Settings.PUNISHING_ENABLED, 1);
+            rig.runtime.settings.set(me.alex4386.typhon.core.settings.Settings.PUNISHING_BOMBS_PLAYER_ODDS, 0.25);
+            InspectSample s = rig.runtime.inspect.sample(0, 100, 0);
+            String on = Inspector.line(InspectLayer.OVERVIEW, s);
+            assertTrue(on.contains("punishing layer on") && on.contains("odds 0.25") && on.contains("1.25x"), on);
+            assertTrue(s.bombReachM >= 0, "the reach the bombs give now");
+            InspectSample back = new InspectSample().slots(s.slots(), 0, 100, 0, -1, 0, s.volcano, s.reservoirId);
+            assertEquals(on, Inspector.line(InspectLayer.OVERVIEW, back), "a client with the mod shows the same line");
+            rig.runtime.settings.set(me.alex4386.typhon.core.settings.Settings.PUNISHING_DISCLOSE, 0);
+            String hidden = Inspector.line(InspectLayer.OVERVIEW, rig.runtime.inspect.sample(0, 100, 0));
+            assertFalse(hidden.contains("punishing"), hidden);
+        }
+    }
 }

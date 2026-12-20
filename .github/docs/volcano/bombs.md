@@ -46,4 +46,6 @@ Bombs are often still partially molten upon landing:
 
 By default bombs follow physics only. The world setting `punishing.enabled` turns on a gameplay layer in which bombs
 hit players in the open a little more often (`punishing.bombs.playerOdds`). Players in creative or
-spectator, flying, gliding or just respawned are left out. See [settings](../settings.md).
+spectator, flying, gliding or just respawned are left out. Bombs still land only where they would anyway,
+so a player out of their reach is never hit. With `punishing.disclose` on, the inspect tool's overview line
+says the layer is on and shows its odds and how far the bombs land. See [settings](../settings.md).

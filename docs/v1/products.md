@@ -8185,6 +8185,29 @@ Taken from the P27 plan's recommended answers; they bind the later substeps.
 - Tests: `BombHitsTest.aPassCopiesWhichPlayersAreEligible`, `SettingsDocTest`, and the Fabric
   game test `creativeFlyingOrJustRespawnedPlayersAreNotEligible`.
 
+#### As built, P27b
+
+- `BombField.tilt` runs once per hit pass, before any target is owed. For each thrown vent with k > 0
+  it sweeps the eligible players in the open first and sums their natural λ per launch and size.
+- P_S is that sum over the pass's clasts of the launch and size (the pattern's `hitShare` summed over
+  its entries, `Pattern.sizeShares`, made once per pattern). E[w] = 1 + k·P_S, capped at P_S ≤ 1.
+- In `owe`, an eligible player in the open owes λ·(1 + k)/E[w]; roofs and other players owe λ/E[w].
+  A sheltered player owes nothing, as before.
+- k is read per vent from the vent's settings layer at each step (`Vent.odds`); 0 while
+  `punishing.enabled` is off. Steam blasts take it from the layer they are thrown with.
+- With k = 0, the gate off or no eligible player in the open, the pass keeps no E[w] and `owe` takes
+  the branch without a multiply: bit-identical.
+- Books: `hitsTiltedExtra` (owed minus the natural rate, all targets); per-target totals for tests.
+- Disclosure: with `punishing.disclose` on, the inspect overview line says the layer is on, its odds,
+  the most it multiplies a player's hits by (1 + k), and the bombs' reach now (`BombField.reachM`,
+  the farthest over the volcano's vents). Two new sample slots carry it to the mod's panel.
+- `Vent.odds` is not saved: neither is the mass a vent has thrown and not yet aimed (`hitKg`), so a
+  reopened world owes no hits from before the save, tilted or not (as before P27b).
+- Tests: `BombTiltTest` (k = 0 and gate off bit-identical in hits, owed, left and ledger; the exact
+  tilted rate per size and its bounds; out of reach never hit at k = 3; sheltered, ineligible players
+  and roofs owe at most the natural rate, roofs exactly λ/E[w]; deposit unchanged and replay
+  identical) and `InspectorTest.theOverviewDisclosesThePunishingLayerWhereItIsOn`.
+
 ### P28: eruption sounds and BlueMap markers
 
 - Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust
