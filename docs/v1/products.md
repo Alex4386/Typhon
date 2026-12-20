@@ -9608,6 +9608,100 @@ Deviations and limits:
    2002 eq. 19 asks for the slope height). Strength per trial mass is not done.
 8. Nothing requests a search in a live world yet, so the tick guard sees no change from P22b.
 
+#### As built, P22c
+
+The search now reads the world's rock, alteration, damage, water and uplift, and searches again
+where they change. A live world now runs searches (see the last limit).
+
+The inputs (`products/flank/FlankInputs`, pure, after a `Ground` the world gives):
+
+- Each column is a depth profile: up to 32 levels, at least a block thick, down to twice the
+  edifice's relief (`FlankInputs.layout`). A base takes the level its depth falls in
+  (`FlankColumns.levels`, read by `Bishop3D`). Below the profile the deepest level holds.
+- Rock at a level's middle: the heat field's cell material, else the crust's kind. Strength is
+  `RockTable.slopeStrength` over the relief. Loose kinds and voids get c = 0 and the residual
+  friction.
+- Magma: a molten share m takes that share of c and tan φ away.
+- Alteration a: c × (1 − 0.4 a), tan φ × (1 − 0.366 a), unit weight × (1 − 0.125 a). These are
+  Reid et al. 2001's fresh and highly altered classes (40°, 500 kPa, 24 kN/m³ to 28°, 300 kPa,
+  21 kN/m³), taken as shares of the Hoek–Brown fresh value. Their lightly altered class (35°,
+  400 kPa) is the line's middle within 0.6°.
+- Damage: a level whose band holds a failed stress cell takes c = 0 and tan φ no more than
+  `stress.residualFriction` (Reid et al. 2010: 35° with cohesion to 27–29° without).
+- Water: the water table, no higher than the ground, is the piezometric surface. Where the ground
+  boils, what `PorePressure` gives over the hydrostatic pressure is the level's extra pressure.
+- Uplift: what `DeformationWriter.wanted` gives less the whole blocks written. P20 writes the rest
+  to blocks, so heights do not count it twice.
+- Seeds: failed cells under neighbouring columns, within a column's width in height, are joined.
+  Groups of 4 or more get Kåsa's least-squares sphere. A sphere whose centre is above the group and
+  whose radius fits the grid puts its nearest lattice node into each level's first pass.
+
+Searching again (`FlankStability`, `FlankSearch.update`):
+
+- Marks, with no timer: the surface model's cells (`SurfaceModel` listener), a water patch's step
+  (`Groundwater.onPatchStepped`), alteration (`Groundwater.onAltered`, over the groundwater's cell),
+  a failed stress cell (`StressCells.listen`), a deformation quad scanned
+  (`DeformationWriter.scanned`). The two groundwater listeners now add up instead of replacing.
+- A marked grid column is read again on the tick, in pieces of 8 levels. It counts as changed if
+  its strength or weight changed at all, or its ground, water table or extra pore head moved by a
+  block or more. A column marked for water alone is read in full only if its table moved by a
+  block or its ground boils.
+- Changed columns are written into the search's ground and `FlankSearch.update` runs on a worker.
+  It runs again only the nodes whose masses covered a changed column, then refines and seeds as a
+  whole search does. A column whose minimum rose gets back the other nodes that covered it.
+- A whole search is asked for when the surface changes in the grid's 10-column buffer, when the
+  ground within 2048 blocks of a never-searched vent changes, or when the vent's own columns change
+  on a volcano with no footprint yet.
+- A result built on a search that is no longer the volcano's is dropped, and a whole search asked.
+
+Measured:
+
+- `FlankInputsTest`, a 500 m tuff edifice (40° to 200 m, then 10°):
+  - alteration through 400 m × 400 m of the upper east flank: global F 5.06 to 3.84 (−24 %, Reid
+    et al. 2001's simplified case: 20–30 %), the critical surface on the east flank. The same
+    alteration on the gentle lower west flank: F unchanged.
+  - water table at 50 m: F 5.06; at 350 m: 4.08.
+  - a failed bowl under the east flank: F 3.55, three seed nodes searched, the critical surface
+    within two levels of the bowl under its mass.
+  - 25 m of Mogi uplift on the upper east flank: that flank's F 5.12 to 5.03 (−1.8 %; Reid et al.
+    2000 found about 3 % at Mount St. Helens).
+  - 1000 quiet ticks: no search. A water step with no table change: read again, nothing searched.
+    Alteration in one corner: 521 of 4383 nodes run again, 0.29 s against 1.68 s, global F the
+    same as a whole search's, and fewer than 5 % of columns more than 2 % off a whole search.
+- `FlankSearchTest` and `FlankStabilityTest` give the P22b numbers bit for bit.
+- `FlankStabilityBenchmark`: 144 columns changed on the 128-column cone: 0.53 s and 888 nodes,
+  against 2.53 s and 5244 nodes for the whole search.
+
+Deviations and limits:
+
+1. One unit weight per column, the top level's rock.
+2. A level takes its band's weakest ground for damage only. Rock, alteration and magma are
+   sampled at the level's middle.
+3. A grid column is read at its middle block. Failed cells or alteration elsewhere in a wide
+   column are not seen.
+4. A change under a block waits (ground, table, extra pore head), as the deformation writer's
+   does. Strength changes always count.
+5. Thermal pressurisation is not in yet (P22d). Quake loading is P22e.
+6. The marks bound what is looked at. Changes outside a volcano's grid are not seen until one
+   reaches the buffer; a flank that grows past it without touching the buffer is missed.
+7. Memory: a volcano keeps its search state (the ground with its profile and each level's maps),
+   about 10 MB on the largest grid.
+8. The heat field's materials, the plumbing and `StressCells` needed no change; the plan listed
+   them.
+9. A live world now asks for searches: the first change near a volcano, then changes on its
+   flanks. The snapshot runs in budgeted pieces and the searches on workers. The tick guard is
+   left to the integration build.
+10. `WorldRuntimeTest.aRescaleFreezesTheLavaAndStartsANewField` fails with and without this step
+    (15 molten blocks left); not looked into here.
+
+Owner decisions taken as recommended (owner: pending review):
+
+- Q2, alteration: it lowers friction as well as cohesion for FS, flagged.
+  `Seismicity.weakness` (c and T to zero) is unchanged in this stage. The disagreement goes into
+  the thresholds table in P22f.
+- Q6, dike push: no direct thrust force. Intrusion enters as steepened ground (the uplift) and
+  pore pressure, as in Reid et al. 2000 and 2010.
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
