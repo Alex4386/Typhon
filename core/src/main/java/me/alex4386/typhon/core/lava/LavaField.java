@@ -115,7 +115,7 @@ public final class LavaField {
     /** Heat that turns a kilogram of sea water into steam, apart from warming it to the boil (J/kg). */
     private static final double WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
     private static final int OPEN = 0, WALL = 1, UNREAD = 2;
-    public static final int FORMAT = 2;
+    public static final int FORMAT = 3;
 
     static final class Cell {
         final int x, z;
@@ -169,6 +169,8 @@ public final class LavaField {
         boolean fed, queued, vent, asked;
         /** The frozen cell this one stands on, if that was not written yet. */
         Cell below;
+        /** The last {@link #pile} walk that reached this cell. */
+        int walked;
         final Cell[] neighbours = new Cell[8];
         LavaCells.Region region;
         int slot;
@@ -198,7 +200,7 @@ public final class LavaField {
 
     /**
      * Where the volume is and how far the lava got.
-     * {@code eruptedM3 = pendingM3 + fieldM3 + solidifiedM3 + droppedM3}, and
+     * {@code eruptedM3 = pendingM3 + fieldM3 + solidifiedM3 + droppedM3 + removedM3}, and
      * {@code solidifiedM3 = placedBlocks × m³ per block + residualM3}.
      *
      * @param eruptedM3 everything handed to the field so far
@@ -209,6 +211,7 @@ public final class LavaField {
      * @param residualM3 of that, not standing as blocks: what this field left on its columns thinner than
      *     a block, less what it found there and built into blocks (so it can be negative)
      * @param droppedM3 lava that was saved and that the blocks no longer showed when it was read back
+     * @param removedM3 molten lava taken off the field as another product ({@link #remove}): a dome's collapse
      * @param placedBlocks blocks of rock the frozen lava made
      * @param waitingBlocks of those blocks, not yet written to the world (block budget, or their column is closed)
      * @param waitingCells columns whose frozen lava is not written yet; the blocks they showed as lava are
@@ -229,7 +232,17 @@ public final class LavaField {
             double droppedM3, long placedBlocks, long waitingBlocks, int waitingCells, int cells, int activeCells,
             int sleepingCells,
             double lengthM, double areaM2, double seconds, double lagSeconds, double steamKgPerS,
-            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds, double drainedM3) {}
+            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds, double drainedM3, double removedM3) {}
+
+    /**
+     * The pile of molten lava standing over a column, as an observer would measure a dome: the lava's thickness at the
+     * column, crust included (m); the farthest a column of the pile lies from it (m, centre to centre); and the volume of
+     * the pile (m³). The pile is the column and the columns joined to it through columns at least a block thick (where
+     * the thickness falls under a block, the pile ends). Frozen lava is ground, not pile.
+     */
+    public record Pile(double heightM, double radiusM, double volumeM3) {
+        public static final Pile NONE = new Pile(0, 0, 0);
+    }
 
     public final LavaWorld lava;
     /** Uid of the volcano and the field's name in it: what region files call this field. */
@@ -266,6 +279,15 @@ public final class LavaField {
     private double seconds, debt, skippedS, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
     /** Lava that drained back into its vent ({@link #drain}), m³: taken off {@link #eruptedM3} as it goes. */
     private double drainedM3;
+    /** Molten lava taken off as another product ({@link #remove}), m³: it erupted, so it stays in {@link #eruptedM3}. */
+    private double removedM3;
+    /** Changes to the cells outside a step ({@link #drain}, {@link #remove}): with the step count, when a {@link #pile} is stale. */
+    private long edits;
+    /** The last {@link #pile} read, where, at which step and edit, and the walk's own count and queue (reused). */
+    private Pile pile = Pile.NONE;
+    private long pileKey = Long.MIN_VALUE, pileSteps = -1, pileEdits = -1;
+    private int walks;
+    private final ArrayDeque<Cell> walk = new ArrayDeque<>();
     /** Heat this field's lava has given to the ground since the field was made (J): what the world's heat field receives. */
     private double groundLossJ;
     /** Sum of the thickness of every molten cell (m). */
@@ -1356,7 +1378,7 @@ public final class LavaField {
         return new Stats(eruptedM3, pending, (standingM + expectedM) * area, solidifiedM3, residualM3, droppedM3,
                 placedBlocks, waitingBlocks + expectedBlocks, waitingCells + expectedFrozen, cells, active.size(),
                 liveCells - active.size(), lengthM,
-                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS, drainedM3);
+                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS, drainedM3, removedM3);
     }
 
     /**
@@ -1436,6 +1458,7 @@ public final class LavaField {
         double m3 = melt * area;
         eruptedM3 -= m3;
         drainedM3 += m3;
+        edits++;
         if (cell.asleep) wake(cell);
         double head = cell.base * block + cell.above();
         for (int k = 0; k < 8; k++) {
@@ -1445,6 +1468,65 @@ public final class LavaField {
         if (!cell.region.dirty) lava.touch(cell.region);
         show(cell);
         return m3;
+    }
+
+    /**
+     * Takes up to {@code m3} of molten lava off the top of a column, crust first, as another product (a dome's
+     * collapse, products P17); returns what it took (m³). The neighbours standing higher wake and flow into the hole.
+     * The lava erupted, so it stays in the books as {@link Stats#removedM3}. Only molten lava: frozen dome rock is ground,
+     * which the terrain writer removes.
+     */
+    public double remove(int x, int z, double m3) {
+        Cell cell = molten(x, z);
+        if (cell == null || !(m3 > 0) || !(cell.h > 0)) return 0;
+        double take = Math.min(cell.h, m3 / area);
+        cell.crust = Math.max(0, cell.crust - take);
+        cell.h -= take;
+        standingM -= take;
+        double taken = take * area;
+        removedM3 += taken;
+        edits++;
+        if (cell.asleep) wake(cell);
+        double head = cell.base * block + cell.above();
+        for (int k = 0; k < 8; k++) {
+            Cell other = cell.neighbours[k];
+            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
+        }
+        if (!cell.region.dirty) lava.touch(cell.region);
+        show(cell);
+        return taken;
+    }
+
+    /**
+     * The pile of molten lava over the column (x, z) ({@link Pile}); {@link Pile#NONE} where none stands. Reading changes
+     * nothing. A walk over the pile's columns; the answer is kept until the field steps or is changed, so a report or the
+     * inspect tool asking again within a step costs nothing.
+     */
+    public Pile pile(int x, int z) {
+        long key = Keys.column(x, z);
+        if (key == pileKey && steps == pileSteps && edits == pileEdits) return pile;
+        pileKey = key;
+        pileSteps = steps;
+        pileEdits = edits;
+        Cell start = lava.columns.get(key);
+        if (start == null || start.field != this || start.rock >= 0 || !(start.h > 0)) return pile = Pile.NONE;
+        double radius = 0, volume = 0;
+        if (start.h >= block) {
+            int mark = ++walks;
+            start.walked = mark;
+            walk.add(start);
+            while (!walk.isEmpty()) {
+                Cell c = walk.poll();
+                volume += c.h * area;
+                radius = Math.max(radius, Math.hypot(c.x - x, c.z - z) * block);
+                for (Cell n : c.neighbours) {
+                    if (n == null || n.walked == mark || n.rock >= 0 || n.h < block) continue;
+                    n.walked = mark;
+                    walk.add(n);
+                }
+            }
+        }
+        return pile = new Pile(start.h, radius, volume);
     }
 
     /** Crust over the lava in a column (m). */
@@ -1562,7 +1644,7 @@ public final class LavaField {
      */
     public long stateHash() {
         long hash = 0x9E3779B97F4A7C15L;
-        hash = mix(hash, seconds, debt, eruptedM3, solidifiedM3, residualM3, groundLossJ, standingM);
+        hash = mix(hash, seconds, debt, eruptedM3, solidifiedM3, residualM3, groundLossJ, standingM, removedM3);
         hash = mix(hash, coolCalls, placedBlocks, liveCells, active.size());
         for (int i = 0; i < liveCells; i++) {
             Cell c = molten(i);
@@ -1672,6 +1754,7 @@ public final class LavaField {
         totals.addProperty("residualM3", residualM3);
         totals.addProperty("droppedM3", droppedM3);
         totals.addProperty("drainedM3", drainedM3);
+        totals.addProperty("removedM3", removedM3);
         totals.addProperty("lengthM", lengthM);
         totals.addProperty("placedBlocks", placedBlocks);
         o.add("totals", totals);
@@ -1715,7 +1798,8 @@ public final class LavaField {
         if (Json.int32(origin, "x") != originX || Json.int32(origin, "z") != originZ)
             throw new IOException("lava field: saved with another origin");
         JsonObject totals = Json.object(o, "totals");
-        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "drainedM3", "lengthM", "placedBlocks");
+        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "drainedM3", "removedM3", "lengthM",
+                "placedBlocks");
         ArrayList<Source> read = new ArrayList<>();
         for (JsonElement e : Json.array(o, "sources")) {
             if (!e.isJsonObject()) throw new IOException("lava field: a source is not an object");
@@ -1740,7 +1824,7 @@ public final class LavaField {
         double clock = Json.number(o, "clockS"), owed = Json.number(o, "debtS");
         double erupted = Json.number(totals, "eruptedM3"), solidified = Json.number(totals, "solidifiedM3");
         double residual = Json.number(totals, "residualM3"), dropped = Json.number(totals, "droppedM3");
-        double length = Json.number(totals, "lengthM"), drained = Json.number(totals, "drainedM3");
+        double length = Json.number(totals, "lengthM"), drained = Json.number(totals, "drainedM3"), removed = Json.number(totals, "removedM3");
         long placed = Json.integer(totals, "placedBlocks");
         seconds = clock;
         debt = owed;
@@ -1750,6 +1834,7 @@ public final class LavaField {
         residualM3 += residual;
         droppedM3 += dropped;
         drainedM3 = drained;
+        removedM3 = removed;
         placedBlocks += placed;
         lengthM = length;
         sources.addAll(read);

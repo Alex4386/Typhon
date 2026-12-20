@@ -1563,7 +1563,7 @@ final class CoarseSprint {
      */
     private void record(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double endPa, double erupted, int ventY, double radius) {
         me.alex4386.typhon.core.physics.VentOutput rep = Conduit.solve(in, magma, startPa, env);
-        double lava = 0, dome = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, pdcSolids = 0, wet = 0, surfaced = 0, perVolumeS = 0,
+        double lava = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, pdcSolids = 0, wet = 0, surfaced = 0, perVolumeS = 0,
                 top = rep.plumeHeightM;
         // the output whose collapse stands for the eruption's: of the opening and the samples, the one that collapsed most
         me.alex4386.typhon.core.physics.VentOutput collapse = rep.pdcSolidsKgPerS() > 0 ? rep : null;
@@ -1574,7 +1574,6 @@ final class CoarseSprint {
             double m = o.massRateKgPerS;
             if (!(m > 0)) continue;
             lava += o.lavaKgPerS / m;
-            dome += o.domeKgPerS / m;
             bomb += o.bombKgPerS / m;
             hot += o.hotFallKgPerS() / m;
             burst += o.burstKgPerS / m;
@@ -1594,7 +1593,6 @@ final class CoarseSprint {
             // no sample flowed: the opening's output stands for it all
             double m = Math.max(rep.massRateKgPerS, 1e-30);
             lava = rep.lavaKgPerS / m;
-            dome = rep.domeKgPerS / m;
             bomb = rep.bombKgPerS / m;
             hot = rep.hotFallKgPerS() / m;
             burst = rep.burstKgPerS / m;
@@ -1607,17 +1605,17 @@ final class CoarseSprint {
             perVolumeS = rep.drainM3PerS > 0 ? 1 / rep.drainM3PerS : 0;
             n = 1;
         }
-        double sum = lava + dome + bomb + ash + pdc, mass = erupted * magma.density();
+        double sum = lava + bomb + ash + pdc, mass = erupted * magma.density();
         double f = sum > 0 ? mass / sum : 0;
         double durationS = erupted / n * perVolumeS;
         // named as the classifier names a live vent: the fall-back estimated to land hot counts as lava; the record keeps
         // the effused lava and all that was thrown, which the launcher lands (AgedProducts)
-        EruptionClassifier.Style style = EruptionClassifier.style(sum, lava + hot, dome, Math.max(0, bomb - hot), burst, ash, pdc, surfaced,
+        EruptionClassifier.Style style = EruptionClassifier.style(sum, lava + hot, Math.max(0, bomb - hot), burst, ash, pdc, surfaced,
                 rep.exitViscosityPaS, top);
         if (style == null) style = EruptionClassifier.style(rep);
         Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
                 magma.crystalFraction(),
-                (lava + dome) * f, bomb * f, ashSolids * f, pdcSolids * f, wet * f, env.waterDepthM(), top, durationS, true);
+                lava * f, bomb * f, ashSolids * f, pdcSolids * f, wet * f, env.waterDepthM(), top, durationS, true);
         eruptions.add(e);
         double umbrellaM = rep.column != null && rep.column.buoyant() ? rep.column.umbrellaRadiusM(durationS / 2, p.config.umbrellaShape) : 0;
         double[] tephra = e.ashKg() > 0 ? p.world.tephra.summary(p.site.x, p.site.z, magma.silicaWt(), rep, umbrellaM, p.settings) : null;

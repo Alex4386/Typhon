@@ -99,7 +99,7 @@ public final class ConduitState implements MagmaFeed {
      */
     boolean record(VentOutput out, double dtS, double eruptingS) {
         if (!(out.massRateKgPerS > 0) || !(dtS > 0)) return false;
-        recLavaKg += (out.lavaKgPerS + out.domeKgPerS) * dtS;
+        recLavaKg += out.lavaKgPerS * dtS;
         recBombKg += out.bombKgPerS * dtS;
         recAshKg += out.ashSolidsKgPerS() * dtS; // the solids: the gas the ash went up with leaves as gas
         recPdcKg += out.pdcSolidsKgPerS() * dtS; // the solids, as of the ash

@@ -731,7 +731,7 @@ class TickGuardTest {
                 Plumbing.Poll poll = p.poll(vent);
                 me.alex4386.typhon.core.plumbing.ConduitState k = p.conduit(vent);
                 boolean on = k != null && k.system.erupting;
-                double supply = on ? poll.tick().vent().lavaM3PerS() + poll.tick().vent().domeM3PerS() : 0;
+                double supply = on ? poll.tick().vent().lavaM3PerS() : 0;
                 effusedM3[0] += supply * poll.seconds();
                 java.util.Set<Long> columns = new java.util.HashSet<>();
                 if (supply > 0) {

@@ -203,7 +203,7 @@ class LightningTest {
         Lightning l = new Lightning();
         for (int i = 0; i < 1000; i++) {
             VentOutput o = new VentOutput();
-            o.domeKgPerS = o.massRateKgPerS = 1e4;
+            o.lavaKgPerS = o.massRateKgPerS = 1e4;
             l.step(1, "main", 0, 100, 0, o, 0, TICK_S, SCALE, settings);
             l.step((i + 1) * TICK_S, StepBudget.unlimited());
         }

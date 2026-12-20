@@ -281,9 +281,25 @@ public final class Inspector {
         plants(x, z, out);
         forecast(p, out);
         punishing(v, out);
+        pile(v, x, z, out);
         out.probeDepth = 0;
         out.probeM = 0;
         return out;
+    }
+
+    /** The molten pile over the vent whose lava stands at (x, z): the observed dome (products P16e); NaN where none does. */
+    private static void pile(WorldVolcano v, int x, int z, InspectSample out) {
+        out.pileHeightM = out.pileRadiusM = out.pileVolumeM3 = Double.NaN;
+        if (v == null || !(out.f.lavaThicknessM > 0)) return;
+        for (WorldVolcano.Vent vent : v.vents()) {
+            me.alex4386.typhon.core.lava.LavaField field = v.lava(vent.name());
+            if (field == null || !(field.standingM(x, z) > 0)) continue;
+            me.alex4386.typhon.core.lava.LavaField.Pile pile = field.pile(vent.x(), vent.z());
+            out.pileHeightM = pile.heightM();
+            out.pileRadiusM = pile.radiusM();
+            out.pileVolumeM3 = pile.volumeM3();
+            return;
+        }
     }
 
     /** The stress layer of a sample: the rock of the stress field of the volcano whose ground it is. */
@@ -766,6 +782,7 @@ public final class Inspector {
             case GAS -> f("CO2 %.0f ppm | SO2 %.1f ppm | H2S %.1f ppm | sulfur %.2f kg/m2", s.f.co2Ppm, s.f.so2Ppm, s.f.h2sPpm, s.f.sulfurKgPerM2);
             case LAVA -> s.f.lavaThicknessM > 0
                     ? f("Lava %.1f m thick, %.0f C, crust %.2f m", s.f.lavaThicknessM, s.f.lavaTemperatureC, s.f.lavaCrustM)
+                    + (s.pileHeightM > 0 ? f(" | over its vent %.1f m, %.0f m3 reaching %.0f m out", s.pileHeightM, s.pileVolumeM3, s.pileRadiusM) : "")
                     : f("No lava here (ground %.0f C)", s.f.temperatureC);
             case MAGMA -> (s.f.magmaFraction > 0
                     ? f("Magma %.1f wt%% SiO2, %.0f C, %.0f %% crystals (%s)", s.f.silicaWt, s.f.temperatureC, s.f.crystalFraction * 100, drawn(s))

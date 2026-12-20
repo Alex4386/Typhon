@@ -2,15 +2,14 @@ package me.alex4386.typhon.core.physics;
 
 /** What comes out of the vent, as rates averaged over one step. All zero when nothing erupts. */
 public final class VentOutput {
-    /** All erupted magma (kg/s) = lava + dome + bombs + ash + pdc. */
+    /** All erupted magma (kg/s) = lava + bombs + ash + pdc. */
     public double massRateKgPerS;
     /**
      * Lava effused at the vent (kg/s): what the hosts feed there. Fountain clots that land hot and coalesce are not
-     * in it; the launcher adds them where they land ({@link #fountainKgPerS}).
+     * in it; the launcher adds them where they land ({@link #fountainKgPerS}). Lava too stiff to run off piles up over
+     * the vent as a dome in the lava field ({@code LavaField.pile}); it is not a product of its own.
      */
     public double lavaKgPerS;
-    /** Lava too stiff to flow, piling up over the vent (kg/s). */
-    public double domeKgPerS;
     /**
      * Clasts thrown out (kg/s): the fountain, the column's fall-back and the bursts, hot or cold, all of which the
      * launcher lands ({@code BombField}); their number a second at {@link #bombDiameterM} each (the bursts' at the same
@@ -175,10 +174,6 @@ public final class VentOutput {
         return magmaDensityKgPerM3 > 0 ? (lavaKgPerS + hotFallKgPerS()) / magmaDensityKgPerM3 : 0;
     }
 
-    public double domeM3PerS() {
-        return magmaDensityKgPerM3 > 0 ? domeKgPerS / magmaDensityKgPerM3 : 0;
-    }
-
     /**
      * The solid part of {@link #ashKgPerS} (kg/s). The rates here are of magma with the free gas it carries; the ash's
      * share of that gas, {@link #exitGasFraction} of what rose, leaves as gas ({@link #h2oKgPerS}), not as tephra.
@@ -232,7 +227,6 @@ public final class VentOutput {
     public VentOutput scaleRates(double factor) {
         massRateKgPerS *= factor;
         lavaKgPerS *= factor;
-        domeKgPerS *= factor;
         bombKgPerS *= factor;
         bombsPerS *= factor;
         fountainKgPerS *= factor;
@@ -321,7 +315,6 @@ public final class VentOutput {
         }
         massRateKgPerS += weight * o.massRateKgPerS;
         lavaKgPerS += weight * o.lavaKgPerS;
-        domeKgPerS += weight * o.domeKgPerS;
         bombKgPerS += weight * o.bombKgPerS;
         bombsPerS += weight * o.bombsPerS;
         fountainKgPerS += weight * o.fountainKgPerS;

@@ -51,7 +51,7 @@ class PelesHairTest {
     void glassIsPartOfTheAshAndFollowsItsRates() {
         VentOutput o = basalt(1150);
         // the books: erupted = lava + dome + bombs + ash + pdc, with no glass term
-        assertEquals(o.massRateKgPerS, o.lavaKgPerS + o.domeKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS, 1e-9 * o.massRateKgPerS);
+        assertEquals(o.massRateKgPerS, o.lavaKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS, 1e-9 * o.massRateKgPerS);
         double glass = o.glassKgPerS;
         Conduit.column(o, Column.Air.STANDARD, FOUNTAIN.config());
         assertEquals(glass, o.glassKgPerS, "the column taken again");

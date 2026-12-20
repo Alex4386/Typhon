@@ -179,7 +179,7 @@ public final class FabricVolcano {
             }
             LavaField lava = lava(vent);
             if (!lava.scale.equals(scale())) continue; // re-scaled: the old field only writes the rock it still owes closed columns
-            double supply = enabled() && v.erupting ? v.out.lavaM3PerS() + v.out.domeM3PerS() : 0;
+            double supply = enabled() && v.erupting ? v.out.lavaM3PerS() : 0;
             ConduitState conduit = core.plumbing.conduit(vent.name());
             List<ConduitState.Source> segments = conduit == null ? List.of() : conduit.sources(scale().horizontalMetresPerBlock());
             long[] columns;

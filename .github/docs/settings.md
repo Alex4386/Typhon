@@ -101,7 +101,7 @@ Every setting is looked up through four layers:
 | `conduit.thermalDiffusivity` | 1.0E-6 | m²/s | live | volcano | Thermal diffusivity of the rising magma: with the critical Graetz number it sets how slowly magma may rise before it freezes in the conduit. |
 | `conduit.criticalGraetz` | 10 | ratio | live | volcano | Graetz number below which rising magma freezes in the conduit: the end of an eruption. |
 | `conduit.brittleStress` | 100000000 | Pa | live | volcano | Stress at which melt breaks like glass instead of flowing (Papale 1999): brittle fragmentation makes fine ash. |
-| `conduit.domeViscosity` | 1000000000 | Pa·s | live | volcano | Lava viscosity at which lava piles up as a dome instead of flowing away. |
+| `conduit.domeViscosity` | 1000000000 | Pa·s | live | volcano | Lava viscosity that weighs the share of a stiff exit lost to dome collapses (a shortcut until dome stability). |
 | `clast.ashMedian` | 5.0E-4 | m | live | volcano | Median size of brittle ash fragments before the gas correction. |
 | `clast.fluidMedian` | 0.05 | m | live | volcano | Median size of fluid spatter. Its finest part, under 0.3 mm, goes up as Pele's hair and tears. |
 | `clast.sigmaPhi` | 2 | phi | live | volcano | Spread of the log-normal fragment sizes. |

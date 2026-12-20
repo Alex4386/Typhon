@@ -278,6 +278,9 @@ public final class Reports {
             LavaField.Stats s = lava.stats();
             b.line("Lava: %.0f m3 molten in %d columns (%d moving), %.0f m3 frozen, reached %.0f m", s.fieldM3(), s.cells(), s.activeCells(),
                     s.solidifiedM3(), s.lengthM());
+            LavaField.Pile pile = lava.pile(vent.x(), vent.z());
+            if (pile.heightM() > 0)
+                b.line("Over the vent: lava %.1f m thick, %.0f m3 in a pile reaching %.0f m out", pile.heightM(), pile.volumeM3(), pile.radiusM());
         }
         me.alex4386.typhon.core.products.BombField bombs = v.world.products.bombs();
         double reach = bombs == null ? 0 : bombs.reachM(v.uid(), vent.name());
@@ -354,6 +357,11 @@ public final class Reports {
         lava.addProperty("longestFlowLength", s == null ? 0 : v.scale().metresToBlocks(s.lengthM()));
         lava.addProperty("moltenM3", s == null ? 0 : s.fieldM3());
         lava.addProperty("frozenM3", s == null ? 0 : s.solidifiedM3());
+        // the observed dome: the molten pile over the vent (products P16e)
+        LavaField.Pile pile = field == null ? LavaField.Pile.NONE : field.pile(vent.x(), vent.z());
+        lava.addProperty("pileHeightM", pile.heightM());
+        lava.addProperty("pileRadiusM", pile.radiusM());
+        lava.addProperty("pileVolumeM3", pile.volumeM3());
         o.add("lava", lava);
         Magma m = c != null && c.feed() != null && c.feed().magma() != null ? c.feed().magma() : v.ventMagma(vent.name());
         JsonObject magma = magma(m);

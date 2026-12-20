@@ -419,7 +419,7 @@ public final class Conduit {
         // all the drained lava is thrown again (the fixed point's last f is within its tolerance of it)
         double recycled = dilution > 1 ? drainbackKgPerS : 0;
 
-        double lava = 0, dome = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM, glass = 0;
+        double lava = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM, glass = 0;
         o.grainMedianM = c.fluidClastMedianM;
         o.grainSigmaPhi = c.clastSigmaPhi;
         o.exitGasFraction = carriedGas;
@@ -429,13 +429,14 @@ public final class Conduit {
             o.exitViscosityPaS = m.viscosity(dissolvedAtVent);
             o.porosity = porosity(carriedGas, rho, rt, exit);
             o.residualWaterWt = dissolvedAtVent;
-            double domeShare = o.exitViscosityPaS / (o.exitViscosityPaS + c.domeViscosityPaS);
-            // shortcut: a dome's collapsing share is taken as its remaining gas porosity relative to
-            // the fragmentation porosity; replace with a dome stability model when domes are built in-world.
+            // All of an unfragmented exit is lava: whether it runs off or piles up over the vent as a dome is the lava
+            // field's to show (products P16e), not a share set here.
+            // Shortcut kept until P17's dome stability (flagged): a stiff exit loses a share to collapses, weighed by its
+            // viscosity against conduit.domeViscosity and by its remaining gas porosity against the fragmentation porosity.
+            double stiff = o.exitViscosityPaS / (o.exitViscosityPaS + c.domeViscosityPaS);
             double collapsing = o.porosity / c.fragmentationPorosity;
-            lava = main * (1 - domeShare);
-            dome = main * domeShare * (1 - collapsing);
-            pdc = main * domeShare * collapsing;
+            pdc = main * stiff * collapsing;
+            lava = main - pdc;
         } else {
             // the melt quenches into clasts at the fragmentation level with the water it holds there
             o.residualWaterWt = Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure));
@@ -547,7 +548,6 @@ public final class Conduit {
             if (mixing > 0) wet = parts[0].weight() * parts[0].share() + parts[1].weight() * parts[1].share();
             double dry = 1 - wet;
             lava *= dry;
-            dome *= dry;
             bombs *= dry;
             fountain *= dry;
             burst *= dry;
@@ -622,7 +622,6 @@ public final class Conduit {
 
         o.massRateKgPerS = erupted;
         o.lavaKgPerS = lava;
-        o.domeKgPerS = dome;
         o.bombKgPerS = bombs;
         // the drained lava is thrown again with the fountain, all of it as clots (flag: none of it goes up the column)
         o.fountainKgPerS = fountain + recycled;

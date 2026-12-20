@@ -369,7 +369,7 @@ public class VolcanoAutoStart {
         // and the vent's vesicles, whether the vent's chunk is loaded or not; the field keeps what a closed vent column
         // cannot take yet.
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
-        vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), magma, out.porosity);
+        vent.lavaFlow.setSupply(out.lavaM3PerS(), magma, out.porosity);
 
         // Bombs: the engine's own per-style count is switched off; core lands the erupted bombs as deposits (products P3).
         vent.explosion.settings.minBombCount = 0;

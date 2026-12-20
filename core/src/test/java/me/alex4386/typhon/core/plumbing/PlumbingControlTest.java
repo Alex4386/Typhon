@@ -120,7 +120,7 @@ class PlumbingControlTest {
         assertTrue(poll.tick().started() && !poll.tick().ended());
         assertTrue(poll.seconds() > 90, "the poll covers the time since the last one: " + poll.seconds());
         VentOutput out = poll.tick().vent();
-        assertTrue(out.massRateKgPerS > 0 && out.lavaKgPerS + out.ashKgPerS + out.bombKgPerS + out.domeKgPerS > 0);
+        assertTrue(out.massRateKgPerS > 0 && out.lavaKgPerS + out.ashKgPerS + out.bombKgPerS > 0);
         assertEquals(c.manual.fluxNowM3PerS(), out.drainM3PerS, 1e-9 * out.drainM3PerS);
         assertTrue(poll.tick().unrest().gasFluxKgPerS() > 0);
         List<PlumbingEvent> events = new ArrayList<>();

@@ -57,7 +57,7 @@ public final class ConduitConfig implements Cloneable {
     public double columnWindEntrainment = 0.5;
     /** Shape factor λ of the umbrella intrusion, R = (3λNq/2π)^{1/3} t^{2/3} (Suzuki & Koyaguchi 2009; Costa et al. 2013, verify). */
     public double umbrellaShape = 0.2;
-    /** Lava viscosity at which it piles up as a dome instead of flowing away (Pa·s). */
+    /** Lava viscosity that weighs the share of a stiff exit lost to dome collapses (Pa·s; shortcut until P17). */
     public double domeViscosityPaS = 1e9;
 
     // --- pyroclastic density current ---

@@ -384,7 +384,7 @@ public final class Settings {
     public static final Setting CONDUIT_BRITTLE_STRESS = conduit("brittleStress", 1e3, 1e12, 1e8, "Pa",
             "Stress at which melt breaks like glass instead of flowing");
     public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
-            "Lava viscosity at which it piles up as a dome instead of flowing away");
+            "Lava viscosity that weighs the share of a stiff exit lost to dome collapses (a shortcut until dome stability)");
 
     public static final Setting CLAST_ASH_MEDIAN = clast("ashMedian", 1e-7, 1, 5e-4, "m",
             "Median size of brittle ash fragments before the gas correction");

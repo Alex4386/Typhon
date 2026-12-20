@@ -74,8 +74,8 @@ class LavaFieldTest {
 
     static void assertConserved(LavaField field, TerrainWorld world) {
         LavaField.Stats stats = field.stats();
-        assertEquals(stats.eruptedM3(), stats.pendingM3() + stats.fieldM3() + stats.solidifiedM3() + stats.droppedM3(),
-                1e-6 * stats.eruptedM3(), "erupted = waiting at the vent + standing + rock");
+        assertEquals(stats.eruptedM3(), stats.pendingM3() + stats.fieldM3() + stats.solidifiedM3() + stats.droppedM3() + stats.removedM3(),
+                1e-6 * stats.eruptedM3(), "erupted = waiting at the vent + standing + rock + taken off as another product");
         assertEquals(stats.solidifiedM3(), field.scale.blocksToCubicMetres(stats.placedBlocks()) + stats.residualM3(),
                 1e-6 * stats.eruptedM3(), "rock = blocks + what is thinner than a block");
         assertEquals(stats.placedBlocks() - stats.waitingBlocks(), world.rockPlaced, "every block of rock counted is in the world");
@@ -194,6 +194,65 @@ class LavaFieldTest {
         assertTrue(basalt.thicknessM(0, 0) < 2, "basalt at the vent is " + basalt.thicknessM(0, 0) + " m thick");
         assertTrue(rhyolite.thicknessM(0, 0) > 15, "the dome is " + rhyolite.thicknessM(0, 0) + " m high");
         assertTrue(rhyolite.stats().areaM2() < basalt.stats().areaM2() / 10);
+    }
+
+    /** A crystal-rich rhyolite dome on flat ground (45 % crystals, as Soufrière's), left to settle for two hours. */
+    static LavaField settledDome(TerrainWorld world) {
+        Magma dome = new Magma(74, 850, 0.1, 0.45);
+        LavaField field = field(world, unbounded());
+        field.source(0, 0, 5, dome);
+        run(field, world, 30 * MINUTE);
+        field.source(0, 0, 0, dome);
+        run(field, world, 2 * HOUR);
+        return field;
+    }
+
+    @Test
+    void removeTakesFromTheTopCrustFirstWakesHigherNeighboursAndKeepsTheBooks() {
+        TerrainWorld world = plane();
+        LavaField field = settledDome(world);
+        double area = SCALE.columnAreaM2(), h = field.thicknessM(0, 0), crust = field.crustM(0, 0);
+        assertTrue(h > 15 && crust > 0, h + " m under " + crust + " m of crust");
+        assertTrue(field.standingM(1, 0) > 0, "the dome reaches past the vent");
+
+        // less than the crust: only crust goes, the melt under it stays
+        double melt = h - crust, first = 0.5 * crust * area;
+        assertEquals(first, field.remove(0, 0, first), 1e-9 * first);
+        assertEquals(h - 0.5 * crust, field.standingM(0, 0), 1e-9 * h);
+        assertEquals(melt, field.meltM(0, 0), 1e-9 * h);
+        assertEquals(first, field.stats().removedM3(), 1e-9 * first);
+        assertConserved(field, world);
+
+        // more than stands: it takes what there is and says so; the neighbours now stand higher and flow in
+        double left = field.standingM(0, 0) * area;
+        assertEquals(left, field.remove(0, 0, 10 * left), 1e-9 * left);
+        assertEquals(0, field.standingM(0, 0), 1e-9);
+        for (int k = 0; k < 8; k++) {
+            LavaField.Cell n = field.lava.columns.get(me.alex4386.typhon.core.platform.Keys.column(LavaField.DX[k], LavaField.DZ[k]));
+            assertTrue(n == null || n.rock >= 0 || !n.asleep, "a higher neighbour is awake");
+        }
+        assertEquals(first + left, field.stats().removedM3(), 1e-9 * left);
+        assertConserved(field, world);
+        assertEquals(0, field.remove(5_000, 5_000, 1), "nothing where no lava stands");
+        run(field, world, 10 * MINUTE);
+        assertTrue(field.standingM(0, 0) > 0, "the neighbours flowed into the hole");
+        assertConserved(field, world);
+    }
+
+    @Test
+    void thePileOverTheVentIsWhatAnObserverWouldMeasureOfADome() {
+        TerrainWorld world = plane();
+        LavaField field = settledDome(world);
+        LavaField.Pile pile = field.pile(0, 0);
+        assertEquals(field.standingM(0, 0), pile.heightM());
+        assertTrue(pile.radiusM() >= SCALE.metresPerBlock() && pile.volumeM3() > 0, pile.toString());
+        LavaField.Stats stats = field.stats();
+        assertTrue(pile.volumeM3() <= stats.fieldM3() + 1e-9 * stats.fieldM3(), pile.volumeM3() + " of " + stats.fieldM3());
+        // every column of the pile is within its radius and a block thick
+        double r = Math.sqrt(stats.areaM2() / Math.PI);
+        assertTrue(pile.radiusM() <= 2 * r, pile.radiusM() + " m against the area's " + r + " m");
+        assertTrue(field.pile(0, 0) == pile, "asked again within the step, the same answer");
+        assertEquals(LavaField.Pile.NONE, field.pile(5_000, 5_000));
     }
 
     /** The basalt of {@link #BASALT} with 45 % crystals brought from the vent (a crystal-rich dome lava's share). */

@@ -20,6 +20,27 @@ import org.junit.jupiter.api.Test;
 class ConduitTest {
     static final ConduitConfig C = new ConduitConfig();
 
+    /**
+     * An unfragmented exit is all lava, less the share the kept collapse shortcut takes (products P16e): no dome product. A
+     * dome is named by its stiff lava, by the classifier and by the style solver alike.
+     */
+    @Test
+    void aStiffEffusiveExitIsAllLavaLessItsCollapseAndIsNamedADome() {
+        VentOutput o = Conduit.solve(new ConduitInput(5000, 10, 2700, C), new Magma(72, 950, 0.1, 0), 5e6, VentEnvironment.DRY);
+        assertTrue(o.massRateKgPerS > 0, "it erupts");
+        assertEquals(0, o.bombKgPerS + o.ashKgPerS, "unfragmented");
+        assertTrue(o.exitViscosityPaS >= EruptionClassifier.VISCOUS_MAGMA_PA_S, "stiff: " + o.exitViscosityPaS);
+        double stiff = o.exitViscosityPaS / (o.exitViscosityPaS + C.domeViscosityPaS);
+        assertEquals(o.massRateKgPerS * stiff * o.porosity / C.fragmentationPorosity, o.pdcKgPerS, 1e-9 * o.massRateKgPerS);
+        assertEquals(o.massRateKgPerS, o.lavaKgPerS + o.pdcKgPerS, 1e-9 * o.massRateKgPerS);
+        assertEquals(EruptionClassifier.Style.LAVA_DOME, EruptionClassifier.style(o));
+        StyleSolver.StyleSolution s = (StyleSolver.StyleSolution) StyleSolver.solve(EruptionClassifier.Style.LAVA_DOME, null, Double.NaN,
+                VentEnvironment.DRY, StyleSolverTest.OPEN, StyleSolverTest.BASALT);
+        VentOutput d = s.predicted();
+        assertEquals(EruptionClassifier.Style.LAVA_DOME, EruptionClassifier.style(d));
+        assertEquals(d.massRateKgPerS, d.lavaKgPerS + d.pdcKgPerS, 1e-9 * d.massRateKgPerS);
+    }
+
     static String[] dryCases() {
         VentOutput basalt = Conduit.solve(new ConduitInput(5000, 2, 2700, C), new Magma(50, 1200, 0.5, 0.05), 1e7, VentEnvironment.DRY);
         VentOutput rhyolite = Conduit.solve(new ConduitInput(5000, 15, 2700, C), new Magma(70, 850, 5, 0.1, 0.05, 0.2), 2e7, VentEnvironment.DRY);
@@ -165,7 +186,7 @@ class ConduitTest {
         assertEquals(2 * o.submarineRiseM, o.submarineRunoutM, 1e-9 * o.submarineRunoutM);
         assertTrue(o.submarineTemperatureK < 373.15, "the mix stays far below boiling: " + o.submarineTemperatureK);
         // the mass is all booked: the fountain with the density currents
-        double booked = o.lavaKgPerS + o.domeKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
+        double booked = o.lavaKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
         assertEquals(o.massRateKgPerS, booked, 1e-9 * o.massRateKgPerS);
         assertTrue(o.pdcKgPerS >= o.submarineFountainKgPerS);
         // the gas the column carried went into the water, not the air; the books still close

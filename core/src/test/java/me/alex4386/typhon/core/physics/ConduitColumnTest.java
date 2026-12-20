@@ -17,7 +17,7 @@ class ConduitColumnTest {
                 for (VentEnvironment env : new VentEnvironment[] {VentEnvironment.DRY, new VentEnvironment(0, 2e4), new VentEnvironment(30)}) {
                     VentOutput o = Conduit.solve(IN, m, pa, env);
                     if (!(o.massRateKgPerS > 0)) continue;
-                    double sum = o.lavaKgPerS + o.domeKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
+                    double sum = o.lavaKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
                     assertEquals(o.massRateKgPerS, sum, 1e-9 * o.massRateKgPerS, m + " " + pa + " " + env);
                     assertEquals(o.columnKgPerS, o.ashKgPerS + o.pdcKgPerS - o.domeCollapseKgPerS - o.submarineFountainKgPerS + o.columnFallKgPerS, 1e-9 * o.massRateKgPerS);
                     if (o.column != null) {
@@ -43,7 +43,7 @@ class ConduitColumnTest {
         assertEquals(ash, b.ashKgPerS, "idempotent");
         Conduit.column(b.scaleRates(10), Column.Air.STANDARD, IN.config());
         assertEquals(10 * (a.ashKgPerS + a.pdcKgPerS + a.columnFallKgPerS), b.ashKgPerS + b.pdcKgPerS + b.columnFallKgPerS, 1e-9 * b.massRateKgPerS);
-        assertEquals(10 * a.massRateKgPerS, b.lavaKgPerS + b.domeKgPerS + b.bombKgPerS + b.ashKgPerS + b.pdcKgPerS, 1e-9 * b.massRateKgPerS);
+        assertEquals(10 * a.massRateKgPerS, b.lavaKgPerS + b.bombKgPerS + b.ashKgPerS + b.pdcKgPerS, 1e-9 * b.massRateKgPerS);
         assertTrue(b.plumeHeightM != a.plumeHeightM, "a bigger source makes another column");
     }
 

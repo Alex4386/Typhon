@@ -36,7 +36,7 @@ public final class EruptionClassifier {
     public double windowS = Double.POSITIVE_INFINITY;
 
     /** Erupted mass by product (kg), fading over {@link #windowS}. */
-    public double massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, wetKg;
+    public double massKg, lavaKg, bombKg, burstKg, ashKg, pdcKg, wetKg;
     /** Of {@link #wetKg}, what the jet carried through standing water into the air (kg), fading the same way. */
     public double surfacedKg;
     /** Highest column within the window (m). */
@@ -46,7 +46,7 @@ public final class EruptionClassifier {
     private double logViscosityMass;
 
     public void reset() {
-        massKg = lavaKg = domeKg = bombKg = burstKg = ashKg = pdcKg = wetKg = surfacedKg = 0;
+        massKg = lavaKg = bombKg = burstKg = ashKg = pdcKg = wetKg = surfacedKg = 0;
         recentPlumeHeightM = tephraKg = peakPlumeHeightM = durationS = logViscosityMass = 0;
     }
 
@@ -55,7 +55,6 @@ public final class EruptionClassifier {
         double fade = Math.exp(-dtS / windowS);
         massKg *= fade;
         lavaKg *= fade;
-        domeKg *= fade;
         bombKg *= fade;
         burstKg *= fade;
         ashKg *= fade;
@@ -69,7 +68,6 @@ public final class EruptionClassifier {
         tephraKg += (cold + vent.ashKgPerS + vent.pdcKgPerS) * dtS;
         massKg += vent.massRateKgPerS * dtS;
         lavaKg += (vent.lavaKgPerS + hot) * dtS;
-        domeKg += vent.domeKgPerS * dtS;
         bombKg += cold * dtS;
         burstKg += vent.burstKgPerS * dtS;
         ashKg += vent.ashKgPerS * dtS;
@@ -92,23 +90,24 @@ public final class EruptionClassifier {
 
     /** The most fitting style for the recent activity, or null if nothing has erupted. */
     public Style style() {
-        return style(massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, surfacedKg, meanViscosityPaS(), recentPlumeHeightM);
+        return style(massKg, lavaKg, bombKg, burstKg, ashKg, pdcKg, surfacedKg, meanViscosityPaS(), recentPlumeHeightM);
     }
 
     /** The style of an output held steady: what {@link #style()} says after observing nothing else. */
     public static Style style(VentOutput o) {
         double hot = o.hotFallKgPerS();
-        return style(o.massRateKgPerS, o.lavaKgPerS + hot, o.domeKgPerS, Math.max(0, o.bombKgPerS - hot), o.burstKgPerS, o.ashKgPerS,
+        return style(o.massRateKgPerS, o.lavaKgPerS + hot, Math.max(0, o.bombKgPerS - hot), o.burstKgPerS, o.ashKgPerS,
                 o.pdcKgPerS, o.wetSurfacedKgPerS, o.exitViscosityPaS, o.plumeHeightM);
     }
 
     /**
      * The naming rule, as a pure function of the product shares, the vent viscosity and the column
-     * height: the classifier and the style solver both use it, so they cannot disagree. Surtseyan first: at least half the
+     * height: the classifier and the style solver both use it, so they cannot disagree. A dome is named by its stiff lava
+     * (the viscosity), not by a product of its own: whether that lava runs off or piles up is the lava field's. Surtseyan first: at least half the
      * mass fragmented by water and carried through standing water into the air ({@code surfaced}), as the cause is named
      * phreatomagmatic at half the mass.
      */
-    public static Style style(double mass, double lava, double dome, double bomb, double burst, double ash, double pdc, double surfaced,
+    public static Style style(double mass, double lava, double bomb, double burst, double ash, double pdc, double surfaced,
                               double viscosityPaS, double plumeHeightM) {
         if (!(mass > 0)) return null;
         if (surfaced >= 0.5 * mass) return Style.SURTSEYAN;
@@ -118,9 +117,9 @@ public final class EruptionClassifier {
             if (viscous) return pdc > ash ? Style.PELEAN : Style.VULCANIAN;
             return Style.STROMBOLIAN;
         }
-        if (bomb >= lava + dome) return viscous ? Style.VULCANIAN : Style.STROMBOLIAN;
+        if (bomb >= lava) return viscous ? Style.VULCANIAN : Style.STROMBOLIAN;
         if (viscous) { // stiff lava piles up or creeps as a thick coulée; the style list calls both a dome
-            return pdc >= PELEAN_COLLAPSE_SHARE * (lava + dome + pdc) ? Style.PELEAN : Style.LAVA_DOME;
+            return pdc >= PELEAN_COLLAPSE_SHARE * (lava + pdc) ? Style.PELEAN : Style.LAVA_DOME;
         }
         boolean bursts = burst >= STROMBOLIAN_BURST_SHARE * mass && burst >= 0.5 * (bomb + ash + pdc);
         return bursts ? Style.STROMBOLIAN : Style.HAWAIIAN;
@@ -159,7 +158,7 @@ public final class EruptionClassifier {
             if (plinian || v >= 0) margin = Math.min(margin, Math.abs(o.ashKgPerS - o.pdcKgPerS) / (o.ashKgPerS + o.pdcKgPerS));
             return margin;
         }
-        double hot = o.hotFallKgPerS(), bomb = Math.max(0, o.bombKgPerS - hot), solid = o.lavaKgPerS + hot + o.domeKgPerS;
+        double hot = o.hotFallKgPerS(), bomb = Math.max(0, o.bombKgPerS - hot), solid = o.lavaKgPerS + hot;
         margin = Math.min(margin, Math.abs(bomb - solid) / Math.max(1e-300, bomb + solid));
         margin = Math.min(margin, Math.abs(v) / 4);
         if (bomb >= solid) return margin;

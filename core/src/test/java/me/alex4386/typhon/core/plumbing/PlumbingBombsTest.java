@@ -107,7 +107,7 @@ class PlumbingBombsTest {
             Plumbing.Poll poll = p.poll("main");
             ConduitState c = p.conduit("main");
             double supply = c != null && c.system.erupting && poll.seconds() > 0
-                    ? poll.tick().vent().lavaM3PerS() + poll.tick().vent().domeM3PerS() : 0;
+                    ? poll.tick().vent().lavaM3PerS() : 0;
             Magma magma = c != null && c.magma() != null ? c.magma() : Plumbing.defaultSupply();
             java.util.Set<Long> columns = new java.util.HashSet<>();
             if (supply > 0) {
