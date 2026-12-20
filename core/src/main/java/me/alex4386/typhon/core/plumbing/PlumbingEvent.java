@@ -51,6 +51,22 @@ public sealed interface PlumbingEvent {
             implements PlumbingEvent {}
 
     /**
+     * A dome plug failed and was thrown out with the gas-charged magma under it (products plan P17b): one Vulcanian
+     * explosion ({@link Vulcanian}).
+     *
+     * @param x the vent's column
+     * @param y the vent's block
+     * @param depthM the plug's base below the vent (m)
+     * @param energyJ its energy
+     * @param massKg what it threw out, solids and gas
+     * @param pressurePa the pressure under the plug when it failed (Pa, over the air's)
+     * @param durationS how long it lasted (s)
+     * @param emptiedM how deep it emptied the conduit (m below the vent)
+     */
+    record VulcanianExplosion(String vent, int x, int y, int z, double depthM, double energyJ, double massKg, double pressurePa,
+                              double durationS, double emptiedM) implements PlumbingEvent {}
+
+    /**
      * A release phase of a vent's collapse began to flow as a dense pyroclastic density current (products P11): once per
      * phase whose flow covered ground.
      *

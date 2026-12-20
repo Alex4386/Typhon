@@ -30,6 +30,11 @@ import java.io.IOException;
  * the inflow raises p to the static limit p₀ = (mg + λ μ₀ m g)/A (eq. 19), slips a few millimetres, and sticks again.
  * Each stick after a slip drops the shear force on the margin at once: a drumbeat quake.
  *
+ * <p>The gas under it can break it instead (products plan P17b): where the pressure reaches its rock's tensile strength
+ * over its weight, σ_t + ρ_r g h, before the static limit, it fails ({@link #failed}) and is thrown out as a
+ * {@link Vulcanian} explosion. That is a plug whose friction holds more than its strength, λ μ₀ m g/A &gt; σ_t: a light,
+ * tall plug of weak rock explodes, a dense one slides.
+ *
  * <p>A stick is taken in closed form (eqs. 51–54, with the plug's growth over it), a slip by fourth-order
  * Runge–Kutta at a fixed share of the natural time scale t₀ = √(m (α₁ + α₂) V)/A (eq. 25). Once two cycles in a step
  * repeat, the rest of the step is taken as whole cycles of the last one: the limit cycle is an attractor, so a vent
@@ -93,6 +98,13 @@ public final class DomePlug {
     public double alpha1PerPa, alpha2PerPa;
     /** Shear modulus of the wall rock (Pa), for the quakes' moment. */
     public double shearModulusPa;
+    /**
+     * Tensile strength σ_t of the plug's rock (Pa; products plan P17b): the gas under the plug breaks it once it passes
+     * σ_t + ρ_r g h ({@link #failureLimitPa}). Infinite for a plug that only slides (Iverson's, in tests).
+     */
+    public double tensileStrengthPa = Double.POSITIVE_INFINITY;
+    /** Free gas the magma under the plug holds (kg per kg of melt), and its temperature (K): what an explosion lets out. */
+    public double gasMassFraction, temperatureK;
 
     // the state
     /** Plug mass m (kg), speed u (m/s, up), pressure p of the magma at its base (Pa) and the conduit volume V under it (m³). */
@@ -111,6 +123,13 @@ public final class DomePlug {
     /** The last slip's force drop (N) and slip (m), and the slips not yet told as quakes. */
     public double lastDropN, lastSlipM;
     long quakesOwed;
+    /**
+     * Whether the plug has failed (products plan P17b): the pressure under it reached {@link #failureLimitPa} before its
+     * static limit. It moves no more; the plumbing throws it out as a Vulcanian explosion ({@link Vulcanian}).
+     */
+    public boolean failed;
+    /** The pressure under the plug when it failed (Pa, over the air's). */
+    public double failurePa;
 
     /** c and u_ref of the friction: the constants, open to tests (Iverson's free period is for c = 0). Not saved. */
     double rateDependence = RATE_DEPENDENCE, referenceSpeedMPerS = REFERENCE_SPEED_M_PER_S;
@@ -121,6 +140,21 @@ public final class DomePlug {
     /** The pressure at which a stuck plug moves: the static limit p₀ = m g (1 + λ μ₀)/A (Pa; eq. 19). */
     public double staticLimitPa() {
         return massKg * Magma.GRAVITY * (1 + lambda * STATIC_FRICTION) / areaM2;
+    }
+
+    /** Height of the plug (m): its mass over ρ_r A. */
+    public double heightM() {
+        return massKg / (rockDensityKgPerM3 * areaM2);
+    }
+
+    /**
+     * The pressure under the plug that breaks it (Pa; products plan P17b): its tensile strength over its weight, σ_t + ρ_r g h
+     * (Voight et al. 1999: the threshold of 3–8 MPa near the 4 MPa tensile strength of intact Soufrière Hills andesite).
+     * Below the static limit {@link #staticLimitPa} it fails before it slides: a plug whose friction holds more than its
+     * rock's strength, λ μ₀ m g / A &gt; σ_t, explodes; one that holds less slides as Iverson's does.
+     */
+    public double failureLimitPa() {
+        return tensileStrengthPa + massKg * Magma.GRAVITY / areaM2;
     }
 
     /**
@@ -201,6 +235,15 @@ public final class DomePlug {
      */
     public static DomePlug form(Magma m, VentOutput out, double radiusM, double conduitLengthM, double crustDensityKgPerM3,
                                 double shearModulusPa, double meltCompressibilityPerPa) {
+        return form(m, out, radiusM, conduitLengthM, crustDensityKgPerM3, shearModulusPa, meltCompressibilityPerPa, Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * {@link #form} with the tensile strength of its rock (Pa; products plan P17b): the gas under it breaks it at
+     * {@link #failureLimitPa}. A plug that forms at its static limit above that fails at once.
+     */
+    public static DomePlug form(Magma m, VentOutput out, double radiusM, double conduitLengthM, double crustDensityKgPerM3,
+                                double shearModulusPa, double meltCompressibilityPerPa, double tensileStrengthPa) {
         if (m == null || out == null || !(out.massRateKgPerS > 0) || out.fragmentationDepthM > 0) return null;
         if (!jams(m, out.residualWaterWt)) return null;
         double jam = jamPressurePa(m);
@@ -219,6 +262,9 @@ public final class DomePlug {
         p.alpha1PerPa = gas / jam + (1 - gas) * meltCompressibilityPerPa;
         p.alpha2PerPa = 1 / shearModulusPa;
         p.shearModulusPa = shearModulusPa;
+        p.tensileStrengthPa = tensileStrengthPa > 0 ? tensileStrengthPa : Double.POSITIVE_INFINITY;
+        p.gasMassFraction = Math.max(0, out.exitGasFraction);
+        p.temperatureK = m.temperatureK();
         p.massKg = p.rockDensityKgPerM3 * p.areaM2 * depth;
         p.volumeM3 = p.areaM2 * (conduitLengthM - depth);
         p.pressurePa = p.staticLimitPa();
@@ -240,11 +286,11 @@ public final class DomePlug {
         boolean marked = false, hasDelta = false;
         double mt = 0, mp = 0, mv = 0, mm = 0, mx = 0, dt = 0, dp = 0, dv = 0, dm = 0, dx = 0;
         int cycles = 0;
-        while (left > 0) {
+        while (left > 0 && !failed) {
             if (speedMPerS == 0) {
                 double t = stickUntilSlip(left);
                 left -= t;
-                if (left <= 0) break;
+                if (left <= 0 || failed) break;
                 // a slip starts: a cycle mark
                 double now = dtS - left;
                 if (marked) {
@@ -261,6 +307,10 @@ public final class DomePlug {
                         long n = (long) Math.floor(left / ct);
                         if (dm != 0) n = Math.min(n, (long) Math.floor(MAX_BATCH_CHANGE * massKg / Math.abs(dm)));
                         if (dv != 0) n = Math.min(n, (long) Math.floor(MAX_BATCH_CHANGE * volumeM3 / Math.abs(dv)));
+                        // a growing plug whose friction comes to hold more than its strength fails at the next stick: the
+                        // batch stops short of that mass, and the cycles past it are stepped
+                        double failing = Double.isFinite(tensileStrengthPa) ? tensileStrengthPa * areaM2 / (lambda * STATIC_FRICTION * Magma.GRAVITY) : 0;
+                        if (dm > 0 && failing > 0) n = Math.min(n, (long) Math.floor((failing - massKg) / dm) - 1);
                         if (n > 0) {
                             pressurePa += n * dp;
                             volumeM3 += n * dv;
@@ -291,37 +341,28 @@ public final class DomePlug {
     /**
      * A stick in closed form (Iverson eqs. 51–53, with the plug's growth ρB t over it): u = 0, V = Vᵢ + W t,
      * p = pᵢ + k/W ln(1 + W t/Vᵢ), k = (Q − RB)/(α₁ + α₂). It ends where p A reaches g m(t) (1 + λ μ₀), the first
-     * time within {@code left}; a slip then starts (u stays 0 until the next sub-step moves it).
+     * time within {@code left}; a slip then starts (u stays 0 until the next sub-step moves it). Where p reaches
+     * {@link #failureLimitPa} first (or as soon), the plug fails there instead (products plan P17b) and the rest of
+     * {@code left} is taken: it moves no more.
      *
-     * @return the time taken (s): {@code left} where it sticks throughout
+     * @return the time taken (s): {@code left} where it sticks throughout or fails
      */
     double stickUntilSlip(double left) {
         double r = 1 - magmaDensityKgPerM3 / rockDensityKgPerM3, q = inflowM3PerS, b = accretionM3PerS, a = alpha1PerPa + alpha2PerPa;
         double w = alpha1PerPa / a * (r * b - q) + q - b, k = (q - r * b) / a, grow = magmaDensityKgPerM3 * b;
         double p0 = pressurePa, v0 = volumeM3, m0 = massKg, limit = Magma.GRAVITY * (1 + lambda * STATIC_FRICTION) / areaM2;
-        // f(t) = p(t) − limit m(t): negative while it sticks
-        double tHit;
-        if (stickExcess(0, p0, v0, m0, w, k, grow, limit) >= 0) {
-            tHit = 0;
-        } else {
-            // the most f gets to within left: f is concave where W > 0 (its top where dp/dt = limit ρB), else convex or linear
-            double top = left;
-            if (w > 0 && grow > 0) {
-                double at = (k / (limit * grow) - v0) / w;
-                top = Math.clamp(at, 0, left);
-            }
-            double end = stickExcess(top, p0, v0, m0, w, k, grow, limit);
-            if (!(end >= 0)) {
-                advanceStick(left, w, k, grow);
-                return left;
-            }
-            double lo = 0, hi = top;
-            for (int i = 0; i < BISECTIONS; i++) {
-                double mid = 0.5 * (lo + hi);
-                if (stickExcess(mid, p0, v0, m0, w, k, grow, limit) >= 0) hi = mid;
-                else lo = mid;
-            }
-            tHit = hi;
+        double tHit = firstReach(left, p0, v0, m0, w, k, grow, limit, 0);
+        double tFail = Double.isFinite(tensileStrengthPa) ? firstReach(left, p0, v0, m0, w, k, grow, Magma.GRAVITY / areaM2, tensileStrengthPa)
+                : Double.POSITIVE_INFINITY;
+        if (tFail <= tHit && tFail <= left) {
+            advanceStick(tFail, w, k, grow);
+            failed = true;
+            failurePa = pressurePa;
+            return left;
+        }
+        if (!(tHit <= left)) {
+            advanceStick(left, w, k, grow);
+            return left;
         }
         advanceStick(tHit, w, k, grow);
         // nudge: from rest, the net force has to be above the static limit for the slip to move it
@@ -330,8 +371,27 @@ public final class DomePlug {
         return tHit;
     }
 
-    private double stickExcess(double t, double p0, double v0, double m0, double w, double k, double grow, double limit) {
-        return stickPressure(t, p0, v0, w, k) - limit * (m0 + grow * t);
+    /**
+     * The first time within {@code left} at which a stick's pressure reaches {@code offset + perKg m(t)}, or +∞ where it does
+     * not. The excess f(t) is concave where W &gt; 0 (its top where dp/dt = perKg ρB), else convex or linear, so its most
+     * within {@code left} is at that top or at the end; the crossing before it is found by bisection.
+     */
+    private double firstReach(double left, double p0, double v0, double m0, double w, double k, double grow, double perKg, double offset) {
+        if (stickExcess(0, p0, v0, m0, w, k, grow, perKg, offset) >= 0) return 0;
+        double top = left;
+        if (w > 0 && grow > 0) top = Math.clamp((k / (perKg * grow) - v0) / w, 0, left);
+        if (!(stickExcess(top, p0, v0, m0, w, k, grow, perKg, offset) >= 0)) return Double.POSITIVE_INFINITY;
+        double lo = 0, hi = top;
+        for (int i = 0; i < BISECTIONS; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (stickExcess(mid, p0, v0, m0, w, k, grow, perKg, offset) >= 0) hi = mid;
+            else lo = mid;
+        }
+        return hi;
+    }
+
+    private double stickExcess(double t, double p0, double v0, double m0, double w, double k, double grow, double perKg, double offset) {
+        return stickPressure(t, p0, v0, w, k) - offset - perKg * (m0 + grow * t);
     }
 
     /** p(t) of a stick (eq. 52); its limit k t/Vᵢ where W t/Vᵢ is small. */
@@ -517,12 +577,17 @@ public final class DomePlug {
         o.addProperty("lastDropN", lastDropN);
         o.addProperty("lastSlipM", lastSlipM);
         o.addProperty("quakesOwed", quakesOwed);
+        o.addProperty("tensilePa", Double.isFinite(tensileStrengthPa) ? tensileStrengthPa : -1); // -1: it only slides
+        o.addProperty("gasFraction", gasMassFraction);
+        o.addProperty("temperatureK", temperatureK);
+        o.addProperty("failed", failed);
+        o.addProperty("failurePa", failurePa);
         return o;
     }
 
     static final String[] KEYS = {"areaM2", "rockDensity", "magmaDensity", "columnDensity", "baseDepthM", "lambda", "alpha1", "alpha2",
             "shearModulusPa", "massKg", "speed", "pressurePa", "volumeM3", "displacementM", "slipFromM", "slips", "inflowKg", "extrudedKg", "lastDropN",
-            "lastSlipM", "quakesOwed"};
+            "lastSlipM", "quakesOwed", "tensilePa", "gasFraction", "temperatureK", "failed", "failurePa"};
 
     static DomePlug fromJson(JsonObject o) throws IOException {
         Json.keys(o, "dome plug", KEYS);
@@ -548,6 +613,12 @@ public final class DomePlug {
         p.lastDropN = Json.number(o, "lastDropN");
         p.lastSlipM = Json.number(o, "lastSlipM");
         p.quakesOwed = Json.integer(o, "quakesOwed");
+        double tensile = Json.number(o, "tensilePa");
+        p.tensileStrengthPa = tensile < 0 ? Double.POSITIVE_INFINITY : tensile;
+        p.gasMassFraction = Json.number(o, "gasFraction");
+        p.temperatureK = Json.number(o, "temperatureK");
+        p.failed = Json.bool(o, "failed");
+        p.failurePa = Json.number(o, "failurePa");
         if (!(p.areaM2 > 0 && p.massKg > 0 && p.volumeM3 > 0 && p.rockDensityKgPerM3 > 0 && p.magmaDensityKgPerM3 > 0 && p.lambda >= 0
                 && p.alpha1PerPa + p.alpha2PerPa > 0 && p.shearModulusPa > 0 && p.slips >= 0 && p.quakesOwed >= 0)) {
             throw new IOException("a dome plug out of range");

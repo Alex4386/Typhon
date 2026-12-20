@@ -156,6 +156,13 @@ public final class ConduitState implements MagmaFeed {
      * under it, gone where the flow fragments below it.
      */
     public DomePlug plug;
+    /**
+     * Magma the last Vulcanian explosion threw out of the conduit that the flow has not yet brought back (kg; products plan
+     * P17b): until it has, nothing reaches the vent and no plug forms.
+     */
+    public double refillKg;
+    /** How long a Vulcanian explosion of this step lasted (s), for its products; 0 in a step without one. Not saved. */
+    double blastS;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
     /** The surroundings over which the configuration last solved for a requested style keeps it; null for none known. Not saved. */
@@ -793,12 +800,13 @@ public final class ConduitState implements MagmaFeed {
         if (recCollapsed != null) for (double v : recCollapsed) collapsed.add(v);
         o.add("collapsed", collapsed); // empty where nothing collapsed
         o.add("plug", plug != null ? plug.toJson() : new JsonObject()); // empty where it has none
+        o.addProperty("refillKg", refillKg);
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "crustAgeS", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
-            "collapsed", "plug"};
+            "collapsed", "plug", "refillKg"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -837,6 +845,8 @@ public final class ConduitState implements MagmaFeed {
         }
         JsonObject plugged = Json.object(o, "plug");
         plug = plugged.size() > 0 ? DomePlug.fromJson(plugged) : null;
+        refillKg = Json.number(o, "refillKg");
+        if (!(refillKg >= 0)) throw new IOException("a conduit's refill out of range");
         segments.clear();
         for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
             if (!e.isJsonObject()) throw new IOException("a segment is not an object");

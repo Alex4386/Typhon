@@ -3212,6 +3212,8 @@ public final class Plumbing {
                 case 0 -> {
                     if (c.manual != null) influx(c, dtS, erupting);
                     c.lastOutput = r.vent();
+                    // first: an explosion leads the step's output, and a conduit that refills shows nothing
+                    plug(c, r.vent(), dtS, erupting, env, domain);
                     if (r.started()) event(new PlumbingEvent.EruptionStarted(c.vent));
                     if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
                         // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
@@ -3219,7 +3221,6 @@ public final class Plumbing {
                         c.recCollapsed = world.pdc.summary(c.recCollapse, config, m != null ? m.silicaWt() : Double.NaN);
                     }
                     if (r.ended()) ended(c, env, domain);
-                    plug(c, r.vent(), dtS, erupting);
                     c.aged(dtS); // the magma's own clock: its transit and contact are on it
                     c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
                     if (erupting > 0) {
@@ -3230,10 +3231,10 @@ public final class Plumbing {
                     }
                 }
                 case 1 -> {
-                    if (erupting > 0) launch(c, r.vent(), dtS, erupting, domain);
+                    if (erupting > 0) launch(c, r.vent(), dtS, Math.max(erupting, c.blastS), domain);
                 }
                 case 2 -> {
-                    if (erupting > 0) products(c, r.vent(), dtS, erupting, env, domain);
+                    if (erupting > 0) products(c, r.vent(), dtS, Math.max(erupting, c.blastS), env, domain);
                 }
                 case 3 -> {
                     if (erupting > 0 && c.manual == null && !c.segments.isEmpty()) {
@@ -3273,13 +3274,30 @@ public final class Plumbing {
      * degassed until it jams forms one ({@link DomePlug#form}); a flow that fragments below it clears it. Under way, the
      * flow over the step comes in under it and all of it solidifies onto its base (B = Q, flag), and its slips are
      * told as quakes at the vent.
+     *
+     * <p>Its rock has the tensile strength of the kind its magma sets as ({@link RockTable#tensileStrengthPa}); where the
+     * pressure under it reaches that over its weight first, it fails and is thrown out ({@link #explode}, products plan
+     * P17b). The flow then refills the conduit it emptied before anything reaches the vent or a plug forms again: the
+     * explosions repeat as the feed refills the conduit (Voight et al. 1999: each 11.5 h cycle at 5–8 m³/s brought up the
+     * conduit's top few hundred metres).
      */
-    private void plug(ConduitState c, VentOutput out, double dtS, double eruptingS) {
+    private void plug(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
         Magma m = c.magma();
+        c.blastS = 0;
         boolean flowing = eruptingS > 0 && out.massRateKgPerS > 0;
+        if (c.refillKg > 0) {
+            // what the conduit lacks takes the flow first; only the rest reaches the vent
+            double flowKg = flowing ? out.massRateKgPerS * dtS : 0, into = Math.min(c.refillKg, flowKg);
+            c.refillKg -= into;
+            if (into > 0) out.scaleRates(1 - into / flowKg);
+            if (c.refillKg > 0) return;
+            c.refillKg = 0;
+            flowing = flowing && out.massRateKgPerS > 0;
+        }
         if (flowing && out.fragmentationDepthM > 0) c.plug = null;
         else if (c.plug == null && flowing && c.segments.isEmpty()) {
-            c.plug = DomePlug.form(m, out, c.radiusM, c.lengthM, c.crustDensityKgPerM3, mu, settings.get(Settings.PLUMBING_MELT_COMPRESSIBILITY));
+            c.plug = DomePlug.form(m, out, c.radiusM, c.lengthM, c.crustDensityKgPerM3, mu, settings.get(Settings.PLUMBING_MELT_COMPRESSIBILITY),
+                    RockTable.tensileStrengthPa(MagmaCells.law(m.silicaWt())));
         }
         DomePlug p = c.plug;
         if (p == null) return;
@@ -3287,12 +3305,47 @@ public final class Plumbing {
         double q = flowing ? out.massRateKgPerS / p.magmaDensityKgPerM3 : 0;
         p.step(dtS, q, q);
         long slips = p.takeQuakes();
+        if (p.failed) explode(c, p, out, dtS, env, domain);
         if (silent) return; // a sprint is silent
         double moment = p.lastMomentNm();
         for (long i = 0; i < Math.min(slips, DRUMBEATS_TOLD_PER_STEP); i++) {
             event(new PlumbingEvent.Quake(SeismicEvent.of(c.ventX, c.ventY, c.ventZ, moment, Double.NaN, Double.NaN, Double.NaN)));
         }
     }
+
+    /**
+     * A failed plug is thrown out (products plan P17b): a {@link Vulcanian} explosion. Its output leads the step's
+     * ({@link VentOutput#lead}), its whole mass within the step (flag: an explosion longer than a step is put in that step),
+     * so that its blocks, column, ash and density currents go through the products as any eruption's; the classifier
+     * observes it over its duration. The conduit is empty down to where its magma stopped breaking up: the flow refills it
+     * ({@link ConduitState#refillKg}) before a plug forms again. Its energy at the plug's base widens the vent's crater as a
+     * phreatomagmatic explosion's does ({@link ExplosionCrater#blast}, dug by the {@link CraterListener}).
+     */
+    private void explode(ConduitState c, DomePlug p, VentOutput out, double dtS, VentEnvironment env, ScaleDomain domain) {
+        double[] air = new double[5];
+        env.air().at(0, air);
+        Vulcanian v = Vulcanian.of(p, c.lengthM, air[1], air[0], config);
+        c.plug = null;
+        c.refillKg = v.solidsKg();
+        vulcanians++;
+        Magma m = c.magma();
+        VentOutput x = v.output(m, config, env.air());
+        if (v.durationS() > 0 && dtS > 0) {
+            out.lead(x, v.durationS() / dtS);
+            c.blastS = Math.min(dtS, v.durationS());
+            c.system.classifier.observe(x, v.durationS());
+        }
+        if (silent) return;
+        event(new PlumbingEvent.VulcanianExplosion(c.vent, c.ventX, c.ventY, c.ventZ, v.baseDepthM(), v.energyJ(), v.massKg(), v.pressurePa(),
+                v.durationS(), v.fragmentationDepthM()));
+        WetBlasts w = wetBlasts.computeIfAbsent(c.vent, k -> new WetBlasts());
+        ExplosionCrater.Blast b = w.crater.blast(v.baseDepthM(), v.energyJ());
+        if (!b.contained() && b.grew())
+            world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, b, air[1] + v.pressurePa(), m.temperatureK(), domain.scale, settings);
+    }
+
+    /** Vulcanian explosions since this was made; for tests. Not saved. */
+    long vulcanians;
 
     /** The parts of {@link #after}. */
     private static final int AFTER_PARTS = 5;

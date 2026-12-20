@@ -277,42 +277,59 @@ public final class VentOutput {
      */
     public VentOutput add(VentOutput o, double weight) {
         if (o.massRateKgPerS > 0) wetFill = o.wetFill;
-        if (massRateKgPerS == 0) {
-            bombDiameterM = o.bombDiameterM;
-            bombSpeedMPerS = o.bombSpeedMPerS;
-            jetSpeedMPerS = o.jetSpeedMPerS;
-            burstSpeedMPerS = o.burstSpeedMPerS;
-            grainMedianM = o.grainMedianM;
-            grainSigmaPhi = o.grainSigmaPhi;
-            carriedSizeM = o.carriedSizeM;
-            exitGasFraction = o.exitGasFraction;
-            exitTemperatureK = o.exitTemperatureK;
-            fragmentationDepthM = o.fragmentationDepthM;
-            porosity = o.porosity;
-            residualWaterWt = o.residualWaterWt;
-            plumeHeightM = o.plumeHeightM;
-            neutralHeightM = o.neutralHeightM;
-            column = o.column;
-            columnSpeedMPerS = o.columnSpeedMPerS;
-            columnTemperatureK = o.columnTemperatureK;
-            fountainHotShare = o.fountainHotShare;
-            fallHotShare = o.fallHotShare;
-            columnGrainMedianM = o.columnGrainMedianM;
-            waterMagmaRatio = o.waterMagmaRatio;
-            steamPressurePa = o.steamPressurePa;
-            steamTemperatureK = o.steamTemperatureK;
-            fountainHeightM = o.fountainHeightM;
-            slotJetSpeedMPerS = o.slotJetSpeedMPerS;
-            slotThrownShare = o.slotThrownShare;
-            exitViscosityPaS = o.exitViscosityPaS;
-            magmaDensityKgPerM3 = o.magmaDensityKgPerM3;
-            ascentSpeedMPerS = o.ascentSpeedMPerS;
-            drivingPressurePa = o.drivingPressurePa;
-            submarineRiseM = o.submarineRiseM;
-            submarineRunoutM = o.submarineRunoutM;
-            submarineTemperatureK = o.submarineTemperatureK;
-            submarineDensityKgPerM3 = o.submarineDensityKgPerM3;
-        }
+        if (massRateKgPerS == 0) shape(o);
+        return rates(o, weight);
+    }
+
+    /**
+     * Adds {@code weight} × every rate of {@code o}, and takes its heights, speeds and sizes as if it had been added first: the
+     * part that leads what the vent shows, as a Vulcanian explosion over the lava of its step (products plan P17b).
+     */
+    public VentOutput lead(VentOutput o, double weight) {
+        shape(o);
+        return rates(o, weight);
+    }
+
+    /** Takes the heights, speeds and sizes of {@code o}. */
+    private void shape(VentOutput o) {
+        bombDiameterM = o.bombDiameterM;
+        bombSpeedMPerS = o.bombSpeedMPerS;
+        jetSpeedMPerS = o.jetSpeedMPerS;
+        burstSpeedMPerS = o.burstSpeedMPerS;
+        grainMedianM = o.grainMedianM;
+        grainSigmaPhi = o.grainSigmaPhi;
+        carriedSizeM = o.carriedSizeM;
+        exitGasFraction = o.exitGasFraction;
+        exitTemperatureK = o.exitTemperatureK;
+        fragmentationDepthM = o.fragmentationDepthM;
+        porosity = o.porosity;
+        residualWaterWt = o.residualWaterWt;
+        plumeHeightM = o.plumeHeightM;
+        neutralHeightM = o.neutralHeightM;
+        column = o.column;
+        columnSpeedMPerS = o.columnSpeedMPerS;
+        columnTemperatureK = o.columnTemperatureK;
+        fountainHotShare = o.fountainHotShare;
+        fallHotShare = o.fallHotShare;
+        columnGrainMedianM = o.columnGrainMedianM;
+        waterMagmaRatio = o.waterMagmaRatio;
+        steamPressurePa = o.steamPressurePa;
+        steamTemperatureK = o.steamTemperatureK;
+        fountainHeightM = o.fountainHeightM;
+        slotJetSpeedMPerS = o.slotJetSpeedMPerS;
+        slotThrownShare = o.slotThrownShare;
+        exitViscosityPaS = o.exitViscosityPaS;
+        magmaDensityKgPerM3 = o.magmaDensityKgPerM3;
+        ascentSpeedMPerS = o.ascentSpeedMPerS;
+        drivingPressurePa = o.drivingPressurePa;
+        submarineRiseM = o.submarineRiseM;
+        submarineRunoutM = o.submarineRunoutM;
+        submarineTemperatureK = o.submarineTemperatureK;
+        submarineDensityKgPerM3 = o.submarineDensityKgPerM3;
+    }
+
+    /** Adds {@code weight} × every rate of {@code o}. */
+    private VentOutput rates(VentOutput o, double weight) {
         massRateKgPerS += weight * o.massRateKgPerS;
         lavaKgPerS += weight * o.lavaKgPerS;
         bombKgPerS += weight * o.bombKgPerS;
