@@ -7474,6 +7474,8 @@ Step review-fixes (2026-12-20): findings of the review of the steps above.
   afterslip barely acted. `Plumbing.seismic` now hands `ageS` to `Seismicity.update`. Test:
   `PlumbingControlTest.theStressFieldRelaxesOnTheVolcanosClock` (the field's clock was 400 s
   where the volcano had lived 19,900 s).
+- `Seismicity.relax` made a new plane normal for every afterslip relaxation, every step for up to
+  a year. It reuses one now (`relaxNormal`). `SeismicityTest` passes.
 
 ### P16: domes emerge in `LavaField`
 

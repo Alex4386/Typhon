@@ -282,6 +282,8 @@ public final class Seismicity {
     private final StressTensor scratch = new StressTensor(), effective = new StressTensor(), drop = new StressTensor();
     /** What a cell gives up of its pending stress in one relaxation ({@link #relax}). */
     private final StressTensor given = new StressTensor();
+    /** The plane normal of the cell an afterslip relaxation passes its stress on along ({@link #relax}), reused. */
+    private final double[] relaxNormal = new double[3];
     private final double[] values = new double[3], vectors = new double[9];
 
     /**
@@ -1607,9 +1609,8 @@ public final class Seismicity {
             notPassed.nu += given.nu;
         } else {
             double strike = c.strikeRad(), dip = c.dipRad();
-            double[] n = new double[3];
-            normal(strike, dip, n);
-            afterslip(x, y, z, x + size / 2.0, z + size / 2.0, scale.elevationM(y + 0.5), n, strike, given);
+            normal(strike, dip, relaxNormal);
+            afterslip(x, y, z, x + size / 2.0, z + size / 2.0, scale.elevationM(y + 0.5), relaxNormal, strike, given);
         }
         if (share >= 1) {
             c.settle();
