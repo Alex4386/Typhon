@@ -9702,6 +9702,94 @@ Owner decisions taken as recommended (owner: pending review):
 - Q6, dike push: no direct thrust force. Intrusion enters as steepened ground (the uplift) and
   pore pressure, as in Reid et al. 2000 and 2010.
 
+#### As built, P22d
+
+Heated pore water now carries an excess pressure Δp, and the stress test and the flank search read
+it.
+
+The field (`water/ThermalPressure`, one per volcano, made by `Plumbing.stepThermal`):
+
+- Cells are the heat field's sections over the stress field's inner patch: 32 × 32 columns of 16
+  blocks, one cell per section from the world's bottom to its ceiling. A cell's temperature is its
+  section's mean, weighted by layer height.
+- Rice 2006 (eq. 10–11, read in full): β ∂p/∂t − β Λ ∂T/∂t = ∇·(k/η ∇p), with β = n (β_f + β_n)
+  and Λ = (λ_f − λ_n) / (β_f + β_n). The source is Λ times a cell's temperature rise between
+  passes.
+- Water: λ_f, β_f and the density from IF97 (`Iapws97.expansivity`, new, derived from the Gibbs
+  energy); η_f from IAPWS R12-08 (`field/WaterViscosity`, new, read in full).
+- Rock: n from the kind at the cell's middle; k from `Groundwater.conductivity` at that depth
+  (fractures, alteration to clay, seal), less the hydrothermal speed; β_n = (β_d − β_s)/n − β_s
+  (Rice eq. A2) with β_d from `rock.shearModulus` and `rock.poissonRatio`; β_s and λ_n = λ_s are
+  Rice's grain values.
+- Diffusion: backward Euler on finite volumes, harmonic face conductances, Jacobi-preconditioned
+  conjugate gradients. It runs on a worker on a copy (`SnapshotJob`); the copy and the result go in
+  budgeted pieces on the tick.
+- Boundaries: cells above the water table or the ground, and void cells, are drained (Δp = 0 at
+  their face). The grid's sides and bottom carry no flow. Magma cells hold no excess and pass none.
+- Δp is capped at the rock's vertical stress less the hydrostatic pressure (Reid 2004:
+  hydrofracture is very likely above the lithostatic stress), and kept above minus the hydrostatic
+  pressure.
+
+Who reads it:
+
+- `PorePressure.pressurePa(…, excessPa)`: hydrostatic plus Δp, with boiling as a floor under the
+  sum. The stress test's pore source and the ring fault's effective stress use it, so the S8
+  failure test sees Δp and fails rock where it lifts its load.
+- `FlankInputs.Ground.excessPa`: the flank levels' extra pore pressure.
+- Columns whose Δp moved by 0.1 bar (King, Stein & Lin 1994, as the stress test's floor) are told
+  to the stress test (`poreChanged`) and the flank search (`waterChanged`).
+
+When it runs, with no timer: a pass starts while the heat field steps sections in the grid
+(`HeatField.onStepped`, whose listeners now add up), while columns are marked (alteration, a failed
+stress cell), or while some Δp is 0.1 bar or more. A quiet world runs no pass.
+
+Measured (`ThermalPressureTest`):
+
+- IF97: α 2.57e-4 /K and κ 4.52e-10 /Pa at 25 °C and 0.1 MPa. Rice's table 2 water (70 MPa,
+  210 °C): λ_f and β_f within 3 %, η_f 1.44e-4 against 1.48e-4 Pa·s (Keenan's older tables).
+  R12-08 table 4 to 1e-6.
+- Undrained heating: Δp = Λ ΔT exactly; Λ 1.47 MPa/K at 150 °C and 1.5 MPa.
+- A heat pulse on a plane (α_hy = 4 α_th): Δp matches Lee & Delaney's Green's function (Rice eq.
+  B3) to 4 digits at four distances.
+- Water is conserved by the diffusion step to 1e-8 in a closed box. A step allocates nothing.
+- Reid's column (porosity 0.05, a 900 °C intrusion top 2.5 km under the ground, heat by conduction):
+  at k 5e-16 m², Δp at the core 1 km above is 3.6 % of its hydrostatic pressure at 0.1 yr and 66 %
+  at 1 yr, while its temperature has not moved. At k 1e-13 m² it stays under 2.8 %.
+- A cone with 3 MPa in its core: a deep surface's F 3.52 to 3.05 (−13 %), a shallow one's
+  unchanged.
+- A 32 × 32 × 24 grid: about 10 ms for the properties and 45–60 ms for a solve (60–110
+  iterations), on a worker.
+
+Deviations and limits:
+
+1. Cells are a section high. A heated layer thinner than that is averaged over the section; the
+   source keeps its total but not its place within the cell.
+2. Rock, n and k are read at the cell's middle, and read again only where alteration or a failed
+   cell marks the column. A seal that grows is not read until then.
+3. The p-form of the balance keeps Δp when the storage changes (water starting to boil): water is
+   not conserved across a phase change. Above 16.53 MPa and 623.15 K, where IF97's region 3
+   starts, the liquid's properties at 623.15 K are taken, so they do not jump.
+4. The water table is the drained boundary: no steam zone, no two-phase flow, no advected heat
+   (Reid used HYDROTHERM). Heat is the heat field's; Δp does not feed back into it.
+5. Δp is not saved: a restart drains it.
+6. The pressure diffuses on the world's clock times the hydrothermal speed, as the groundwater
+   flows. The heat field runs at its conduction speed; a world that sets them apart changes the
+   ratio of the two fronts.
+7. The sides of the grid carry no flow; a patch 512 blocks wide is taken to be wide enough.
+8. A bare `PlumbingWorld` has no workers and runs no field; `WorldRuntime` gives it the shared
+   pool.
+9. `Seismicity` and `WaterSaturation` needed no change; the plan listed them.
+
+Constants for the thresholds table (P22f): β_s 1.6e-11 /Pa and λ_s 2.4e-5 /K (Rice, choices);
+β_n not below 0; the 0.1 bar floor; the cap at the rock's own density times depth (one density, the
+cell's); the floor at minus the hydrostatic pressure; the solver's 1e-10 tolerance and 2000
+iterations; region 1 at 623.15 K over region 3; the 512-block patch.
+
+Owner decision taken as recommended (owner: pending review):
+
+- Q3, thermal pressurisation: built in P22 as substep d. It feeds the pore pressure that both FS
+  and the S8 failure test read.
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
