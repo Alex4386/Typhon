@@ -204,6 +204,18 @@ public final class ProductsEngine implements Engine {
         return glacier;
     }
 
+    /** The flanks' stability (P22b); null until the world sets it. */
+    private me.alex4386.typhon.core.products.flank.FlankStability flank;
+
+    /** Sets the flanks' stability: its searches start in the apply phase, before the solvers step. */
+    public void flank(me.alex4386.typhon.core.products.flank.FlankStability flank) {
+        this.flank = flank;
+    }
+
+    public me.alex4386.typhon.core.products.flank.FlankStability flank() {
+        return flank;
+    }
+
     /** The domes' collapses (P17c); null until the world sets them. */
     private DomeCollapse dome;
 
@@ -254,6 +266,8 @@ public final class ProductsEngine implements Engine {
                     edifice.step(clockS, e);
                     part.work((int) Math.min(Integer.MAX_VALUE, e.units()));
                 }
+                // the flank searches asked for start their snapshots (P22b)
+                if (flank != null) flank.step(part);
                 solvers.step(part, applies);
                 applies.drain(part);
                 // a dome's failing sector feeds the density currents (P17c)

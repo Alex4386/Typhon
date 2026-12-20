@@ -674,6 +674,26 @@ public final class WorldRuntime implements AutoCloseable {
         glacier.writer(writes);
         products.glacier(glacier);
         plumbing.ice(glacier);
+        // the flanks' factor of safety, searched off the tick (products P22b)
+        products.flank(new me.alex4386.typhon.core.products.flank.FlankStability(products.solvers,
+                new me.alex4386.typhon.core.products.flank.FlankStability.World() {
+                    @Override
+                    public me.alex4386.typhon.core.products.flank.FlankStability.Volcano volcano(long uid) {
+                        WorldVolcano v = WorldRuntime.this.volcano(uid);
+                        return v == null ? null : new me.alex4386.typhon.core.products.flank.FlankStability.Volcano(v.record.ventX, v.record.ventZ, v.scale());
+                    }
+
+                    @Override
+                    public double surfaceY(int x, int z) {
+                        return terrain.surfaceY(x, z);
+                    }
+
+                    @Override
+                    public void inputs(long uid, int x, int z, double groundM, double reliefM,
+                            me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
+                        flankInputs(uid, groundM, reliefM, out);
+                    }
+                }));
         // recharge takes no more than the surface's capacity, the rain beyond which runs off (products P26b)
         water.surfaceCapacity((x, z) -> {
             int floor = reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
@@ -1205,6 +1225,39 @@ public final class WorldRuntime implements AutoCloseable {
         if (volcano.sync()) store.volcanoes().write(volcano.record);
     }
 
+    // the last slope strength worked out: one search asks for few kinds over one relief
+    private BlockKind flankKind;
+    private double flankReliefM;
+    private double[] flankStrength;
+
+    /**
+     * A column's ground for the flank search (products P22b, until P22c reads the heat field's rock, alteration, damage
+     * and water): the site's crust kind at the ground's elevation, its Hoek–Brown slope strength over the edifice's
+     * relief ({@link me.alex4386.typhon.core.field.RockTable#slopeStrength}), dry. A loose kind, which has no rock-mass
+     * strength, gets no cohesion and the residual friction {@code stress.residualFriction} (flagged).
+     */
+    private void flankInputs(long uid, double groundM, double reliefM, me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
+        WorldVolcano v = volcano(uid);
+        if (v == null) return;
+        me.alex4386.typhon.core.field.CrustColumn crust = v.plumbing.site().crust;
+        BlockKind kind = crust == null ? BlockKind.BASALT : crust.kindAt(groundM);
+        double h = Math.max(reliefM, 1);
+        if (kind != flankKind || h != flankReliefM) {
+            flankStrength = me.alex4386.typhon.core.field.RockTable.slopeStrength(kind, h);
+            flankKind = kind;
+            flankReliefM = h;
+        }
+        double[] cphi = flankStrength;
+        if (Double.isNaN(cphi[0])) {
+            out.cohesionPa = 0;
+            out.tanPhi = v.settings.get(Settings.STRESS_RESIDUAL_FRICTION);
+        } else {
+            out.cohesionPa = cphi[0];
+            out.tanPhi = Math.tan(cphi[1]);
+        }
+        out.unitWeight = me.alex4386.typhon.core.field.RockTable.density(kind) * 9.80665; // standard gravity
+    }
+
     /**
      * Deletes a volcano and its folder (with what the host keeps in it). Freeze its lava first
      * ({@link LavaField#freezeAll}): lava it still holds is let go as it stands, and is vanilla lava
@@ -1214,6 +1267,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (volcanoes.remove(volcano.record.name) != volcano) return;
         volcanoesChanged();
         volcano.deleted = true;
+        products.flank().forget(volcano.record.uid);
         provisional.remove(volcano);
         volcano.plumbing.freeze();
         plumbing.remove(volcano.plumbing);
