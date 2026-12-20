@@ -69,7 +69,11 @@ public enum Alteration {
     /** Shrubs settled (P25): the host grows its biome's own shrub on the block. A host routine. */
     SHRUB,
     /** Trees settled (P25): the host grows its biome's own tree on the block. A host routine. */
-    TREE;
+    TREE,
+    /**
+     * The ice cauldron over a subglacial vault sinks (products P26d): the snow or ice block goes, leaving air. Nothing else.
+     */
+    SINK_ICE;
 
     private static final Alteration[] VALUES = values();
 

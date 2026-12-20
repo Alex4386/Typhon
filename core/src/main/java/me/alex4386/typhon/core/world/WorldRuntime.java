@@ -644,6 +644,36 @@ public final class WorldRuntime implements AutoCloseable {
                 }));
         // the ledger tells the lahars where fine tephra came to rest
         products.ledger.bookings = products.lahars();
+        // vents under snow and ice melt their vaults, and the ice cauldrons over them sink (products P26d)
+        me.alex4386.typhon.core.products.lahar.Glacier glacier = new me.alex4386.typhon.core.products.lahar.Glacier(
+                new me.alex4386.typhon.core.products.lahar.Glacier.World() {
+                    @Override
+                    public int floorY(int x, int z) {
+                        if (reads.cached(x, z)) return reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+                        reads.request(x, z, HostWorld.UNKNOWN);
+                        return HostWorld.UNKNOWN;
+                    }
+
+                    @Override
+                    public BlockKind kind(int x, int y, int z) {
+                        int minY = world.minY();
+                        if (minY != HostWorld.UNKNOWN && y < minY) return null;
+                        return world.loaded(x >> 4, y >> 4, z >> 4) ? world.kind(x, y, z) : null;
+                    }
+
+                    @Override
+                    public void lowered(int x, int z, int floorY, BlockKind kind) {
+                        if (reads.cached(x, z)) reads.update(x, z, floorY, reads.water(x, z), kind);
+                    }
+
+                    @Override
+                    public double airC(int x, int z) {
+                        return WorldRuntime.this.airC(x, z);
+                    }
+                });
+        glacier.writer(writes);
+        products.glacier(glacier);
+        plumbing.ice(glacier);
         // recharge takes no more than the surface's capacity, the rain beyond which runs off (products P26b)
         water.surfaceCapacity((x, z) -> {
             int floor = reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;

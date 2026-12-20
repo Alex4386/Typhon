@@ -192,6 +192,18 @@ public final class ProductsEngine implements Engine {
         return lahars;
     }
 
+    /** The snow and ice vents erupt under (P26d); null until the world sets it. */
+    private me.alex4386.typhon.core.products.lahar.Glacier glacier;
+
+    /** Sets the glacier: the blocks of its ice cauldrons are handed to the writer in the apply phase. */
+    public void glacier(me.alex4386.typhon.core.products.lahar.Glacier glacier) {
+        this.glacier = glacier;
+    }
+
+    public me.alex4386.typhon.core.products.lahar.Glacier glacier() {
+        return glacier;
+    }
+
     /** The domes' collapses (P17c); null until the world sets them. */
     private DomeCollapse dome;
 
@@ -252,6 +264,8 @@ public final class ProductsEngine implements Engine {
                 if (pdc != null) pdc.step(clockS, part);
                 // rain spells go to the lahars' solver, and their cells are booked as they arrive (P26b)
                 if (lahars != null) lahars.step(clockS, part);
+                // the ice cauldrons over subglacial vents sink (P26d)
+                if (glacier != null) glacier.step(part);
                 ledger.drain(part);
             } else {
                 phases[p].step(clockS, part);

@@ -139,6 +139,8 @@ public final class ConduitState implements MagmaFeed {
      * block's mass; products P15b). Not saved: what is lost on a reload is under a block.
      */
     double lakeOwedKg;
+    /** The meltwater vault under the snow and ice over the vent (products P26d); null where the vent never erupted under ice. */
+    SubglacialVault vault;
     /**
      * A guided eruption's targets: the style asked for (null: none), the mass rate asked for (NaN: the
      * solver's choice), and the duration it is sized for, counted like {@code system.eruptionElapsedS}
@@ -809,12 +811,13 @@ public final class ConduitState implements MagmaFeed {
         o.add("plug", plug != null ? plug.toJson() : new JsonObject()); // empty where it has none
         o.addProperty("refillKg", refillKg);
         o.add("carapace", carapace.toJson());
+        o.add("vault", vault != null ? vault.toJson() : new JsonObject()); // empty where it has none
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "crustAgeS", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
-            "collapsed", "plug", "refillKg", "carapace"};
+            "collapsed", "plug", "refillKg", "carapace", "vault"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -854,6 +857,8 @@ public final class ConduitState implements MagmaFeed {
         JsonObject plugged = Json.object(o, "plug");
         plug = plugged.size() > 0 ? DomePlug.fromJson(plugged) : null;
         refillKg = Json.number(o, "refillKg");
+        JsonObject vaulted = Json.object(o, "vault");
+        vault = vaulted.size() == 0 ? null : SubglacialVault.fromJson(vaulted);
         if (!(refillKg >= 0)) throw new IOException("a conduit's refill out of range");
         carapace.read(Json.object(o, "carapace"));
         segments.clear();

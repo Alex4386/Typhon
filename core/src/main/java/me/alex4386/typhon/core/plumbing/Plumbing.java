@@ -3050,6 +3050,8 @@ public final class Plumbing {
         VentEnvironment env = new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
                 pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)))
                 .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN).withHole(hole);
+        // under snow and ice, the vault's meltwater at the ice's weight (products P26d)
+        env = underIce(c, env, water, domain);
         // its weight on the conduit's exit at its own density, vesicles in: a fissure's the mean over its slots' columns by depth
         if (env.pondDepthM() > 0 || env.slotPondDepthM() != null) env = env.withPondDensity(pondDensity(c, pipe, domain));
         // the clots falling back into the opening drain into the top of the column: a pipe's at its vent column, a fissure's slots
@@ -3197,6 +3199,149 @@ public final class Plumbing {
                 tie[best] = lakeTie(k, top.getInt(best));
                 order.add(best);
             }
+        }
+    }
+
+    // ---- subglacial vents (products P26d) ----
+
+    /**
+     * The surroundings of a vent under snow and ice ({@link IceCover#frozen} over its column): the ice's thickness, and while
+     * its vault holds meltwater, that water at the ice's weight. The confining pressure is the overburden, ρ_i g H (with any
+     * water standing over the ice), as a depth of water ρ_i H / ρ_w; the water runs in under the vault's head
+     * ({@link #vaultHeadM}). A vault without water leaves the vent dry. Unchanged where no ice stands over the vent.
+     */
+    private VentEnvironment underIce(ConduitState c, VentEnvironment env, double waterM, ScaleDomain domain) {
+        int frozen = world.ice.frozen(c.ventX, c.ventZ);
+        if (frozen == 0) return env;
+        double mpb = domain.scale.metresPerBlock(), iceM = IceCover.blocks(frozen) * mpb;
+        SubglacialVault v = c.vault;
+        double vault = v != null ? quantised(v.waterKg) : 0;
+        if (!(vault > 0)) return env.withIce(iceM, 0, env.waterDepthM(), env.rimHeadM());
+        double rw = config.waterDensityKgPerM3, depth = Math.max(0, waterM) + IceCover.kgPerM2(frozen, mpb) / rw;
+        return env.withIce(iceM, vault, depth, Math.min(depth, vaultHeadM(vault, rw)));
+    }
+
+    /**
+     * The height of a vault's water over the vent (m): the radius of a half sphere of its volume, (3 V / 2π)^{1/3} (flag: the
+     * vault's shape; Gudmundsson et al. 2004, not read, **verify**). The head its water runs into the conduit under.
+     */
+    static double vaultHeadM(double waterKg, double waterDensity) {
+        return Math.cbrt(3 * (waterKg / waterDensity) / (2 * Math.PI));
+    }
+
+    /** A vault's water to two significant figures (numerical, flagged): a smaller change is not new surroundings. */
+    static double quantised(double kg) {
+        if (!(kg > 0)) return 0;
+        double unit = Math.pow(10, Math.floor(Math.log10(kg)) - 1);
+        return Math.rint(kg / unit) * unit;
+    }
+
+    /** Most blocks a vent's ice cauldron sinks in one step, and most columns it looks at (performance bounds, flag). */
+    static final int MAX_SINKS = 1024, MAX_LOOKS = 4096;
+    /** Ice melted and blocks sunk by the vaults of this volcano since this was made, for tests and the books. */
+    public long iceBlocksSunk;
+
+    /**
+     * A step of a vent under snow and ice (products P26d). Its vault is made the first time the vent erupts under ice, with
+     * the footprint π H² of the ice H over it then (at least the conduit's own; flag: the cauldron's width, Gudmundsson et
+     * al. 2004, not read, **verify**). While ice stands over the vent:
+     * <ul>
+     *   <li>Heat to the vault: the erupted magma's heat down to the temperature it reaches with the water,
+     *       ṁ C_m (T_m − T_e) over the step ({@link me.alex4386.typhon.core.physics.MagmaWater}). T_e is the step's, where its
+     *       water mixed; else the mix of most work at the ice's overburden, with water at 0 °C (a dry vault: the magma meets
+     *       the ice).
+     *   <li>Less the steam that left with the column, of the vault's water by its share of the inflow, at its enthalpy over
+     *       water at 0 °C, saturated at the air's pressure (flag).
+     *   <li>What is left melts ice at the air's temperature, at most 0 °C ({@link SubglacialVault#melt}).
+     * </ul>
+     * Then the cauldron sinks by the volume melted ({@link #sinkCauldron}). Once no ice stands over the vent (breakthrough) the
+     * vault melts no more and keeps its water (drainage is P26e). Flag: the erupted products are laid as on any vent, so the
+     * heat that melts the ice is also in them.
+     */
+    private void subglacial(ConduitState c, VentOutput out, double dtS, VentEnvironment env, ScaleDomain domain) {
+        if (world.ice == IceCover.NONE) return;
+        int frozen = world.ice.frozen(c.ventX, c.ventZ);
+        SubglacialVault v = c.vault;
+        double mpb = domain.scale.metresPerBlock();
+        boolean erupted = out.massRateKgPerS > 0 && dtS > 0 && c.feed != null && c.feed.magma() != null;
+        if (v == null) {
+            if (frozen == 0 || !erupted) return;
+            double r = Math.max(IceCover.blocks(frozen) * mpb, c.radiusM);
+            c.vault = v = new SubglacialVault(Math.PI * r * r);
+        }
+        if (frozen != 0 && erupted) {
+            Magma m = c.feed.magma();
+            double tm = m.temperatureK(), cm = config.clastHeatCapacityJPerKgK, air = env.air().pressurePa();
+            double te = out.steamTemperatureK > 0 ? out.steamTemperatureK : contactK(tm, cm, air + Magma.GRAVITY * IceCover.kgPerM2(frozen, mpb), air);
+            double heat = out.massRateKgPerS * cm * Math.max(0, tm - te) * dtS;
+            // the steam that left is the vault's by its share of the water that ran in
+            double rim = Math.max(0, out.rimWaterKgPerS), ground = Math.max(0, out.aquiferKgPerS);
+            double steam = rim > 0 ? Math.max(0, out.columnSteamKgPerS) * dtS * rim / (rim + ground) : 0;
+            double density = IceCover.kgPerM2(frozen, mpb) / (IceCover.blocks(frozen) * mpb);
+            v.melt(heat, steam, steamJPerKg(air), world.ice.iceC(c.ventX, c.ventZ), density);
+        }
+        sinkCauldron(c, v, domain);
+    }
+
+    /** Water at 0 °C (the triple point), as IAPWS-IF97 region 1 has it. */
+    private static final double MELT_K = 273.16;
+
+    /**
+     * The temperature magma reaches with water at 0 °C at the mix of most work under {@code pressurePa}, let out at
+     * {@code airPa} ({@link me.alex4386.typhon.core.physics.MagmaWater#peak}): what it gives a vault that holds no water yet.
+     */
+    static double contactK(double magmaK, double heatCapacity, double pressurePa, double airPa) {
+        me.alex4386.typhon.core.physics.MagmaWater.Peak peak = me.alex4386.typhon.core.physics.MagmaWater.peak(
+                new me.alex4386.typhon.core.physics.MagmaWater.Conditions(magmaK, heatCapacity, MELT_K, pressurePa, airPa));
+        return peak.mix() != null && peak.conversion() > 0 ? peak.mix().temperatureK() : MELT_K;
+    }
+
+    /** A kg of steam saturated at {@code airPa} over a kg of water at 0 °C (J/kg): IAPWS-IF97 regions 2 and 1. */
+    private final double[] steamScratch = new double[5], waterScratch = new double[5];
+
+    double steamJPerKg(double airPa) {
+        double p = Math.clamp(airPa, me.alex4386.typhon.core.field.Iapws97.saturationPressurePa(MELT_K + 1),
+                me.alex4386.typhon.core.field.Iapws97.MAX_PRESSURE_PA);
+        double[] g = steamScratch, f = waterScratch;
+        me.alex4386.typhon.core.field.Iapws97.region2(p, me.alex4386.typhon.core.field.Iapws97.saturationTemperatureK(p), g);
+        me.alex4386.typhon.core.field.Iapws97.region1(p, MELT_K, f);
+        return g[me.alex4386.typhon.core.field.Iapws97.H] - f[me.alex4386.typhon.core.field.Iapws97.H];
+    }
+
+    /**
+     * The ice cauldron over a vault sinks by the volume of ice melted under it ({@link SubglacialVault#owedM3}): a block at a
+     * time off the top of the snow and ice, through the alteration class ({@link IceCover#sink}). The vent's column first,
+     * then ring by ring around it out to the footprint's radius, then the next layer the same way; a column with no snow or
+     * ice on top, or not read now, is passed over (flag). A block sinks once a whole block's volume is owed. Where a whole pass
+     * over the footprint finds no snow or ice to sink, what is owed is taken as melted beyond it ({@link SubglacialVault#widenedM3},
+     * flag). Ice flowing into the void is not modelled (flag).
+     */
+    private final int[] ringScratch = new int[2];
+
+    private void sinkCauldron(ConduitState c, SubglacialVault v, ScaleDomain domain) {
+        double mpb = domain.scale.metresPerBlock(), block = domain.scale.cubicMetresPerBlock();
+        double radius = Math.sqrt(v.areaM2 / Math.PI) / mpb;
+        int rings = (int) Math.floor(radius), columns = SubglacialVault.ringColumns(rings);
+        double r2 = radius * radius;
+        int[] at = ringScratch;
+        for (int sunk = 0, looked = 0, empty = 0; v.owedM3 >= block && sunk < MAX_SINKS && looked < MAX_LOOKS; looked++) {
+            SubglacialVault.ring(v.cursor % columns, at);
+            int x = c.ventX + at[0], z = c.ventZ + at[1];
+            double top = at[0] * at[0] + at[1] * at[1] <= r2 ? world.ice.top(x, z) : 0;
+            if (top > 0) {
+                if (!world.ice.sink(x, z)) return; // the writer has no room now: owed
+                v.owedM3 -= block;
+                v.sunkM3 += block;
+                iceBlocksSunk++;
+                sunk++;
+                empty = 0;
+            } else if (top == 0 && ++empty >= columns) {
+                // the footprint is bare: the rest melted beyond it
+                v.widenedM3 += v.owedM3;
+                v.owedM3 = 0;
+                return;
+            }
+            v.cursor = (v.cursor + 1) % columns;
         }
     }
 
@@ -3720,6 +3865,8 @@ public final class Plumbing {
         phreatomagmatic(c, out, dtS, env, domain);
         // the water it drew from a closed crater lake is gone from the lake (products P15b)
         takeLake(c, out, dtS, domain);
+        // under snow and ice the magma's heat melts the vault and the cauldron sinks (products P26d)
+        subglacial(c, out, dtS, env, domain);
         // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own,
         // from that column's ground down to the conduit's base, which is the same for all (the body or dike that feeds it)
         int y0 = wallBaseY(c, domain);

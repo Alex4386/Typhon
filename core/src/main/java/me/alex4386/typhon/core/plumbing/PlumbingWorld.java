@@ -89,6 +89,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     CraterListener craters = CraterListener.NONE;
     /** Who takes the air blasts of explosions (P17d); none until one is set. */
     BlastListener blasts = BlastListener.NONE;
+    /** The snow and ice over the ground, which vents erupt under (products P26d); none until one is set. */
+    IceCover ice = IceCover.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -162,6 +164,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who takes the air blasts of the explosions. */
     public void blasts(BlastListener blasts) {
         this.blasts = blasts == null ? BlastListener.NONE : blasts;
+    }
+
+    /** The snow and ice over the ground: vents under it melt their vaults and cauldrons (products P26d). */
+    public void ice(IceCover ice) {
+        this.ice = ice == null ? IceCover.NONE : ice;
     }
 
     /** The world's clock (s), NaN before the first step. */
