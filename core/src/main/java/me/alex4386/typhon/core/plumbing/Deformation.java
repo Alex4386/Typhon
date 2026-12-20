@@ -18,9 +18,9 @@ import java.io.IOException;
  * (reservoir pressure, displaced cells), an opening rectangle of Okada (1985) for a dike or a sill
  * (the same rectangles {@code StressField} takes for them), and Okada's point sources, or rectangles
  * near the surface, for the failures of the crust. Kept per 16 × 16 block cell in the 2D region layer
- * {@code deform.columns}. This stage accumulates, persists and shows it; moving blocks by it (terrain
- * raised when the vertical part crosses a whole block, shifted when the horizontal part does) is the
- * products stage's, which also needs the horizontal part: the push direction is the slide direction.
+ * {@code deform.columns}. It marks the cells it changes for {@link DeformationWriter}, which keeps
+ * what has been written to each block column and what is owed; a failed patch that breaks the surface
+ * books its step at the trace there.
  */
 public final class Deformation {
     /** Cells of 16 blocks; a source reaches {@link #REACH_DEPTHS} depths, at most {@link #MAX_REACH_CELLS} cells (truncated beyond: flagged). */
@@ -44,7 +44,9 @@ public final class Deformation {
     static final class Patch {
         final long key;
         final float[] east = new float[SIDE * SIDE], north = new float[SIDE * SIDE], up = new float[SIDE * SIDE];
-        boolean dirty, used;
+        /** Cells changed since the writer last looked ({@link #changedPatches}). */
+        final long[] changed = new long[SIDE * SIDE >> 6];
+        boolean dirty, used, anyChanged;
 
         Patch(long key) {
             this.key = key;
@@ -110,6 +112,12 @@ public final class Deformation {
     /** One displacement at a time: the rows of the sources run one after another. */
     private final double[] scratch = new double[3];
     private final Long2ObjectOpenHashMap<Patch> patches = new Long2ObjectOpenHashMap<>();
+    /** Patches with cells changed since the writer last looked, in the order they changed. */
+    final java.util.ArrayList<Patch> changedPatches = new java.util.ArrayList<>();
+    /** Who keeps what is written to the blocks: it takes the trace steps. Null: no one (they are dropped). */
+    DeformationWriter writer;
+    /** The displacements on either side of a trace. */
+    private final double[] plus = new double[3], minus = new double[3];
     /** Sources applied and cells touched, for the benchmark. */
     public long sources, cellsTouched;
 
@@ -119,7 +127,7 @@ public final class Deformation {
         for (long key : layer.stored()) patches.put(key, layer.region(key));
     }
 
-    private Patch patch(int cellX, int cellZ, boolean make) {
+    Patch patch(int cellX, int cellZ, boolean make) {
         long key = Keys.region(cellX >> (Keys.REGION_SHIFT - CELL_SHIFT), 0, cellZ >> (Keys.REGION_SHIFT - CELL_SHIFT));
         Patch p = patches.get(key);
         if (p == null && make) patches.put(key, p = layer.region(key));
@@ -133,6 +141,11 @@ public final class Deformation {
         p.north[i] += (float) north;
         p.up[i] += (float) up;
         p.used = p.dirty = true;
+        p.changed[i >> 6] |= 1L << i;
+        if (!p.anyChanged) {
+            p.anyChanged = true;
+            changedPatches.add(p);
+        }
         cellsTouched++;
     }
 
@@ -172,7 +185,7 @@ public final class Deformation {
         if (openingM == 0 || !(lengthM > 0)) return;
         double top = Math.max(0, topDepthM), bottom = Math.max(top + 1, bottomDepthM);
         rectangle(x, z, strikeRad, Math.PI / 2, -lengthM / 2, lengthM / 2, 0, bottom - top, bottom, 0, 0, openingM, poisson,
-                metresPerBlock);
+                metresPerBlock, false);
     }
 
     /**
@@ -190,7 +203,7 @@ public final class Deformation {
         }
         double side = radiusM * Math.sqrt(Math.PI);
         rectangle(x, z, 0, 0, -side / 2, side / 2, -side / 2, side / 2, depthM, 0, 0, volumeChangeM3 / (side * side), poisson,
-                metresPerBlock);
+                metresPerBlock, false);
     }
 
     /**
@@ -208,7 +221,7 @@ public final class Deformation {
         double side = radiusM * Math.sqrt(Math.PI);
         if (nearSurface(depthM, dipRad, side)) {
             rectangle(x, z, strikeRad, dipRad, -side / 2, side / 2, -side / 2, side / 2, depthM, slipM * Math.cos(rakeRad),
-                    slipM * Math.sin(rakeRad), 0, poisson, metresPerBlock);
+                    slipM * Math.sin(rakeRad), 0, poisson, metresPerBlock, true);
             return;
         }
         double potencyM3 = slipM * Math.PI * radiusM * radiusM;
@@ -240,7 +253,7 @@ public final class Deformation {
         if (openingM == 0 || !(depthM > 0)) return;
         double side = radiusM * Math.sqrt(Math.PI);
         if (radiusM > 0 && nearSurface(depthM, dipRad, side)) {
-            rectangle(x, z, strikeRad, dipRad, -side / 2, side / 2, -side / 2, side / 2, depthM, 0, 0, openingM, poisson, metresPerBlock);
+            rectangle(x, z, strikeRad, dipRad, -side / 2, side / 2, -side / 2, side / 2, depthM, 0, 0, openingM, poisson, metresPerBlock, true);
             return;
         }
         double potencyM3 = radiusM > 0 ? openingM * Math.PI * radiusM * radiusM : openingM;
@@ -268,13 +281,21 @@ public final class Deformation {
      * {@code depthM} below the surface, x along {@code strikeRad}, from {@code l1} to {@code l2} along
      * strike and from {@code w1} to {@code w2} up dip, in the frame of {@code StressField.Rectangle}.
      * The part above the surface is cut off, as there. Reaches {@link #REACH_DEPTHS} of its deepest
-     * point beyond its map view.
+     * point beyond its map view. A failed patch ({@code failure}) cut at the surface also books its
+     * step at the trace ({@link #trace}), once its field is in.
      */
     private void rectangle(double x, double z, double strikeRad, double dipRad, double l1, double l2, double w1, double w2, double depthM,
-                           double u1, double u2, double u3, double poisson, double metresPerBlock) {
+                           double u1, double u2, double u3, double poisson, double metresPerBlock, boolean failure) {
         double sd = Math.sin(dipRad), cd = Math.cos(dipRad);
-        if (sd > 0 && depthM - w2 * sd < 0) w2 = depthM / sd;
-        if (sd < 0 && depthM - w1 * sd < 0) w1 = depthM / sd;
+        boolean breaks = false;
+        if (sd > 0 && depthM - w2 * sd <= 0) {
+            w2 = depthM / sd;
+            breaks = true;
+        }
+        if (sd < 0 && depthM - w1 * sd <= 0) {
+            w1 = depthM / sd;
+            breaks = true;
+        }
         if (!(w2 > w1) || depthM - Math.min(w1 * sd, w2 * sd) < 0 || (sd == 0 && !(depthM > 0))) return;
         sources++;
         double bottom = depthM - Math.min(w1 * sd, w2 * sd), extent = Math.max(Math.abs(l1), Math.abs(l2)) + Math.max(Math.abs(w1), Math.abs(w2)) * Math.abs(cd);
@@ -290,26 +311,101 @@ public final class Deformation {
                 add(cx + dx, cz + dz, u[0] * se - u[1] * sn, u[0] * sn + u[1] * se, u[2]);
             }
         });
+        if (failure && breaks && writer != null && Math.abs(sd) > 1e-9)
+            trace(x, z, strikeRad, dipRad, l1, l2, base, top, depthM, u1, u2, u3, poisson, metresPerBlock);
+    }
+
+    /** About what one block column of a trace costs (ns): the step, its four cell centres and the writer's books (flagged: an estimate, not measured). */
+    static final int TRACE_NS = 120;
+
+    /**
+     * The step of a rectangle cut at the surface, booked per block column at its trace. On the fault
+     * each side holds half the jump of the displacement (Okada 1992, p. 1034), which the cells of
+     * 16 blocks smear: the writer interpolates them across the trace. So each column near the trace
+     * books its own side's half, ± J / 2, less what the interpolation of the cell centres' halves
+     * gives there. Far from the trace both are the same and nothing is booked, and across the trace
+     * the column field then jumps by J. The half fades to nothing one cell away from the trace and
+     * stops at the patch's ends (presentation, flagged: near the ends the real field turns round the
+     * tip, which the cells cannot hold). J is the field's own jump, taken just either side of the
+     * trace. A tensile patch also books its opening across the trace on the columns it runs through,
+     * for the cracks.
+     */
+    private void trace(double x, double z, double strikeRad, double dipRad, double l1, double l2, double w1, double w2, double depthM,
+                       double u1, double u2, double u3, double poisson, double metresPerBlock) {
+        double sd = Math.sin(dipRad), cd = Math.cos(dipRad), se = Math.cos(strikeRad), sn = -Math.sin(strikeRad);
+        double yt = depthM * cd / sd, mid = (l1 + l2) / 2, eps = 1e-6 * Math.max(1, w2 - w1);
+        Okada85.rectangle(mid, yt + eps, depthM, dipRad, l1, l2, w1, w2, u1, u2, u3, poisson, plus);
+        Okada85.rectangle(mid, yt - eps, depthM, dipRad, l1, l2, w1, w2, u1, u2, u3, poisson, minus);
+        double j0 = plus[0] - minus[0], j1 = plus[1] - minus[1], j2 = plus[2] - minus[2];
+        double je = j0 * se - j1 * sn, jn = j0 * sn + j1 * se, ju = j2;
+        double crack = u3 != 0 ? Math.abs(j1) : 0;
+        if (!(Math.abs(je) + Math.abs(jn) + Math.abs(ju) > 0) || !Double.isFinite(je + jn + ju)) return;
+        double cellM = (1 << CELL_SHIFT) * metresPerBlock, fade = cellM;
+        // the local box the steps can reach: the trace's length and the fade, and one cell of interpolation beyond
+        double a0 = l1 - cellM, a1 = l2 + cellM, b0 = yt - fade - cellM, b1 = yt + fade + cellM;
+        double minE = Double.MAX_VALUE, maxE = -Double.MAX_VALUE, minN = Double.MAX_VALUE, maxN = -Double.MAX_VALUE;
+        for (int k = 0; k < 4; k++) {
+            double xs = (k & 1) == 0 ? a0 : a1, ys = (k & 2) == 0 ? b0 : b1;
+            double e = xs * se - ys * sn, n = xs * sn + ys * se;
+            minE = Math.min(minE, e);
+            maxE = Math.max(maxE, e);
+            minN = Math.min(minN, n);
+            maxN = Math.max(maxN, n);
+        }
+        int bx0 = (int) Math.floor(x + minE / metresPerBlock), bx1 = (int) Math.ceil(x + maxE / metresPerBlock);
+        int bz0 = (int) Math.floor(z - maxN / metresPerBlock), bz1 = (int) Math.ceil(z - minN / metresPerBlock);
+        double halfColumn = metresPerBlock * (Math.abs(se) + Math.abs(sn)) / 2;
+        DeformationWriter w = writer;
+        queue(bz0, bz1, (bx1 - bx0 + 1) * TRACE_NS, bz -> {
+            for (int bx = bx0; bx <= bx1; bx++) {
+                double f = half(bx + 0.5, bz + 0.5, x, z, se, sn, l1, l2, yt, fade, metresPerBlock);
+                // the cell centres round the column, as the writer interpolates them
+                double fx = (bx + 0.5 - (1 << CELL_SHIFT - 1)) / (1 << CELL_SHIFT), fz = (bz + 0.5 - (1 << CELL_SHIFT - 1)) / (1 << CELL_SHIFT);
+                int cx = (int) Math.floor(fx), cz = (int) Math.floor(fz);
+                double tx = fx - cx, tz = fz - cz;
+                for (int c = 0; c < 4; c++) {
+                    int ix = cx + (c & 1), iz = cz + (c >> 1);
+                    double weight = ((c & 1) == 0 ? 1 - tx : tx) * ((c >> 1) == 0 ? 1 - tz : tz);
+                    if (weight == 0) continue;
+                    f -= weight * half(((ix << CELL_SHIFT) + (1 << CELL_SHIFT - 1)), ((iz << CELL_SHIFT) + (1 << CELL_SHIFT - 1)), x, z, se, sn, l1,
+                            l2, yt, fade, metresPerBlock);
+                }
+                double e = (bx + 0.5 - x) * metresPerBlock, n = -(bz + 0.5 - z) * metresPerBlock;
+                double xs = e * se + n * sn, ys = -e * sn + n * se;
+                double open = crack > 0 && xs >= l1 && xs <= l2 && Math.abs(ys - yt) <= halfColumn ? crack : 0;
+                if (f != 0 || open != 0) w.step(bx, bz, f * je, f * jn, f * ju, open);
+            }
+        });
+    }
+
+    /** The share of the jump a point holds at a trace: ± 1/2 on either side, fading to 0 a cell away and beyond the ends. */
+    private static double half(double px, double pz, double x, double z, double se, double sn, double l1, double l2, double yt, double fade,
+                               double metresPerBlock) {
+        double e = (px - x) * metresPerBlock, n = -(pz - z) * metresPerBlock;
+        double xs = e * se + n * sn, ys = -e * sn + n * se;
+        if (xs < l1 || xs > l2) return 0;
+        double a = ys - yt, w = 1 - Math.abs(a) / fade;
+        return w <= 0 ? 0 : Math.signum(a) * w / 2;
     }
 
     // ---- sources worked off within the budget ----
 
-    /** One row (dz) of a source's square of cells. */
+    /** One row (dz) of a source's square of cells, or of the block columns of a trace. */
     private interface Row {
         void run(int dz);
     }
 
-    /** A source not yet added in full: its rows from {@code dz} to {@code reach}. */
+    /** A source not yet added in full: its rows from {@code dz} to {@code last}. */
     private static final class Pending {
-        final int reach, rowUnits;
+        final int last, rowUnits;
         final Row row;
         int dz;
 
-        Pending(int reach, int cellNs, Row row) {
-            this.reach = reach;
-            this.rowUnits = Math.max(1, (int) Math.ceil((2 * reach + 1) * (double) cellNs / 1000));
+        Pending(int first, int last, int rowNs, Row row) {
+            this.last = last;
+            this.rowUnits = Math.max(1, (int) Math.ceil(rowNs / 1000.0));
             this.row = row;
-            this.dz = -reach;
+            this.dz = first;
         }
     }
 
@@ -321,19 +417,22 @@ public final class Deformation {
     public boolean deferred;
 
     private void queue(int reach, int cellNs, Row row) {
-        Pending p = new Pending(reach, cellNs, row);
+        queue(-reach, reach, (2 * reach + 1) * cellNs, row);
+    }
+
+    private void queue(int first, int last, int rowNs, Row row) {
         if (!deferred) {
-            for (; p.dz <= reach; p.dz++) row.run(p.dz);
+            for (int dz = first; dz <= last; dz++) row.run(dz);
             return;
         }
-        pending.addLast(p);
+        pending.addLast(new Pending(first, last, rowNs, row));
     }
 
     /** Adds the sources that wait, row by row in the order they came, while the budget lasts. */
     public void drain(me.alex4386.typhon.core.job.StepBudget budget) {
         while (!pending.isEmpty() && !budget.spent()) {
             Pending p = pending.peekFirst();
-            if (p.dz > p.reach) {
+            if (p.dz > p.last) {
                 pending.pollFirst();
                 continue;
             }
@@ -355,6 +454,19 @@ public final class Deformation {
             return;
         }
         int i = (z >> CELL_SHIFT & SIDE - 1) * SIDE + (x >> CELL_SHIFT & SIDE - 1);
+        out[0] = p.east[i];
+        out[1] = p.north[i];
+        out[2] = p.up[i];
+    }
+
+    /** The displacement held at a cell of 16 blocks into {@code out}: east, north, up (m); 0 where nothing moved. */
+    void cell(int cellX, int cellZ, double[] out) {
+        Patch p = patch(cellX, cellZ, false);
+        if (p == null) {
+            out[0] = out[1] = out[2] = 0;
+            return;
+        }
+        int i = (cellZ & SIDE - 1) * SIDE + (cellX & SIDE - 1);
         out[0] = p.east[i];
         out[1] = p.north[i];
         out[2] = p.up[i];

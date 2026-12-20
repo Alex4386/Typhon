@@ -54,6 +54,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     public final HeatField heat;
     public final MagmaCells cells;
     public final Deformation deformation;
+    /** What the deformation has written to the block columns, and what it owes ({@code deform.written}). */
+    public final DeformationWriter written;
     /** What failure left in the rock ({@code stress.cells}): one layer for every volcano of the world. */
     public final me.alex4386.typhon.core.stress.StressCells stress;
     final ReservoirFinder finder;
@@ -161,6 +163,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
         this.deformation.deferred = true;
+        this.written = new DeformationWriter(deformation, store, (x, z) -> {
+            ScaleDomain domain = cells.domainAt(x, z);
+            return domain == null ? 0 : domain.scale.horizontalMetresPerBlock();
+        });
         this.stress = new me.alex4386.typhon.core.stress.StressCells(store);
         // the stress field follows the load on the ground and the water in the pores, when they change
         if (surface != null) {
@@ -523,6 +529,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt, budget);
         // the ground the failures and bodies of this step moved, within what is left of the budget (or the next steps')
         deformation.drain(budget);
+        // the block columns under the cells it changed: what each owes now
+        written.scan(budget);
         for (int i = 0; i < leaving.size() && !budget.spent(); i++) {
             Plumbing p = leaving.get(i);
             if (!p.stepLeftovers(budget)) continue;
@@ -1108,6 +1116,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).beforeSave();
         cells.beforeSave();
         deformation.beforeSave();
+        written.beforeSave();
     }
 
     private boolean midStep() {

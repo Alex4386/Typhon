@@ -7636,6 +7636,13 @@ Built so far:
   `StressField` takes for them. A failed patch near the surface is its square, cut at the surface,
   so a fault that breaks the surface leaves a step; deeper failures stay point sources.
   `Plumbing.deform` and `Plumbing.quake` pass the geometry. Nothing is written to blocks yet.
+- P20b, written offsets per block column: `DeformationWriter`, region layer `deform.written`
+  (sparse by chunk). Per column it keeps the whole blocks written (up, east, north), the blocks
+  owed, and the step and crack opening booked by failed patches that break the surface. A column
+  wants the cell field interpolated between the cell centres plus its trace step, and owes a move
+  once that differs from what is written by a whole block. `Deformation` marks the cells it changes;
+  `PlumbingWorld` scans the columns round them after the drain, within the step budget. Owed moves
+  are only counted; nothing is written to blocks yet.
 
 #### As built, P20a
 
@@ -7648,6 +7655,25 @@ Built so far:
 - Deviation: the s8 check case (2 m open from 0.5 to 4 km, 320 m away) gives 0.07 m sideways for a
   dike much longer than deep, as in s8. A 4 km long one gives 0.058 m. The test uses the long one.
 - The drain now charges each source by its measured cost per cell (thresholds table).
+
+#### As built, P20b
+
+- At a trace, each column books its own side's half of the field's jump, less what the
+  interpolation of the cell centres' halves gives there. Across the trace the columns then step by
+  the jump; far from it nothing is booked. The jump is taken from the field just either side of the
+  trace, so its sign and direction are the rectangle's own.
+- The booking runs as rows after the patch's cell rows in the same drain queue, so a scan never sees
+  the step without the field.
+- A quad that waits for a scan is kept as a bit in its region, so the queue survives a save; a quad
+  under way at a save starts again.
+- Tests: `DeformationWriterTest` (written plus residual holds the field after random sources, and
+  under a block is left once the debts are paid; a swing of 0.6 block writes nothing, 1.2 writes and
+  reverses; a surface-breaking normal fault steps by the field's own jump, within 10 %, and books
+  nothing far away; a tensile trace books its opening; the scan looks only at the quads round the
+  changed cells, a row per budget unit; the layer reads back byte for byte). `DeformationTest`,
+  `Okada85Test`, and the plumbing and stress tests that drive `PlumbingWorld` pass.
+- Thresholds rows: the whole-block rule, the fade and ends of the trace step, the crack columns,
+  the storage limits and the scan costs.
 
 #### Owner decisions (owner: pending review)
 
