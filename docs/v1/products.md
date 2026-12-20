@@ -7973,6 +7973,57 @@ P16b as built (2026-12-20): vent crystals and vesicles carried into `LavaField`.
   - The likely cause of all three is the instant-equilibrium crystals. Microlite kinetics
     (owner question 6, the other answer) would keep lava that cools fast less crystalline.
 
+P16c as built (2026-12-20): yield strength of crystal-rich lava; domes checked.
+
+- Owner question 3, recommended answer taken (owner: pending review): the Heymann et al. 2002
+  form as Mueller et al. 2010 give it (eq. 4.1), τ0 = τ* ((1 − φ/φ*)^−2 − 1), replaces Ryerson's
+  6500 φ^2.85. φ* is Costa's 0.592. Dragoni's undercooling term is kept and added, as FLOWGO does.
+  From φ* on the yield is the old numeric cap, 1e8 Pa.
+- τ* 1.25e4 Pa (flagged). Calibrated on the two domes of Fink & Griffiths 1998 whose crystal
+  content is known: Soufrière (45 %, 0.4–2.0e5 Pa) gets 2.05e5, Redoubt (42 %, 1.4–3.0e5 Pa)
+  gets 1.36e5. No single τ* puts both inside their ranges; each is within 5 % of its bound.
+  Table 3 lavas at 40–45 % crystals come out at 1.0–3.0e5 Pa.
+- Papers read in full: Fink & Griffiths 1998, Huppert et al. 1982 (JVGR), Mueller et al. 2010.
+- Soufrière replay (`SoufriereDomeTest`, tagged long, about 27 min): 55 wt% SiO2, 45 %
+  crystals, 1045 °C, the rate between surveys taken from Table II's volumes. Their fit
+  V = 0.0248 t^1.36 misses the table by 40 % at day 19 as printed, so it is not used.
+  20 m columns: at 10 m the 90 days take hours. Against Table II (20 % allowed, flagged):
+
+  | Day | Height (m) | Table II | Radius (m) | Table II |
+  |---|---|---|---|---|
+  | 19 | 80.7 | 82 | 270 | 275 |
+  | 43 | 94.6 | 100 | 385 | 363 |
+  | 90 | 102.7 | 123 | 435 | 410 |
+
+- The height grows as t^0.16 from day 19 to 90; Table II grows as t^0.26. That is the isothermal
+  Bingham law (t^0.20), not the strong carapace (t^1/4). By day 90 the dome is 17 % short.
+  Owner question 5, recommended answer taken (owner: pending review): the carapace is left to
+  P18; the gap is a known-gap row in subsurface-design 2.12.
+- Interior strength: ρ g H²/(2R) of the day-90 pile is 3.1e5 Pa against the 2.05e5 it uses.
+- Regime order: the same 1e5 m³ at 10 m³/s (Ψ_B about 1) stands flatter than at 1 m³/s (about 0.1).
+- Failures this step adds (each passes on P16b; none changed, each waits on the owner):
+  `LavaFieldTest` has 14 failures, up from 3. Basalt no longer flows as basalt.
+  - Basalt at 1150 °C holds 28 % crystals in equilibrium. Heymann's form gives it 3.4e4 Pa
+    (Ryerson gave 170 Pa). On the test slope of 1 in 3 it stands about 4 m before it moves.
+  - Failing: `basaltRunsLongAndThinRhyolitePilesIntoADome` (basalt at the vent over 2 m),
+    `volumeIsConservedWhileFlowingAndOnceFrozen`, `aFlowStopsAndFreezesOnceItsSupplyEnds`,
+    `lavaUnderAStandingCrustGoesFartherThanLavaWhoseCrustNeverStands`, `lavaOnAPlaneSpreadsRound`,
+    `theNextFlowRunsOverTheRealGroundNotTheBlocks`, `aSettledFieldSleepsAndCostsAlmostNothing`,
+    `aLakeThatStandsCostsLessTheLongerItStands`, `aPondThatSleepsFreezesWhenOneThatNeverSleepsDoes`,
+    `aSleepingFieldDoesWhatOneThatNeverSleepsDoes`, `aFieldTooLargeForItsBudgetRunsSlowInsteadOfOwingEverMore`,
+    `cellUpdatesStayWithinTheBudgetAndTheFieldFallsBehindInstead`,
+    `aClosedColumnIsAskedAgainWhenTheHostSaysItChanged`,
+    `lavaOnTheTopBlockOfTheWorldFreezesWithoutWaitingForEver`.
+  - `waterQuenchesTheFlowShortAndChangesItsRock` passes again.
+  - The plan asked that basalt under 20 % crystals keep the old order of yield. With one τ* that
+    cannot hold: Heymann's form at 20 % is 1.3 τ*, 1.6e4 Pa. FLOWGO's Mauna Loa 1984 data (read)
+    give 1e-3–1e2 Pa near the vent (15 % crystals) and 1e3–1e4 at the stopping front. Those fit
+    τ* about 1e2 Pa, which puts dome lava at 45 % near 2e3 Pa (Huppert et al. 1982 estimate
+    500–1e4 Pa), a hundred times under Fink & Griffiths.
+  - New owner question: which calibration of τ*, or a τ* that depends on crystal size
+    (Heymann: smaller crystals, larger τ*; no crystal size is tracked), or Castruccio et al. 2010
+    (requested in REQUESTS.md).
+
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 
 - Goal: one plug-failure explosion model for domes and summit explosions.
