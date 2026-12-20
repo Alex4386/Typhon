@@ -156,6 +156,23 @@ class VulcanianTest {
     }
 
     /**
+     * Its air blast (products plan P17d): the gas's expansion work as the dusty gas, between the steam's own adiabatic work
+     * and the isothermal bound, and less than the crater's energy (which adds the plug's lift).
+     */
+    @Test
+    void itsAirBlastIsItsGasExpandingAsTheDustyGas() {
+        DomePlug p = soufriere();
+        untilFailed(p, 6.5, 3600);
+        Vulcanian v = Vulcanian.of(p, LENGTH, AIR_PA, AIR_K, CONFIG);
+        double base = AIR_PA + p.failurePa, rt = Magma.WATER_GAS_CONSTANT * p.temperatureK;
+        double steam = me.alex4386.typhon.core.products.BlastWave.expansionJ(v.gasKg(), Magma.WATER_GAS_CONSTANT, p.temperatureK, Vulcanian.STEAM_GAMMA,
+                base, AIR_PA);
+        double iso = v.gasKg() * rt * Math.log(base / AIR_PA);
+        assertTrue(v.blastJ() > steam && v.blastJ() < iso, steam + " < " + v.blastJ() + " < " + iso);
+        assertTrue(v.blastJ() < v.energyJ());
+    }
+
+    /**
      * The cycle the plumbing runs: the plug fails, the explosion empties the conduit, the feed's flow refills it before
      * anything reaches the vent, a plug forms again. At Soufrière Hills inputs (radius 15 m, 5–8 m³/s) the explosions repeat
      * within Voight et al.'s 3–30 h band of cycles.

@@ -623,6 +623,11 @@ public final class WorldRuntime implements AutoCloseable {
         // and the glass players placed breaks where they pass it (products P13c)
         products.pdc().windows(windows);
         plumbing.pdc(products.pdc());
+        // the air blasts of explosions break what players placed and are handed to the hosts for bodies (products P17d)
+        products.blasts.writer(writes);
+        products.blasts.windows(windows);
+        plumbing.blasts((uid, x, y, z, energyJ, depthM, scale) -> products.blasts.blast(x, y, z, energyJ, depthM, scale, lava.clockS(),
+                settings.enabled(Settings.EFFECTS_BLAST_HARM), settings.enabled(Settings.EFFECTS_BLAST_GLASS)));
         // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)
         products.edifice(new me.alex4386.typhon.core.products.Edifice(products.tephra().ground(), products.bombs(), products.tephra(),
                 new me.alex4386.typhon.core.products.Edifice.World() {
@@ -1384,6 +1389,15 @@ public final class WorldRuntime implements AutoCloseable {
     public void drainHits(me.alex4386.typhon.core.products.BombHit.Sink sink) {
         // a hit may break a block, light one and play a sound: at most a tick's block writes of them, the rest next tick
         products.bombs().drainHits(sink, (int) settings.get(Settings.WORLD_BLOCK_WRITES));
+    }
+
+    /**
+     * Hands the air blasts of the explosions since the last drain to the host (products P17d), which applies
+     * {@link me.alex4386.typhon.core.products.BlastHarm} to the players and mobs near its players, on the thread that owns each.
+     * Only while {@code effects.blastHarm} is on. Under the world lock, after {@link #tick}.
+     */
+    public void drainBlasts(me.alex4386.typhon.core.products.Blasts.Sink sink) {
+        products.blasts.drain(sink);
     }
 
     /**

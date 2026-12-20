@@ -87,6 +87,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     AgedListener aged = AgedListener.NONE;
     /** Who digs a vent's crater that a phreatomagmatic explosion widened, and throws what it held (P14b); none until one is set. */
     CraterListener craters = CraterListener.NONE;
+    /** Who takes the air blasts of explosions (P17d); none until one is set. */
+    BlastListener blasts = BlastListener.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -155,6 +157,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who digs the craters phreatomagmatic explosions widen and throws out what they held. */
     public void craters(CraterListener craters) {
         this.craters = craters == null ? CraterListener.NONE : craters;
+    }
+
+    /** Who takes the air blasts of the explosions. */
+    public void blasts(BlastListener blasts) {
+        this.blasts = blasts == null ? BlastListener.NONE : blasts;
     }
 
     /** The world's clock (s), NaN before the first step. */

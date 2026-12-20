@@ -3348,6 +3348,8 @@ public final class Plumbing {
         if (silent) return;
         event(new PlumbingEvent.VulcanianExplosion(c.vent, c.ventX, c.ventY, c.ventZ, v.baseDepthM(), v.energyJ(), v.massKg(), v.pressurePa(),
                 v.durationS(), v.fragmentationDepthM()));
+        // its air blast, at the vent (P17d)
+        if (domain != null) world.blasts.blast(uid, c.ventX, c.ventY + 1, c.ventZ, v.blastJ(), 0, domain.scale);
         WetBlasts w = wetBlasts.computeIfAbsent(c.vent, k -> new WetBlasts());
         ExplosionCrater.Blast b = w.crater.blast(v.baseDepthM(), v.energyJ());
         if (!b.contained() && b.grew())
@@ -3600,6 +3602,8 @@ public final class Plumbing {
             }
             // the rest are the same explosion again: told up to what the queue keeps
             for (long i = worked; i < Math.min(count, MAX_EVENTS); i++) told(c, y, energy, b);
+            // one air blast for the band's explosions of the step (P17d; flag: the rest are the same blast again)
+            if (!silent && !b.contained()) world.blasts.blast(uid, c.ventX, c.ventY + 1, c.ventZ, energy, b.depthM(), scale);
             w.deepestM = Math.max(w.deepestM, b.explosionDepthM());
             if (b.contained()) {
                 double top = groundM - b.brecciaTopDepthM(), bottom = groundM - b.brecciaBottomDepthM();

@@ -36,6 +36,11 @@ import me.alex4386.typhon.core.products.Launcher;
  * <p>Its energy, for the crater: the work the pressure does lifting the plug out, Δp A h, and the gas's isothermal
  * expansion to the air, m_g R T ln(P_b/P_air) (an upper bound, flag).
  *
+ * <p>Its air blast (products plan P17d): the work its gas does expanding from P_b to the air as the dusty gas the launch
+ * takes, adiabatic with the mixture's heat-capacity ratio ({@link me.alex4386.typhon.core.products.BlastWave#expansionJ}):
+ * the solids' heat keeps the gas warm, so it lies between the steam's adiabatic work and the isothermal bound. The plug's
+ * lift is not in it (it goes into the blocks).
+ *
  * @param pressurePa the pressure under the plug when it failed (Pa, over the air's)
  * @param baseDepthM the plug's base below the vent (m)
  * @param fragmentationDepthM how deep the conduit is emptied (m below the vent): the plug's base where nothing under it breaks up
@@ -48,10 +53,11 @@ import me.alex4386.typhon.core.products.Launcher;
  * @param columnSpeedMPerS the broken-up mixture's exit speed (m/s)
  * @param durationS how long the explosion lasts (s)
  * @param energyJ its energy, for the crater
+ * @param blastJ the energy of its air blast
  */
 public record Vulcanian(double pressurePa, double baseDepthM, double fragmentationDepthM, double plugKg, double columnKg, double gasKg,
                         boolean plugFragments, double gasSpeedMPerS, double blockSpeedMPerS, double columnSpeedMPerS, double durationS,
-                        double energyJ) {
+                        double energyJ, double blastJ) {
     /**
      * σ_m of Spieler et al. (2004) eq. 4, ΔP_fr = σ_m/φ: the effective tensile strength of the bubbly matrix their 32 rock
      * samples fit best, 0.995 MPa (Table 2; ± about 0.25 MPa with open or total porosity). Not the rock's tensile strength.
@@ -112,7 +118,7 @@ public record Vulcanian(double pressurePa, double baseDepthM, double fragmentati
         // the gas: the column's, and the plug's vesicles' at the pressure under it (flag: connected to the magma's)
         double gasKg = n * columnKg + plugPorosity * (p.massKg / p.rockDensityKgPerM3) * base / rt;
         double total = p.massKg + columnKg + gasKg, mix = total > 0 ? gasKg / total : 0;
-        double speed = 0, blocks = 0, duration = 1;
+        double speed = 0, blocks = 0, duration = 1, blast = 0;
         if (mix > 0) {
             double cs = config.clastHeatCapacityJPerKgK, cp = STEAM_GAMMA / (STEAM_GAMMA - 1) * Magma.WATER_GAS_CONSTANT;
             double gamma = (mix * cp + (1 - mix) * cs) / (mix * (cp - Magma.WATER_GAS_CONSTANT) + (1 - mix) * cs);
@@ -121,9 +127,10 @@ public record Vulcanian(double pressurePa, double baseDepthM, double fragmentati
                     base, airPa, rt, 0);
             double flux = base * Math.exp(-0.5) / Math.sqrt(mix * rt) * p.areaM2; // kg/s, choked
             duration = total / flux;
+            blast = me.alex4386.typhon.core.products.BlastWave.expansionJ(gasKg, Magma.WATER_GAS_CONSTANT, p.temperatureK, gamma, base, airPa);
         }
         double energy = dp * p.areaM2 * h + (gasKg > 0 && base > airPa ? gasKg * rt * Math.log(base / airPa) : 0);
-        return new Vulcanian(dp, p.baseDepthM, fragmentation, p.massKg, columnKg, gasKg, plugFragments, speed, blocks, speed, duration, energy);
+        return new Vulcanian(dp, p.baseDepthM, fragmentation, p.massKg, columnKg, gasKg, plugFragments, speed, blocks, speed, duration, energy, blast);
     }
 
     /** Depth below the plug's base at which the column's pressure is P (m): [(P − P_b) + c ln(P/P_b)]/(ρ g). */

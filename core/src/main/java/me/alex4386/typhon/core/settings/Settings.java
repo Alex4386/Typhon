@@ -538,6 +538,17 @@ public final class Settings {
     public static final Setting EFFECTS_PDC_HARM = register(Setting.toggle("effects.pdcHarm",
             Scope.WORLD, true, "Whether pyroclastic density currents burn, choke and push players and mobs"));
 
+    /**
+     * Air blasts of explosions harm players and mobs (products P17d): their overpressure and the push of their wind
+     * ({@code products.BlastHarm}). A gameplay switch: it never touches the physics.
+     */
+    public static final Setting EFFECTS_BLAST_HARM = register(Setting.toggle("effects.blastHarm",
+            Scope.WORLD, true, "Whether the air blasts of volcanic explosions hurt and throw players and mobs"));
+
+    /** Air blasts of explosions break glass, doors and masonry players placed (products P17d). A gameplay switch. */
+    public static final Setting EFFECTS_BLAST_GLASS = register(Setting.toggle("effects.blastGlass",
+            Scope.WORLD, true, "Whether the air blasts of volcanic explosions break windows, doors and masonry players placed"));
+
     /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
     public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",
             Scope.WORLD, true, "Whether players see the ash in the air as grey fog: ash-fog biomes sent by packet, never written into the world"));

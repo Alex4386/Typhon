@@ -189,6 +189,9 @@ public final class ProductsEngine implements Engine {
         return dome;
     }
 
+    /** The air blasts of explosions (P17d): the windows they break are looked at in the apply phase. */
+    public final Blasts blasts = new Blasts();
+
     /** The tephra phases, or null. */
     public Tephra tephra() {
         return tephra;
@@ -228,6 +231,8 @@ public final class ProductsEngine implements Engine {
                 applies.drain(part);
                 // a dome's failing sector feeds the density currents (P17c)
                 if (dome != null) dome.step(clockS, part);
+                // the windows the air blasts break (P17d)
+                blasts.step(part);
                 // the density currents' phases go to their solvers, and their cells are booked as they arrive (P11)
                 if (pdc != null) pdc.step(clockS, part);
                 ledger.drain(part);

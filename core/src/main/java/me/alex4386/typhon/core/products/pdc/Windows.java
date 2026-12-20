@@ -93,6 +93,28 @@ public final class Windows {
         }
     }
 
+    /** Keys ({@link Keys#column}) of the chunks with entries within chunk coordinates [minX, maxX] × [minZ, maxZ], added to {@code out}. */
+    public synchronized void chunksWithin(int minX, int maxX, int minZ, int maxZ, it.unimi.dsi.fastutil.longs.LongArrayList out) {
+        for (long chunk : chunks.keySet()) {
+            int cx = Keys.columnX(chunk), cz = Keys.columnZ(chunk);
+            if (cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ) out.add(chunk);
+        }
+    }
+
+    /** What the columns of a chunk hold. */
+    @FunctionalInterface
+    public interface ColumnVisitor {
+        /** {@code entries}: the registry's own; read it, do not change it. */
+        void column(int x, int z, int[] entries);
+    }
+
+    /** Visits each column of a chunk ({@link Keys#column} of its coordinates) with entries; none where it has none. */
+    public synchronized void columnsOf(long chunk, ColumnVisitor visitor) {
+        Long2ObjectOpenHashMap<int[]> of = chunks.get(chunk);
+        if (of == null) return;
+        for (var e : of.long2ObjectEntrySet()) visitor.column(Keys.columnX(e.getLongKey()), Keys.columnZ(e.getLongKey()), e.getValue());
+    }
+
     /** Columns with entries known now. */
     public int columns() {
         return columns;

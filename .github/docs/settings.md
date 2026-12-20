@@ -137,6 +137,8 @@ Every setting is looked up through four layers:
 | `effects.radiantHarm` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits burns players and mobs. Armour cuts it, Fire Resistance and fire-immune mobs are safe. A player hears a hiss as the heat becomes dangerous. |
 | `effects.radiantIgnition` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits sets wood and plants alight. Wood can catch fire by itself in strong heat, and in weaker heat when a fire or a lit campfire is next to it. Leaves, grass and flowers only catch fire with a flame next to them. It burns what lava would set alight, and only where the fire spread game rule lets fire spread: everywhere at -1, or within its radius of a player. |
 | `effects.pdcHarm` | 1 (on) | toggle | live | world | Whether pyroclastic density currents harm players and mobs: their heat and their ash, breathed in, hurt the longer one stays in them, and their flow pushes. A closed room keeps them out for a while; a broken window lets them in. A dust mask or a gas mask cuts the ash breathed. |
+| `effects.blastHarm` | 1 (on) | toggle | live | world | Whether the air blasts of volcanic explosions hurt players and mobs near a player and throw them away from the vent. Being thrown against a wall hurts more than the blast itself. |
+| `effects.blastGlass` | 1 (on) | toggle | live | world | Whether the air blasts of volcanic explosions break the windows, doors and masonry players placed. Windows facing the vent break first. |
 | `effects.treeSize` | real | choice | live | world | How big a tree is when a pyroclastic density current pushes on it: `real` (its species' real height and trunk), `apparent` (its trunk as it looks, 1 m a block) or `world` (its trunk at the world's scale). A felled tree lies along the flow. |
 | `ash.fog` | 1 (on) | toggle | live | world | Whether players see the ash in the air as grey fog. The fog is a biome sent to players only; nothing is changed in the world. The thicker the ash, the shorter the fog. |
 | `ash.fogForeignBiomes` | 1 (on) | toggle | live | world | Whether biomes from other datapacks and mods, which have no ash-fog version of their own, get the plain grey one. Off: they are left as they are. Single biomes can be listed in the biome tags `#typhon:ash_fog_deny` (never painted) and `#typhon:ash_fog_allow` (painted even with this off). |
@@ -163,7 +165,7 @@ There is one physical clock per world, running at `scale.time`. A speed multipli
 ## Gameplay switches
 These settings are game choices, not physics. Each one is described in the table above.
 
-- On by default: `effects.radiantHarm`, `effects.radiantIgnition` and `effects.lightningStrikes`. Off, radiant heat no longer burns or sets things alight, and lightning is only shown.
+- On by default: `effects.radiantHarm`, `effects.radiantIgnition`, `effects.blastHarm`, `effects.blastGlass` and `effects.lightningStrikes`. Off, radiant heat no longer burns or sets things alight, blasts no longer hurt or break windows, and lightning is only shown.
 - Off by default: `reward.ores`, `reward.rockPicks` and `reward.geodes` make volcanoes more rewarding.
 - Off by default: `punishing.enabled` makes bombs lean a little toward players in the open. Everything under `punishing.` works only while it is on.
 
