@@ -521,6 +521,7 @@ These need checking in the source.
 - The deformation vector per column (`deform.columns`): a flank pushed outward by a shallow intrusion, with the push direction as the slide direction.
 - Alteration weakness per column, stored for the collapse trigger.
 - The stress section (S8): "the slide surface is the connected failed surface with the lowest factor of safety, and its direction is the slip direction."
+- The trigger (products P22, `docs/v1/products.md`): a 3D Bishop search on spheres (Scoops3D) per volcano, off the tick, with alteration, damage, pore pressure, thermal pressurisation and uplift. F < 1 publishes a `FlankFailure`; nothing is written yet (P23). Quake loading is not built.
 - Command: `erupt slide <start [angle|auto]|status|cancel>`, with `slide.angle` where `auto` is the steepest flank. The engine and this trigger are to be deleted in products.
 - The blast itself, the deposit and the aftermath are only in the memory sketch of 2026-12-11.
 

@@ -9847,6 +9847,80 @@ Owner decisions taken as recommended (owner: pending review):
 - Q5, F < 1 before P23: publish a `FlankFailure`, with the inspect layer and the forecast, and write
   no blocks. P23 adds the avalanche, scar and blast. No manual forcing (D16).
 
+#### As built, P22f: the stage against its plan
+
+P22 is built. Docs only in this substep, no code change. Where the stage differs from its plan, and
+why (details in the substeps above):
+
+1. Strength: not Hoek–Brown at each base. Bishop takes a linear c, φ, so each rock kind gets
+   Hoek et al. 2002's equivalent c', φ' for a slope (eq. 12, 13, 19), with D = 0. The stress
+   test's cohesion with μ 0.6 is not used: it is fault friction and fails every steep flank.
+2. Alteration lowers friction, cohesion and weight, between Reid et al. 2001's fresh and highly
+   altered classes. `Seismicity.weakness` (c and T to zero) is unchanged and disagrees with these
+   data; the thresholds table says so.
+3. Damage: a failed stress cell gives c = 0 and the residual friction (Reid et al. 2010), not a
+   lowered Hoek–Brown strength.
+4. Intrusion push: no `Okada92` force. Uplift steepens the ground (`DeformationWriter.wanted`) and
+   heated water raises the pore pressure, as in Reid et al. 2000 and 2010.
+5. Thermal pressurisation needed a field of its own (`water/ThermalPressure`, P22d). The S8
+   failure test reads it too.
+6. Budget: not 1 ms on the tick. The tick only copies inputs in budgeted pieces; the search runs on
+   a worker.
+7. Surfaces are spheres (Scoops3D). Failed cells seed lattice nodes and set residual zones; they
+   are not slip surfaces of their own. Tabular and translational slides are out of scope.
+8. Quake loading is off (owner question 4): no ground-motion model, and Hynes-Griffin & Franklin
+   1984 is not read.
+9. The smallest mass is 200 columns (the method's accuracy), the largest the edifice's footprint.
+10. Tests are the exact Scoops3D values (Gens sphere, Baker & Leshchinsky cones), not an analytic
+    slope.
+11. Rock at the slip surface is the heat field's cell material where there is one, else the crust.
+
+Costs (`FlankStabilityBenchmark`, 16 threads, OpenJ9, 2026-12-20):
+
+- The 30° cone on the largest grid, 128 columns a side: a whole search 2.63 s on a worker,
+  5244 lattice nodes, 30 423 spheres, 86 µs a sphere, F 2.309 (chart 2.329).
+- 144 columns changed: 0.42 s and 888 nodes searched again.
+- The snapshot on the world's thread: 13 456 columns in 4.0 ms of pieces, 0.3 µs a column with
+  the rays.
+- Thermal pressurisation (P22d): about 10 ms for the properties and 45–60 ms a solve on a
+  32 × 32 × 24 grid, on a worker.
+
+Thresholds: the P22 rows are in `docs/ai/subsurface-design.md` 2.12: D = 0, the slope fit and its
+H, the alteration line, residual strength on damaged and molten ground, the 200 columns, the grid
+and its 10-column buffer, the lattice (coarse 8, halving, stop, finest 4, radius step, height),
+Bishop's limits and F clipped at 100, the single unit weight, the profile, re-reading by a block,
+the thermal pressurisation constants and cap, quake loading not built, and the failure told once.
+The S8 alteration row now points to the disagreement.
+
+Paper notes, in `typhon-papers`:
+
+- `Reid2015-Scoops3D-TM14A1-notes.md`: the method, the search and the test values.
+- `Hoek2002-HoekBrown-2002-edition-notes.md`: the equivalent c', φ' for slopes.
+- `Reid2001-Rainier-alteration-notes.md` and `Reid2010-MSH-progressive-strength-notes.md`:
+  altered and residual strength.
+- `Reid2004-hydrothermal-pressurization-notes.md` and `Rice2006-heating-weakening-notes.md`:
+  thermal pressurisation.
+
+Left open:
+
+- Quake loading (a ground-motion model and GL-84-13, in the paper requests).
+- Strength per trial mass (H of the mass, not the edifice) and a split unit weight at the water
+  table.
+- More than one failure at once: only the global critical surface fails.
+- What a failure does: P23.
+- The tick guard and the full suites: the integration build.
+
+Owner decisions, all owner: pending review: the plan's seven questions, recommended answers taken.
+
+- Q1: Hoek et al. 2002 equivalent c', φ' for FS (P22a).
+- Q2: alteration lowers friction as well as cohesion for FS; `Seismicity.weakness` unchanged
+  (P22c).
+- Q3: thermal pressurisation built in P22 (P22d).
+- Q4: quake loading off and flagged (P22e).
+- Q5: F < 1 publishes a `FlankFailure`, with no block writes and no manual forcing (P22e).
+- Q6: no direct dike thrust (P22c).
+- Q7: D = 0 for natural flanks (P22a).
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
