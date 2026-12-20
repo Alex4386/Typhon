@@ -50,6 +50,8 @@ Every setting is looked up through four layers:
 | `deep.province` | auto: inferred from the terrain at the site | choice | live | volcano | Where on a plate the volcano's mantle source melts: `arc`, `rift`, `hotspot`, `craton` or `ocean` (a mid-ocean ridge). It sets how much of the mantle melts and how oxidised it is, and so the iron, nickel, copper and gold the magma carries. `auto` reads the world generator's terrain around the volcano when it is made: a coast with mountains is an arc, open sea a ridge, a lone island a hotspot, a flat interior far from the sea a craton. Where the world tells nothing (a flat world), `ocean`, the commonest setting on Earth. |
 | `reward.ores` | 0 (off) | toggle | live | world | A reward layer, not physics. Ore forms with it off as well. On, the deep magma of every volcano is fertile: the mantle melts far enough to set all its copper, gold and platinum free, and the magma is oxidised enough to carry them up to the bodies where ore forms. So ore is more common. |
 | `reward.rockPicks` | 0 (off) | toggle | live | world | A reward layer, not physics. On, a few blocks of cooled lava and of bombs come out as amethyst, quartz, crying obsidian or nether quartz ore, as in Typhon v0. Silica-rich lava and bombs give the most. |
+| `reward.geodes` | 0 (off) | toggle | live | world | A reward layer, not physics. On, thick basalt and andesite flows get a few small amethyst geodes in their upper part once that part has cooled below 60 °C. Real geodes take millions of years to fill; that wait is skipped. |
+| `reward.geodeMinFlowM` | 5 | m | live | world | With `reward.geodes` on, the thinnest flow that gets geodes. The flow must also be at least 5 blocks thick to hold one. |
 | `punishing.enabled` | 0 (off) | toggle | live | world | A gameplay layer, not physics: hazards lean toward players in the open. Off, nothing below `punishing.` is used. |
 | `punishing.bombs.playerOdds` | 0.1 | × | live | volcano | With the layer on, how much more often bombs hit a player in the open: 0.1 is at most 10 % more. Bombs still land only where they would land anyway, and the same amount of rock falls. 0 is plain physics. |
 | `punishing.targets.respawnGraceSeconds` | 60 | s | live | world | Real seconds after a respawn in which the layer passes a player by. Players in creative or spectator, flying or gliding are always passed by. |
@@ -196,7 +198,8 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `speed.*` | 0 to 1000000000 |
 | `world.biomeChanges` | 0 or 1 |
 | `deep.province` | `auto`, `arc`, `rift`, `hotspot`, `craton`, `ocean` |
-| `reward.ores`, `reward.rockPicks` | 0 or 1 |
+| `reward.ores`, `reward.rockPicks`, `reward.geodes` | 0 or 1 |
+| `reward.geodeMinFlowM` | 1 to 60 |
 | `punishing.enabled`, `punishing.disclose` | 0 or 1 |
 | `punishing.bombs.playerOdds` | 0 to 3 |
 | `punishing.targets.respawnGraceSeconds` | 0 to 600 |

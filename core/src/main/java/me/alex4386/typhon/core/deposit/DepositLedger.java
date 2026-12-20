@@ -75,6 +75,8 @@ public final class DepositLedger {
     private final java.util.ArrayList<Listener> listeners = new java.util.ArrayList<>();
     /** The world's block writer; null: booked blocks stay owed (a ledger used on its own). */
     public BlockWriter writer;
+    /** The geodes ({@code reward.geodes}): told of lava rock while the option is on, written from {@link #drain}; null: none. */
+    public me.alex4386.typhon.core.reward.Geodes geodes;
     /** Sections whose stored ground could not be compared with the blocks while the engines stepped. */
     private final LongOpenHashSet unverified = new LongOpenHashSet();
     /** Columns that owe blocks and wait for a write, in the order they began to wait. */
@@ -122,7 +124,7 @@ public final class DepositLedger {
                     DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE, MAGNETITE_ORE,
                     DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE, COPPER_ORE,
                     DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS,
-                    BUILT, AMETHYST, QUARTZ, CRYING_OBSIDIAN, QUARTZ_ORE -> true;
+                    BUILT, AMETHYST, QUARTZ, CRYING_OBSIDIAN, QUARTZ_ORE, CALCITE, BUDDING_AMETHYST -> true;
         };
     }
 
@@ -337,6 +339,8 @@ public final class DepositLedger {
         g.kill(SuccessionConstants.ALL, frozenAtS);
         bookedM += thickness;
         dirty(newKey, region);
+        // a gameplay reward: off, it is not asked, and the ledger runs as without it
+        if (geodes != null && geodes.enabled()) geodes.lavaFroze(x, z, g, context.ambientC(x, z), context.diffusivity());
         hot(x, z, g, kind);
         if (g.owed > 0) queue(Keys.column(x, z), topY);
         moved(x, z, topY, belowWater);
@@ -798,6 +802,7 @@ public final class DepositLedger {
      */
     public void drain(StepBudget budget) {
         pruneHot();
+        if (geodes != null) geodes.drain(writer, budget);
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
         if (!wanted.isEmpty()) takeWanted(budget);
         if (writer == null) return;
@@ -1059,6 +1064,7 @@ public final class DepositLedger {
 
     /** A chunk loaded: its parked columns are tried again. */
     public void columnLoaded(int cx, int cz) {
+        if (geodes != null) geodes.chunkLoaded(cx, cz);
         LongArrayList list = parked.remove(Keys.column(cx, cz));
         if (list == null) return;
         for (int i = 0; i < list.size(); i++) {

@@ -90,6 +90,9 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * setting. Lava rock reads it through its field's settings.
      */
     public java.util.function.BooleanSupplier rockPicks = () -> false;
+    /** Whether lava rock gets geodes ({@code reward.geodes}), and the thinnest flow that does (m); a world's runtime reads its settings. */
+    public java.util.function.BooleanSupplier geodes = () -> false;
+    public java.util.function.DoubleSupplier geodeMinFlowM = () -> 5;
     /** Cells whose lava gave heat to the ground that is not handed to the heat field yet, and heat of cells that are gone. */
     private final ArrayList<Cell> owing = new ArrayList<>();
     private int[] goneX = new int[16], goneY = new int[16], goneZ = new int[16];
@@ -191,6 +194,22 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
             @Override
             public boolean rockPicks() {
                 return rockPicks.getAsBoolean();
+            }
+        });
+        deposits.geodes = new me.alex4386.typhon.core.reward.Geodes(deposits, store, new me.alex4386.typhon.core.reward.Geodes.Context() {
+            @Override
+            public boolean enabled() {
+                return geodes.getAsBoolean();
+            }
+
+            @Override
+            public double minFlowM() {
+                return geodeMinFlowM.getAsDouble();
+            }
+
+            @Override
+            public double clockS() {
+                return clockS;
             }
         });
         LavaCells cellLayer = new LavaCells(this);

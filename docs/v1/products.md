@@ -8241,6 +8241,51 @@ Taken from the P27 plan's recommended answers; they bind the later substeps.
   differ only by the hash's pick). The Fabric game test that places every ground kind and reads it back
   now covers the four picks.
 
+#### As built, P27d
+
+- `reward.geodes` (world, off) and `reward.geodeMinFlowM` (world, 1-60 m, default 5), beside
+  `reward.rockPicks`. Not under `punishing.enabled`.
+- `reward/Geodes`, owned by the ledger (`DepositLedger.geodes`, made by `LavaWorld`):
+  - `lavaFroze`: the ledger tells it of each lava rock it books, only while the option is on. Off,
+    nothing is asked and the ledger runs as without it.
+  - A column is a site where one `StateHash` number per column falls under 1e-3 per m² (the same column
+    is one site or none however many times it freezes). The top layer must be lava of under 63 wt% SiO2
+    (basalt to andesite, Arduin-Rode's hosts) and at least `reward.geodeMinFlowM` thick.
+  - Radius 1, or 1 or 2 by the hash where the flow holds it. The centre lies in the upper half of the
+    flow's blocks, with at least a block of rock over the shell: a flow needs 2r + 3 blocks.
+  - Its time: when the shell's deepest block has cooled below 60 °C (`Geodes.coolingS`).
+- Shell (`Geodes.Shell`): hollow (d² ≤ (r − 1)²), amethyst lining (d² ≤ r², 0.083 of it budding
+  amethyst by the hash), calcite rim (d² ≤ r² + 2). 27 blocks at radius 1, 81 at radius 2.
+- Due geodes wait in a heap by time; no per-tick scan. At its time a geode is checked against the
+  ledger: every column it reaches must still have lava rock on top whose layer holds the shell there,
+  with a block over it. Otherwise it is dropped (the edge of a flow, a column dug or covered by another
+  kind). A column of the footprint that froze later pushes the geode back by the same cooling time.
+- Writing: in the `FEATURE` class within its allowance, from `DepositLedger.drain`. The hollow in mode
+  `POOL` (air or the rock), the rest in `NATURAL`, so a write repeated after a restart is the same block.
+  The runtime hands a `FEATURE` receipt to the geodes first (`Geodes.receipt`), the rest to the
+  geothermal features.
+- Catch-up: a refused block waits for its chunk to load (`DepositLedger.columnLoaded`), and is tried
+  once more then; refused again, it is given up.
+- Saved: the region layer `reward.geodes` (centre, radius, due and frozen times). A region with geodes
+  stays in memory and is listed active, so its geodes wait again when the world opens. Which blocks
+  were written is not saved: they are all written again, as the same blocks.
+- New kinds CALCITE and BUDDING_AMETHYST, vanilla blocks that read back as themselves, with the crust's
+  `RockTable` row (both read as ROCK before).
+- Plan corrections:
+  - Upper half, not upper third: a 5-block flow cannot hold a 1-block shell with its cover in its
+    upper third.
+  - Cooling: not t = h²/κ, but the slab series with its base passing no heat (as the ledger takes the
+    ground under a deposit), which uses the frozen temperature, the air and the 60 °C bound. The heat
+    field is not read: its 40 m cells are coarser than a flow. An 8 m basalt flow cools at its base in
+    about a year; the ledger's half-space form would give over a century.
+  - No smooth basalt: it reads back as BASALT. The host rock is the shell's outer layer.
+  - The hooks are in `DepositLedger` (`lavaFroze`, `drain`, `columnLoaded`); `DepositGround` and
+    `BlockWriter` are unchanged.
+- Tests: `GeodesTest` (shell parts and blocks; the series against its one-term limit; off books and
+  writes nothing and the ledger lists the same; a thick basalt flow gets geodes only once cooled, every
+  shell block inside the flow under its cover; thin and felsic flows none, andesite some; deterministic;
+  unloaded chunks catch up to the same blocks; pending geodes outlive a save and reload).
+
 ### P28: eruption sounds and BlueMap markers
 
 - Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust

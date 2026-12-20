@@ -261,6 +261,8 @@ public final class WorldRuntime implements AutoCloseable {
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
         lava.ambient = this::airC;
         lava.rockPicks = () -> settings.enabled(Settings.REWARD_ROCK_PICKS);
+        lava.geodes = () -> settings.enabled(Settings.REWARD_GEODES);
+        lava.geodeMinFlowM = () -> settings.get(Settings.REWARD_GEODE_MIN_FLOW);
         // a fountain's jet goes through the lava standing over its vent (products P10, Wilson, Parfitt & Head 1995)
         plumbing.standingLava((x, z) -> {
             me.alex4386.typhon.core.lava.LavaField field = lava.fieldAt(x, z);
@@ -610,7 +612,11 @@ public final class WorldRuntime implements AutoCloseable {
         // plants it kills are booked, so their succession has a clock (P25)
         geo.deposits(lava.deposits);
         water.explosions(this::hydrothermalExplosion);
-        writes.receipt(BlockWriter.FEATURE, geo);
+        // the geodes' blocks (reward.geodes) go back to them, every other feature block to the geothermal features
+        me.alex4386.typhon.core.reward.Geodes geodes = lava.deposits.geodes;
+        writes.receipt(BlockWriter.FEATURE, (x, y, z, kind, mode, done) -> {
+            if (!geodes.receipt(x, y, z, kind, mode, done)) geo.written(x, y, z, kind, mode, done);
+        });
         moveColumns();
         engines.add(caves, 0.05);
         // before the heat field: what the magma gives the ground this tick is conducted this tick

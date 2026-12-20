@@ -107,7 +107,13 @@ public enum BlockKind {
     /** Crying obsidian, in obsidian. */
     CRYING_OBSIDIAN,
     /** Nether quartz ore, in bombs. */
-    QUARTZ_ORE;
+    QUARTZ_ORE,
+    // The geodes (reward.geodes, products P27d): a gameplay reward. The shell of a geode in the upper part of a thick
+    // flow, with AMETHYST; each the vanilla block it is named after, read back as itself.
+    /** Calcite: the rim of a geode. */
+    CALCITE,
+    /** Budding amethyst: part of a geode's lining, where the game grows its clusters. */
+    BUDDING_AMETHYST;
 
     private static final BlockKind[] KINDS = values();
 

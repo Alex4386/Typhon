@@ -309,6 +309,9 @@ As built (step 7):
   - Rebuilt in products P27c as the `reward.rockPicks` option, without netherrack: AMETHYST, QUARTZ,
     CRYING_OBSIDIAN and QUARTZ_ORE, vanilla blocks that read back as themselves with the `RockTable` row of
     the rock they stand in (`reward/RockPicks`, docs/v1/products.md).
+  - Products P27d adds CALCITE (`calcite`) and BUDDING_AMETHYST (`budding_amethyst`) for the `reward.geodes`
+    shells, with AMETHYST. Both read back as themselves and keep the crust's `RockTable` row, as they had
+    when they read as ROCK (`reward/Geodes`).
 - Burnt trunks take the palette's CHARRED_WOOD block (`coal_block`).
 - Paper's legacy `evaporateBlock` turned infested stone into the vent's lava rock; it now uses the bake rule.
 

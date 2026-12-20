@@ -136,6 +136,22 @@ public final class Settings {
     public static final Setting REWARD_ROCK_PICKS = register(Setting.toggle("reward.rockPicks", Scope.WORLD, false,
             "Reward layer: a few blocks of lava rock and bombs come out as amethyst, quartz, crying obsidian or nether quartz ore"));
 
+    /**
+     * Gameplay value, not physics: amethyst geodes (products P27d). On, the upper part of thick basalt and andesite
+     * flows gets small geodes once it has cooled below 60 °C ({@code reward.Geodes}); the millions of years real
+     * geodes take to fill are skipped. Off, nothing is booked or written.
+     */
+    public static final Setting REWARD_GEODES = register(Setting.toggle("reward.geodes", Scope.WORLD, false,
+            "Reward layer: thick basalt and andesite flows get small amethyst geodes once they have cooled"));
+
+    /**
+     * Gameplay value: the thinnest flow (m) a geode sits in (products P27d). Default 5 m, the thinnest
+     * mineralised level of Arduin-Rode et al. 2025 (5-9 m in flows up to 60 m).
+     */
+    public static final Setting REWARD_GEODE_MIN_FLOW = register(Setting.number("reward.geodeMinFlowM",
+            Apply.LIVE, Scope.WORLD, 1, 60, 5, "m",
+            "Reward layer: the thinnest lava flow that gets geodes"));
+
     // ---- the punishing layer (products P27) ------------------------------------------------------
 
     /**
