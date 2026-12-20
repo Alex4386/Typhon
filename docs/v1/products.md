@@ -9579,6 +9579,96 @@ Taken from the P25 plan's recommended answers; they bind the later substeps.
 - Out of scope: tsunami (mass entering the sea is recorded, D28).
 - Decisions: D27, D28, D37.
 
+#### Owner decisions, P26 (owner: pending review)
+
+Taken from the P26 plan's recommended answers; they bind the later substeps.
+
+1. Storms: a rain intensity for storms, with a world setting for it.
+2. Surface infiltration capacity comes from the kind and age of the top ledger layer.
+3. The flow solver is a full shallow-water layer in the manner of DenseLayer, not the
+   local-inertial scheme of Bates et al. 2010.
+4. One stress law from water to mud: O'Brien, Julien & Fullerton 1993. Its α and β are marked
+   **verify** until O'Brien & Julien 1988 is read.
+5. A jökulhlaup starts only when the seal floats (effective pressure N = 0).
+6. A flowing lahar is shown only as virtual displays. A lake that stays is written as vanilla
+   water blocks in the DEPOSIT class.
+7. Lahar harm is always on. A slab or stair floor counts as raised ground up to 0.3 m.
+8. Bed erosion is an excess-shear law with flagged constants until a sourced law is read
+   (Iverson et al. 2011, requested).
+9. Slides of wet tephra move to after P22.
+10. CoarseSprint and the previews keep `VentEnvironment.DRY`.
+11. ICE counts at 917 kg/m³ and SNOW at a firn density of 550 kg/m³. Thin snow layers and powder
+    snow are ignored.
+12. The tests keep synthetic cones, checked against the LAHARZ band.
+
+#### As built, P26a
+
+The solver `products/lahar/LaharLayer`: pure, one event per solve, no world wiring.
+
+- State on DenseLayer's cells (4 blocks): the mixture's vertical depth h, its momentum, and the
+  solids s = h C_v carried as a tracer.
+- Stress: O'Brien et al. 1993, eq. 9 (read). Yield stress, Bingham viscosity and Manning
+  turbulence, with τ_y and η exponential in C_v.
+  - Defaults from Shrestha et al. 2011 (read, La Conchita): n 0.05, K 24, α₁ 0.000602 poise,
+    β₁ 22.5, α₂ 1.75 dyn/cm², β₂ 17.475.
+  - The yield stress never reverses the motion. Viscosity and Manning are semi-implicit, as in
+    FullSWOF (Delestre et al. 2014, read).
+- Erosion: an excess-shear law, 1e-6 m/s per Pa over 1 Pa (flag, decision 8). It stops when the
+  flow is full at PACKING 0.6.
+- Infiltration takes only the water above what fills the solids' pores at packing.
+- Inputs: ground, standing water, loose bed, infiltration and runoff per cell, an initial
+  release, and hydrographs at cells.
+- Outputs per cell: peak depth, speed and dynamic pressure, arrival, deposit and its C_v, ponded
+  water, eroded thickness, and what went into standing water.
+- Event: volume, peak outflow, inundated area B, runout and drop from a reference point, the
+  peak C_v and the flow class named from it (Pierson & Costa 1987 bounds, **verify**).
+- Books close to 1e-9 over deposit, pores, ponded water, standing water, the edge, ground and
+  what still flows.
+
+Scheme. DenseLayer's own scheme was not reused as it stands:
+
+- Its slope source along the ground kept cells beside cliffs flowing for ever, and a mud flow
+  never stopped.
+- Hydrostatic reconstruction (Audusse et al. 2004, not read) put the Manning depth 13 % low on
+  40 m cells, the coarse-cell failure Delestre et al. 2014 warn of.
+
+What is built instead:
+
+- Pressure and gravity act together as −g h ∂η/∂x, from the new depths (forward-backward).
+- A face is a wall for a cell whose surface lies below the other's ground; the upper cell spills
+  over it.
+- Through a contact face mass moves at the mean velocity from the upwind cell; a cell at rest
+  gives nothing; a small diffusion comes only from a moving side.
+- A flow with nothing coming in is set at rest when its depths stop changing, or when over a
+  gravity wave's crossing time it keeps more than half of what friction took. The second rule
+  ends a slow circulation the scheme drove in a valley pool (flag).
+
+Tests in `LaharLayerTest`, all passing:
+
+- Ritter and Stoker dam breaks to 5 % (Ritter 4 %, Stoker 1 %).
+- Manning normal depth to 3 % (0.536 against 0.536 m).
+- Mud on a 10° slope rests at τ_y / (ρ g tan θ) to 5 % (0.343 against 0.345 m), when fed slowly.
+- Symmetry on flat ground; two runs equal bit for bit.
+- Books to 1e-9 with a lake, an open edge, rain, infiltration and erosion.
+- LAHARZ on a channelled cone, V 1e5 to 1e7 m³ at C_v 0.3 and 0.4: B is 0.32 to 0.58 of
+  200 V^{2/3}. All six runs lie below LAHARZ. The band asserted is a factor of 4 (flag,
+  **verify**: the scatter of Iverson et al. 1998 is not read); C_v 0.4 at 1e6 m³ (0.32) falls
+  outside a factor of 3.
+- A Rudd Creek-like mudflow on stand-in ground (flag) stops at 675 s. The front slows down the
+  fan: 2.67, 1.95, 1.40 m/s by 200 m segment. The test asserts the slowing and the lower fan
+  within a factor of 2 of the observed 0.6–1.2 m/s. Near the apex the front runs faster than
+  observed (flag).
+
+Cost (`LaharBenchmark`, `:core:timing`): about 100 ns per cell-substep; V 1e7 m³ on 160 × 160
+cells took 5.3 s over 10 672 substeps, on one thread.
+
+Plan corrections:
+
+- Full shallow water in place of Bates et al. 2010 (decision 3), and not DenseLayer's scheme.
+- The Rudd Creek front speed is asserted on the lower fan only.
+- The ground's slope does not follow erosion within one solve (flag); the bed's pores are taken
+  as dry (flag).
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).

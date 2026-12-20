@@ -2617,6 +2617,16 @@ Everything not derived. Material properties and published law coefficients are n
 | instability index max(P_collapse − P) over 256 even depths of the conduit | `WallStability.index`, `SAMPLES` (products P17e) | sourced form; numerical (the depths) | their eq. 1 |
 | critical radius by doubling the radius at most 10 times, then bisecting to 1 %, the feed's overpressure held | `WallStability.criticalRadiusM`, `WIDEN_STEPS`, `RADIUS_TOLERANCE` (products P17e) | numerical | they fit a second-order curve through their runs; a search that stops at a change of flow regime can return kilometres |
 | the wall check is not wired into the run | (products P17e) | flag | Typhon's fragmented column is not choked and weighs (1 − φf) ρ g, so the index rises with the radius, the opposite of theirs; see products P17e |
+| lahar stress: O'Brien et al. 1993 eq. 9, Manning n 0.05, K 24, η = 0.000602 poise e^(22.5 C_v), τ_y = 1.75 dyn/cm² e^(17.475 C_v) | `LaharLayer.Rheology.DEFAULT` (products P26a) | sourced form; constants flag, **verify** | Shrestha et al. 2011 (read), La Conchita; the library is O'Brien & Julien 1988 (not read) |
+| lahar bed erosion: 1e-6 m of bed a second per Pa of bed shear over 1 Pa; the bed's pores dry | `LaharLayer.Erosion.DEFAULT` (products P26a) | flag | owner decision 8; Iverson et al. 2011 requested |
+| packing 0.6: deposits written at it, the fullest a flow carries, infiltration only above it | `LaharLayer.PACKING` (products P26a) | flag | random loose packing |
+| flow classes by C_v: streamflow below 0.2, hyperconcentrated below 0.5, debris flow above; named after the run only | `LaharLayer.FlowClass` (products P26a) | **verify** | Pierson & Costa 1987 (not read) |
+| a face is a wall for a cell whose surface lies below the other's ground; the upper cell spills with its own velocity | `LaharLayer.Faces` (products P26a) | numerical | DenseLayer's ground-slope source kept cells beside cliffs flowing |
+| a closed lahar is at rest when its depths change nowhere faster than 1e-6 m/s over two steps | `LaharLayer.SETTLED_M_PER_S` (products P26a) | numerical | mud swapping in a dip narrower than a cell |
+| a closed lahar that keeps more than half of what its friction took over a gravity wave's crossing time is set at rest | `LaharLayer.PUMPED_SHARE` (products P26a) | numerical, flag | a pool circulation the first-order scheme drives beside walls |
+| the ground's slope does not follow erosion within one lahar solve | `LaharLayer` (products P26a) | flag | |
+| LAHARZ test band: B within a factor of 4 of 200 V^(2/3) | `LaharLayerTest` (products P26a) | flag, **verify** | Schilling 1998 (read); the scatter of Iverson et al. 1998 is not read; runs give 0.32–0.58 |
+| Rudd Creek test ground: a 15 % canyon 600 m long onto a 6 % fan | `LaharLayerTest` (products P26a) | flag | stand-in for O'Brien et al. 1993's fan |
 
 ## 3. Grids, stepping, budgets, threading
 
