@@ -7907,6 +7907,51 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
 - Note: may move right after P7 if wanted (research).
 - Decisions: D38, D31 (cooling toggle).
 
+#### As built, P25a
+
+- The ledger keeps the plants of each column (`deposit.ground` version 4):
+  - `vegStartS`: when the current succession began, the last disturbance that left no life form
+    standing.
+  - By life form (cryptogam, herb, shrub, tree): `killedAtS`, when it last died there, and
+    `burialM`, the tephra laid over the ground it lives on since then (true metres).
+  - `shownStage`: the life form last written for the column.
+  - The survivors are the forms never killed there on record (`Column.survivors()`), so the plan's
+    mask is derived, not stored.
+- Burial (Grishin et al. 1996, Table 7 and conclusions): a form dies once the tephra over its ground
+  reaches 10 cm (cryptogams), 30 cm (herbs, shrubs) or 70 cm (trees). Every booking adds its true
+  thickness, never the display thickness, so a fall booked in many steps buries as one fall. A form
+  that dies starts its burial again at 0: what grows back grows on the new ground.
+- Change from the plan: every source buries by thickness. Lava and debris avalanches kill
+  everything; so does a deposit that came to rest hotter than `EffectRules.PLANT_C`, which covers
+  density currents and hot bombs. A cold, thin surge deposit therefore no longer kills everything.
+- Disturbance-only entries: `DepositLedger.disturbed` books a kill on an entry without layers.
+  Geothermal books its BURN, SCORCH and KILL_TREE columns as everything killed, and KILL_PLANT as
+  everything but trees. A density current books its KILL_TREE and BURN_TREE columns. Radiant
+  ignition is not booked yet.
+- Flag: burial over survivors adds up for as long as they live, also across eruptions decades
+  apart; no source gives how plants recover from a burial they survive.
+- Tests: `DepositLedgerTest` (lava, 5, 15, 50 and 80 cm, thin ash, burial over eight bookings, a hot
+  deposit, a disturbance-only entry and its round trip, the writer refuses bad plants),
+  `DepositGroundSnapshotTest` (the plants round trip, whole and in pieces), `AshDepositsTest` (15 cm
+  under a shown 10 m block kill the cryptogams only).
+
+#### Owner decisions, P25 (owner: pending review)
+
+Taken from the P25 plan's recommended answers; they bind the later substeps.
+
+1. Tree line: `celsius(biome)` is the annual mean. The growing-season mean and season length come
+   from a sinusoidal year with a flagged half-range of about 15 K. Trees need 6.4 °C and at least
+   94 days (Körner 2012) at the block's real elevation, with the 6.5 K/km lapse.
+2. `speed.succession` moves to the WORLD scope, default 10. `speed.weathering` stays for ore
+   weathering; succession does not read it.
+3. Columns killed without a deposit get a disturbance-only entry, so secondary succession has a
+   clock (built in P25a).
+4. The recovery tool and the recover verbs are deleted. The inspect tool shows the succession state
+   instead.
+5. One lava substrate class, flagged, until lava records its texture.
+6. Trees and shrubs grow back as the column biome's own vanilla features.
+7. Succession does not change biomes; `world.biomeChanges` stays untouched.
+
 ### P26: lahars and subglacial eruptions
 
 - Goal: water-driven flows from fresh tephra, melt and breakouts.

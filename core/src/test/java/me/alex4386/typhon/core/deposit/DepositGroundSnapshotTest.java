@@ -78,4 +78,36 @@ class DepositGroundSnapshotTest {
         layer.write(back, fromPieces);
         assertArrayEquals(fromWhole.toByteArray(), fromPieces.toByteArray(), "the same columns as the whole read");
     }
+
+    /** The plants of a column (succession, P25a) are written and read back with it, a disturbance-only entry as well. */
+    @Test
+    void thePlantsOfAColumnRoundTrip() throws Exception {
+        DepositGround layer = new DepositGround();
+        DepositGround.Region region = layer.empty(0);
+        for (int i = 0; i < 300; i++) {
+            DepositGround.Column g = new DepositGround.Column();
+            g.topY = g.baseY = 60;
+            if (i % 3 == 0) g.bury(0.04 * (i % 25), i);
+            if (i % 5 == 0) g.kill(1 << (i % 4), 10 + i);
+            if (i % 7 == 0) g.shownStage = (byte) (i % 4);
+            region.put(i, g);
+        }
+        ByteSink out = new ByteSink(1 << 12);
+        layer.write(region, out);
+        DepositGround.Region back = layer.read(0, new DataInputStream(new ByteArrayInputStream(out.toByteArray())));
+        for (int i = 0; i < 300; i++) {
+            DepositGround.Column a = region.columns.get(i), b = back.columns.get(i);
+            assertEquals(a.vegStartS, b.vegStartS);
+            assertEquals(a.shownStage, b.shownStage);
+            assertEquals(a.survivors(), b.survivors());
+            assertArrayEquals(a.killedAtS, b.killedAtS);
+            assertArrayEquals(a.burialM, b.burialM);
+        }
+        assertEquals(0b1011, back.columns.get(150).survivors(), "the shrubs killed there stay dead when read back");
+        RegionLayer.SnapshotPieces pieces = layer.snapshotInPieces(region);
+        while (!pieces.step(StepBudget.ofUnits(13))) {}
+        ByteSink inPieces = new ByteSink(1 << 12);
+        pieces.payload().write(inPieces);
+        assertArrayEquals(out.toByteArray(), inPieces.toByteArray(), "the pieces write the plants as the whole does");
+    }
 }

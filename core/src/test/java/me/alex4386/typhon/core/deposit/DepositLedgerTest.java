@@ -13,6 +13,7 @@ import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.store.ByteSink;
+import me.alex4386.typhon.core.succession.SuccessionConstants;
 import me.alex4386.typhon.core.testing.TestWorld;
 import me.alex4386.typhon.core.world.WorldReads;
 import org.junit.jupiter.api.Test;
@@ -550,5 +551,147 @@ class DepositLedgerTest {
         assertEquals(BlockKind.ASH, rig.world.kind(3, 67, 3));
         assertEquals(BlockKind.ROCK, rig.world.kind(3, 65, 3));
         assertEquals(BlockKind.AIR, rig.world.kind(3, 68, 3));
+    }
+
+    // ---- plants (succession, P25a) ----
+
+    private static final int C = SuccessionConstants.bit(SuccessionConstants.CRYPTOGAM), H = SuccessionConstants.bit(SuccessionConstants.HERB),
+            S = SuccessionConstants.bit(SuccessionConstants.SHRUB), T = SuccessionConstants.bit(SuccessionConstants.TREE);
+
+    /** Tephra {@code m} thick on an untouched column, at 100 s; its entry. Thinner than a block: the entry stays at the floor. */
+    private static Column tephra(Rig r, double m) {
+        r.reads.floorY(3, 4, 64);
+        r.ledger.book(3, 4, 64, m, 1, BlockKind.PUMICE, Source.TEPHRA, 65, 15, 100, false);
+        return r.ledger.stored(3, 64, 4);
+    }
+
+    /** Lava rock leaves nothing standing: the succession begins on the rock, and nothing survived. */
+    @Test
+    void lavaResetsTheClockAndClearsTheSurvivors() {
+        Rig r = new Rig(flat());
+        r.world.fill(1, 1, 65, 66, BlockKind.BASALT);
+        r.ledger.lavaFroze(1, 1, 64, 2, 0.3, 0, 1, 1100, 2.3, 500, 600, 50, BlockKind.BASALT, false);
+        Column c = r.ledger.at(1, 66, 1);
+        assertEquals(500, c.vegStartS);
+        assertEquals(0, c.survivors());
+        for (int f = 0; f < SuccessionConstants.FORMS; f++) {
+            assertEquals(500, c.killedAtS[f]);
+            assertEquals(0, c.burialM[f]);
+        }
+    }
+
+    /** Grishin et al. 1996, Table 7: under 10 cm of pumice nothing is lost. */
+    @Test
+    void fiveCentimetresOfTephraKeepEverySurvivor() {
+        Column c = tephra(new Rig(flat()), 0.05);
+        assertEquals(SuccessionConstants.ALL, c.survivors());
+        assertEquals(Double.NEGATIVE_INFINITY, c.vegStartS);
+        assertEquals(0.05, c.burialM[SuccessionConstants.TREE], 1e-6, "the trees stand in it");
+    }
+
+    /** 10-20 cm eliminated mosses and lichens and only reduced herbs and dwarf shrubs. */
+    @Test
+    void fifteenCentimetresKillTheCryptogamsOnly() {
+        Column c = tephra(new Rig(flat()), 0.15);
+        assertEquals(H | S | T, c.survivors());
+        assertEquals(100, c.killedAtS[SuccessionConstants.CRYPTOGAM]);
+        assertEquals(0, c.burialM[SuccessionConstants.CRYPTOGAM], "what grows back grows on the new ground");
+        assertEquals(Double.NEGATIVE_INFINITY, c.vegStartS, "the succession did not begin again");
+    }
+
+    /** 30-70 cm: herbs and most shrubs lost, isolated trees survive. */
+    @Test
+    void fiftyCentimetresKeepTheTreesOnly() {
+        Column c = tephra(new Rig(flat()), 0.5);
+        assertEquals(T, c.survivors());
+        assertEquals(Double.NEGATIVE_INFINITY, c.vegStartS);
+    }
+
+    /** Over 70 cm every layer of the vegetation is destroyed. */
+    @Test
+    void eightyCentimetresKillEverything() {
+        Column c = tephra(new Rig(flat()), 0.8);
+        assertEquals(0, c.survivors());
+        assertEquals(100, c.vegStartS, "the succession begins on the new pumice");
+    }
+
+    /** A fall too thin to kill moves the time of the last deposit and not the clock of the succession. */
+    @Test
+    void thinAshDoesNotMoveTheSuccessionClock() {
+        Rig r = new Rig(flat());
+        Column c = tephra(r, 0.8);
+        r.ledger.book(3, 4, 64, 0.02, 1, BlockKind.ASH, Source.TEPHRA, 65, 15, 5000, false);
+        assertEquals(5000, c.lastAtS);
+        assertEquals(100, c.vegStartS);
+        assertEquals(0.02, c.burialM[SuccessionConstants.CRYPTOGAM], 1e-6);
+    }
+
+    /** A fall in many bookings buries as one fall: the trees die when the whole passes 70 cm, and the clock begins then. */
+    @Test
+    void burialAddsUpOverBookings() {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        for (int i = 1; i <= 8; i++) r.ledger.book(3, 4, 64, 0.125, 1000, BlockKind.ASH, Source.TEPHRA, 65, 15, i, false);
+        Column c = r.ledger.stored(3, 64, 4);
+        assertEquals(0, c.survivors());
+        assertEquals(6, c.killedAtS[SuccessionConstants.TREE], "the sixth 12.5 cm passed 70 cm");
+        assertEquals(6, c.vegStartS);
+        assertEquals(6, c.killedAtS[SuccessionConstants.HERB], "the herbs that came back after the third died again under the sixth");
+        assertEquals(8, c.killedAtS[SuccessionConstants.CRYPTOGAM], "the cryptogams that came back died again under the eighth");
+        assertEquals(0.25, c.burialM[SuccessionConstants.TREE], 1e-6, "what grows back lies under the last two only");
+    }
+
+    /** A deposit hotter than roots live in kills whatever it covers, however thin: a density current's. */
+    @Test
+    void aHotDepositKillsEverythingItCovers() {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        r.ledger.book(3, 4, 64, 0.02, 1, BlockKind.ASH, Source.PDC, 65, 400, 30, false);
+        Column c = r.ledger.stored(3, 64, 4);
+        assertEquals(0, c.survivors());
+        assertEquals(30, c.vegStartS);
+    }
+
+    /** Plants killed where nothing is deposited get an entry without layers, so their succession has a clock, and it is saved. */
+    @Test
+    void aDisturbanceWithoutADepositIsBookedAndRoundTrips() throws IOException {
+        Rig r = new Rig(flat());
+        r.reads.floorY(5, 5, 64);
+        r.ledger.disturbed(5, 5, 64, C | H | S, 40, 1);
+        Column c = r.ledger.stored(5, 64, 5);
+        assertNotNull(c);
+        assertEquals(0, c.layers());
+        assertEquals(T, c.survivors(), "acid gas: the trees stand");
+        assertEquals(Double.NEGATIVE_INFINITY, c.vegStartS);
+        r.ledger.disturbed(5, 5, 64, SuccessionConstants.ALL, 70, 1);
+        assertEquals(70, c.vegStartS);
+        c.shownStage = SuccessionConstants.HERB;
+        r.ledger.disturbed(5, 5, 63, SuccessionConstants.ALL, 90, 1);
+        assertEquals(70, c.vegStartS, "an entry of another floor is not booked on");
+        DepositGround.Region back = r.ledger.layer().read(Keys.regionOf(5, 64, 5),
+                new DataInputStream(new ByteArrayInputStream(bytes(r, 5, 5))));
+        Column read = back.columns.get(DepositGround.local(5, 5));
+        assertEquals(70, read.vegStartS);
+        assertEquals(SuccessionConstants.HERB, read.shownStage);
+        for (int f = 0; f < SuccessionConstants.FORMS; f++) assertEquals(70, read.killedAtS[f]);
+        r.ledger.disturbed(5, 5, 64, H, 95, 1);
+        assertEquals(SuccessionConstants.SHOWN_NONE, c.shownStage, "the herbs shown died");
+    }
+
+    /** The writer refuses plants that are not a column's: a time that is not one, a burial below nothing. */
+    @Test
+    void theWriterRefusesPlantsThatAreNotAColumns() {
+        DepositGround layer = new DepositGround();
+        DepositGround.Region region = layer.empty(Keys.regionOf(0, 64, 0));
+        Column g = new Column();
+        g.topY = g.baseY = 64;
+        g.killedAtS[1] = Double.NaN;
+        region.columns.put(0, g);
+        IOException e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> layer.write(region, new ByteSink(256)));
+        assertEquals("plants that are not a column's", e.getMessage());
+        g.killedAtS[1] = 3;
+        g.burialM[2] = -1;
+        assertEquals("plants that are not a column's",
+                org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> layer.write(region, new ByteSink(256))).getMessage());
     }
 }

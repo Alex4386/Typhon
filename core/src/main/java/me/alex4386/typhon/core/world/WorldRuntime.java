@@ -609,6 +609,8 @@ public final class WorldRuntime implements AutoCloseable {
         this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
         this.geo = new Geothermal(surface, domains, this::domainAt, settings, water, gas, heat, reads, service, writes, view, store);
         geo.air(this::airC);
+        // plants it kills are booked, so their succession has a clock (P25)
+        geo.deposits(lava.deposits);
         water.explosions(this::hydrothermalExplosion);
         writes.receipt(BlockWriter.FEATURE, geo);
         moveColumns();

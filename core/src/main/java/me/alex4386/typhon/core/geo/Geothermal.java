@@ -33,6 +33,7 @@ import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
 import me.alex4386.typhon.core.store.LayerStore;
 import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.succession.SuccessionConstants;
 import me.alex4386.typhon.core.water.Groundwater;
 import me.alex4386.typhon.core.water.Shallow;
 import me.alex4386.typhon.core.water.WaterBudget;
@@ -194,6 +195,13 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     public void air(Groundwater.Air air) {
         this.air = air;
     }
+
+    /** The deposit ledger the plants killed here are booked in, so their succession has a clock (P25); null: not booked. */
+    public void deposits(me.alex4386.typhon.core.deposit.DepositLedger deposits) {
+        this.deposits = deposits;
+    }
+
+    private me.alex4386.typhon.core.deposit.DepositLedger deposits;
 
     @Override
     public String id() {
@@ -1406,11 +1414,15 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 }
                 if (burns) {
                     alter(x, y + 1, z, Alteration.BURN_TREE);
+                    disturbed(p, x, y, z, SuccessionConstants.ALL);
                 } else if (hot) {
                     alter(x, y, z, Alteration.SCORCH);
                     alter(x, y + 1, z, Alteration.KILL_TREE);
+                    disturbed(p, x, y, z, SuccessionConstants.ALL);
                 } else if (sour) {
                     alter(x, y + 1, z, Alteration.KILL_PLANT);
+                    // small plants go, trees stay
+                    disturbed(p, x, y, z, SuccessionConstants.ALL & ~SuccessionConstants.bit(SuccessionConstants.TREE));
                 }
                 // the bleached ground: the block a player stands on, where most of the rock is clay
                 if (clay) alter(x, y, z, Alteration.ARGILLIZE);
@@ -1434,6 +1446,15 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             f.sawWater = false;
         }
         return true;
+    }
+
+    /**
+     * The plants of a column were killed: booked in the deposit ledger, where its region is in memory (one being read is
+     * asked for, and the next sweep of the feature books it).
+     */
+    private void disturbed(GeoPatch p, int x, int floor, int z, int killed) {
+        if (deposits == null || !deposits.ready(x, floor, z)) return;
+        deposits.disturbed(x, z, floor, killed, clockS, p.domain.scale.metresPerBlock());
     }
 
     private void alter(int x, int y, int z, Alteration op) {

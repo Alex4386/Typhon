@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.store.RegionLayer;
+import me.alex4386.typhon.core.succession.SuccessionConstants;
 
 import java.io.DataInput;
 import java.io.DataOutput;
@@ -66,6 +67,12 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * <li>{@code roofAshM}, {@code roofLapilliM}, {@code roofKgPerM2}, {@code roofWaterKgPerM2}, {@code roofFKgPerM2}: tephra
      * lying on a player's roof over this floor (P7): its ash and lapilli thickness (true metres), dry load, the rain
      * held in its pores, and its soluble fluoride;
+     * <li>the plants of the column (succession, P25): {@code vegStartS}, when the current succession began (the last
+     * disturbance that left no life form standing; −∞: none on record); by life form
+     * ({@link me.alex4386.typhon.core.succession.SuccessionConstants}), {@code killedAtS}, when it was last killed here
+     * (−∞: never on record), and {@code burialM}, the tephra laid over the ground it lives on since then (true metres,
+     * not rescaled with the block length); {@code shownStage}, the life form last written for the column
+     * ({@code SHOWN_NONE}: none);
      * <li>the layers, top first: thickness (m), kind, source, silica (wt%), temperature at deposition (°C), time (s).
      * </ul>
      */
@@ -81,6 +88,10 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         public int voidBaseY = NO_Y, voidTopY = NO_Y;
         public float underfillM;
         public float roofAshM, roofLapilliM, roofKgPerM2, roofWaterKgPerM2, roofFKgPerM2;
+        public double vegStartS = Double.NEGATIVE_INFINITY;
+        public final double[] killedAtS = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        public final float[] burialM = new float[SuccessionConstants.FORMS];
+        public byte shownStage = SuccessionConstants.SHOWN_NONE;
         int layers;
         float[] thicknessM = new float[1], layerSilica = new float[1], layerC = new float[1];
         byte[] kind = new byte[1], source = new byte[1];
@@ -120,6 +131,49 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             double sum = 0;
             for (int i = 0; i < layers; i++) sum += thicknessM[i];
             return sum;
+        }
+
+        /**
+         * The life forms that have stood on the column since before its current succession began, as a mask: those
+         * never killed here on record. Every one is gone after a disturbance that left none standing.
+         */
+        public int survivors() {
+            int mask = 0;
+            for (int f = 0; f < SuccessionConstants.FORMS; f++) if (killedAtS[f] == Double.NEGATIVE_INFINITY) mask |= SuccessionConstants.bit(f);
+            return mask;
+        }
+
+        /**
+         * The life forms in {@code killed} die at {@code atS} (a mask): each one's clock starts again and the tephra over
+         * it counts from the new ground. Where none is left standing, the current succession begins then. A form shown
+         * for the column that dies is no longer shown.
+         */
+        public void kill(int killed, double atS) {
+            killed &= SuccessionConstants.ALL;
+            if (killed == 0) return;
+            int before = survivors();
+            for (int f = 0; f < SuccessionConstants.FORMS; f++) {
+                if ((killed & SuccessionConstants.bit(f)) == 0) continue;
+                killedAtS[f] = Math.max(killedAtS[f], atS);
+                burialM[f] = 0;
+            }
+            if (killed == SuccessionConstants.ALL || before != 0 && survivors() == 0) vegStartS = Math.max(vegStartS, atS);
+            if (shownStage >= 0 && (killed & SuccessionConstants.bit(shownStage)) != 0) shownStage = SuccessionConstants.SHOWN_NONE;
+        }
+
+        /**
+         * Tephra {@code trueM} thick came down on the column: it adds to what lies over each life form's ground, and a form
+         * buried past what it survives ({@link SuccessionConstants#burialKillM}) dies. Answers the forms it killed.
+         */
+        public int bury(double trueM, double atS) {
+            if (!(trueM > 0)) return 0;
+            int killed = 0;
+            for (int f = 0; f < SuccessionConstants.FORMS; f++) {
+                burialM[f] += (float) trueM;
+                if (burialM[f] >= SuccessionConstants.burialKillM(f)) killed |= SuccessionConstants.bit(f);
+            }
+            kill(killed, atS);
+            return killed;
         }
 
         /** Whether the top listed layer is lava rock. */
@@ -282,7 +336,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 3;
+        return 4;
     }
 
     @Override
@@ -330,6 +384,12 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         out.writeFloat(g.roofKgPerM2);
         out.writeFloat(g.roofWaterKgPerM2);
         out.writeFloat(g.roofFKgPerM2);
+        out.writeDouble(g.vegStartS);
+        for (int f = 0; f < SuccessionConstants.FORMS; f++) {
+            out.writeDouble(g.killedAtS[f]);
+            out.writeFloat(g.burialM[f]);
+        }
+        out.writeByte(g.shownStage);
         out.writeByte(g.layers);
         for (int i = 0; i < g.layers; i++) {
             out.writeFloat(g.thicknessM[i]);
@@ -464,6 +524,12 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         g.roofKgPerM2 = in.readFloat();
         g.roofWaterKgPerM2 = in.readFloat();
         g.roofFKgPerM2 = in.readFloat();
+        g.vegStartS = in.readDouble();
+        for (int f = 0; f < SuccessionConstants.FORMS; f++) {
+            g.killedAtS[f] = in.readDouble();
+            g.burialM[f] = in.readFloat();
+        }
+        g.shownStage = in.readByte();
         int layers = in.readUnsignedByte();
         if (layers > MAX_LAYERS) throw new IOException(layers + " layers in a column");
         g.grow(Math.max(1, layers));
@@ -500,7 +566,16 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                 || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
                 || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
             return "a column that is not a number";
+        if (!time(g.vegStartS) || g.shownStage < SuccessionConstants.SHOWN_NONE || g.shownStage >= SuccessionConstants.FORMS)
+            return "plants that are not a column's";
+        for (int f = 0; f < SuccessionConstants.FORMS; f++)
+            if (!time(g.killedAtS[f]) || !(g.burialM[f] >= 0) || !Float.isFinite(g.burialM[f])) return "plants that are not a column's";
         return null;
+    }
+
+    /** A time on the world's clock, or −∞ for none on record. */
+    private static boolean time(double s) {
+        return Double.isFinite(s) || s == Double.NEGATIVE_INFINITY;
     }
 
     /**

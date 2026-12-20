@@ -12,6 +12,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.alex4386.typhon.core.deposit.DepositGround.Column;
 import me.alex4386.typhon.core.deposit.DepositGround.Source;
 import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -19,6 +20,7 @@ import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.platform.Palette;
 import me.alex4386.typhon.core.store.LayerStore;
 import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.succession.SuccessionConstants;
 import me.alex4386.typhon.core.world.WorldReads;
 
 /**
@@ -316,6 +318,8 @@ public final class DepositLedger {
         g.belowWater = belowWater;
         double thickness = Math.max(0, rock * blockM + residualM - veneerM);
         g.push((float) thickness, kind, Source.LAVA, (float) silica, (float) frozenC, frozenAtS);
+        // nothing that grew on the column lives under lava rock: its succession begins on the rock (P25)
+        g.kill(SuccessionConstants.ALL, frozenAtS);
         bookedM += thickness;
         dirty(newKey, region);
         hot(x, z, g, kind);
@@ -383,6 +387,7 @@ public final class DepositLedger {
         g.lastAtS = Math.max(g.lastAtS, atS);
         g.belowWater = belowWater;
         g.push(th, kind, source, (float) silicaWt, (float) tempC, atS);
+        plants(g, thicknessM, source, tempC, atS);
         g.residualM += th;
         // the thickness at which the next block shows, in the column's lengths
         float first = displayM > 0 ? (float) Math.min(g.blockM, displayM / blockM * g.blockM) : g.blockM;
@@ -400,6 +405,40 @@ public final class DepositLedger {
         dirty(regionKey, region);
         return raised;
     }
+
+    /**
+     * What a booking does to the plants of its column (P25): every deposit buries them by its true thickness
+     * ({@code thicknessM}, never the display thickness), and each life form buried past what it survives dies
+     * ({@link Column#bury}). Lava and a debris avalanche leave nothing standing (del Moral and Grishin 1999), nor does a
+     * deposit that came to rest hotter than roots live in ({@link EffectRules#PLANT_C}): a density current's, a hot bomb's.
+     */
+    private static void plants(Column g, double thicknessM, Source source, double tempC, double atS) {
+        g.bury(thicknessM, atS);
+        if (source == Source.LAVA || source == Source.AVALANCHE || tempC > EffectRules.PLANT_C) g.kill(SuccessionConstants.ALL, atS);
+    }
+
+    /**
+     * Something other than a deposit killed the plants of the column whose floor is at {@code floorY} (P25): heat or acid
+     * gas from the ground, a density current that passed without leaving anything. The life forms in {@code killed}
+     * (a mask of {@link SuccessionConstants}) die at {@code atS}, on the column's entry, made if there is none and
+     * carrying no layers, so the succession after it has a clock. An entry of another floor is left as it is: the
+     * disturbance is not booked. The caller makes sure the region is in memory ({@link #ready}).
+     */
+    public void disturbed(int x, int z, int floorY, int killed, double atS, double blockM) {
+        if ((killed & SuccessionConstants.ALL) == 0 || floorY == HostWorld.UNKNOWN || !(blockM > 0)) return;
+        long regionKey = Keys.regionOf(x, floorY, z);
+        int local = DepositGround.local(x, z);
+        DepositGround.Region region = ground.region(regionKey);
+        Column g = region.columns.get(local);
+        if (g != null && g.topY != floorY) return;
+        if (g == null) region.put(local, g = fresh(x, z, floorY, blockM));
+        g.kill(killed, atS);
+        dirty(regionKey, region);
+        disturbances++;
+    }
+
+    /** Disturbances booked on columns by {@link #disturbed}, since this object was made. */
+    public long disturbances;
 
     /**
      * Soluble fluoride on the surface of the column whose floor is at {@code floorY} (D29, products plan P7):

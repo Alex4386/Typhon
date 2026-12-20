@@ -267,6 +267,26 @@ class AshDepositsTest {
         assertEquals(256, r.world.altered(Alteration.CROP_LOSS.ordinal()), "not again");
     }
 
+    /**
+     * The plants under a fall die by its true thickness, not by the blocks shown for it (P25a): 15 cm raise a 10 m block
+     * at a display thickness of 10 cm, and kill the mosses and lichens only.
+     */
+    @Test
+    void thePlantsAreBuriedByTheTrueThicknessNotTheBlocksShown() {
+        Rig r = new Rig(flat());
+        r.deposits.chunkLoaded(0, 0);
+        r.clock = 50;
+        r.land(0, 0, Rig.ashKgFor(0.15), 0, 0, 0, 0);
+        r.ticks(3);
+        assertEquals(BlockKind.ASH, r.world.kind(3, 65, 4), "a block is shown");
+        DepositGround.Column g = r.entry(3, 65, 4);
+        int herb = me.alex4386.typhon.core.succession.SuccessionConstants.HERB, tree = me.alex4386.typhon.core.succession.SuccessionConstants.TREE;
+        assertEquals(0b1110, g.survivors(), "the cryptogams died; herbs, shrubs and trees stand");
+        assertEquals(0.15, g.burialM[herb], 1e-6);
+        assertEquals(0.15, g.burialM[tree], 1e-6);
+        assertEquals(Double.NEGATIVE_INFINITY, g.vegStartS);
+    }
+
     /** A ramp of 45° (a block per block) from x 0 to 15 between a plateau and a plain: steeper than any angle of repose. */
     private static TestWorld ramp() {
         TestWorld world = new TestWorld();

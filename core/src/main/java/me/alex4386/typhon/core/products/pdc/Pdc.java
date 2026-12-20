@@ -1306,6 +1306,8 @@ public final class Pdc implements PdcListener {
                     charTo = surgeChars && raisedSurge > 0 ? top : denseTop;
                 }
                 queueColumn(x, floor, z, heatOp, charFrom, charTo);
+                // a passage hot enough to kill plants: their succession starts now, deposit or not (P25)
+                if (heatOp != null) ledger.disturbed(x, z, floor, me.alex4386.typhon.core.succession.SuccessionConstants.ALL, atS, mpb);
                 if (windows != null) wreck(r, k.passage, x, z, floor, mpb, tempC, atS, silica);
             }
             k.column++;
