@@ -49,14 +49,40 @@ public final class LavaRheology {
     }
 
     /**
-     * Bingham yield strength (Pa): crystal network 6500 φ^2.85 (Ryerson et al. 1988) plus undercooling
+     * Yield strength of the crystal frame at φ/φ* = 1 − √2/2 (Pa): τ* of Heymann et al. 2002 (as given by
+     * Mueller et al. 2010 eq. 4.1). Calibrated, flagged: the two active domes of Fink & Griffiths 1998
+     * whose crystal content is known, Soufrière 1979 (45 % phenocrysts, 0.4–2.0e5 Pa) and Redoubt 1989–90
+     * (42 %, 1.4–3.0e5 Pa), with φ* of {@link Magma#CRITICAL_CRYSTALS}. 1.25e4 gives 2.05e5 and 1.36e5.
+     */
+    public static final double CRYSTAL_YIELD_SCALE_PA = 1.25e4;
+    /**
+     * Most yield strength (Pa), numerical: what the crystal frame reaches at φ* and beyond, where the law
+     * diverges. No driving stress in a lava field comes near it.
+     */
+    public static final double MAX_YIELD_PA = 1e8;
+
+    /**
+     * Bingham yield strength (Pa): the crystal frame of {@link #crystalYieldPa} plus undercooling
      * 0.01 (e^(0.08 (T_liquidus − T)) − 1) (Dragoni 1989), the sum FLOWGO uses (Harris & Rowland 2001);
      * φ by {@link #crystalFraction}.
      */
     public static double yieldStrengthPa(double temperatureC, double silicaWt, double carried) {
-        double crystals = 6500 * Math.pow(crystalFraction(temperatureC, silicaWt, carried), 2.85);
+        double crystals = crystalYieldPa(crystalFraction(temperatureC, silicaWt, carried));
         double undercooling = 0.01 * Math.expm1(0.08 * Math.max(0, liquidusC(silicaWt) - temperatureC));
-        return Math.min(1e8, crystals + undercooling);
+        return Math.min(MAX_YIELD_PA, crystals + undercooling);
+    }
+
+    /**
+     * Yield strength of a crystal frame (Pa): τ0 = τ* ((1 − φ/φ*)^−2 − 1), Heymann et al. 2002 as given
+     * by Mueller et al. 2010 eq. 4.1, with φ* the critical crystal fraction of the viscosity law
+     * ({@link Magma#CRITICAL_CRYSTALS}, Costa et al. 2009) and τ* {@link #CRYSTAL_YIELD_SCALE_PA}. It
+     * diverges at φ*: from there on it is {@link #MAX_YIELD_PA}.
+     */
+    public static double crystalYieldPa(double crystalFraction) {
+        if (!(crystalFraction > 0)) return 0;
+        double free = 1 - crystalFraction / Magma.CRITICAL_CRYSTALS;
+        if (free <= 0) return MAX_YIELD_PA;
+        return Math.min(MAX_YIELD_PA, CRYSTAL_YIELD_SCALE_PA * (1 / (free * free) - 1));
     }
 
     /**
