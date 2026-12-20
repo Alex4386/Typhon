@@ -81,7 +81,8 @@ class ConduitTest {
     }
 
     /**
-     * The three dry vents' fingerprints as the code before P14a gave them ({@code conduit-dry-before-p14a.txt}, one line each).
+     * The three dry vents' fingerprints ({@code conduit-dry-before-p14a.txt}, one line each), first as the code before P14a gave
+     * them, regenerated after the jet's wall friction, the bubbly balance and the gas slugs moved the dry physics on purpose.
      * Every field there is the same now; a field added since is zero.
      */
     @Test
