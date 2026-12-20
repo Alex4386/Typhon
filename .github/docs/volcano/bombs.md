@@ -49,3 +49,6 @@ hit players in the open a little more often (`punishing.bombs.playerOdds`). Play
 spectator, flying, gliding or just respawned are left out. Bombs still land only where they would anyway,
 so a player out of their reach is never hit. With `punishing.disclose` on, the inspect tool's overview line
 says the layer is on and shows its odds and how far the bombs land. See [settings](../settings.md).
+
+With the world setting `reward.rockPicks` on, a few bombs land as amethyst, quartz or nether quartz ore, as in
+Typhon v0. Silica-rich bombs give the most.

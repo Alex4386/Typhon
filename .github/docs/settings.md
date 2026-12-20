@@ -160,6 +160,13 @@ Every setting is looked up through four layers:
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
+## Gameplay switches
+These settings are game choices, not physics. Each one is described in the table above.
+
+- On by default: `effects.radiantHarm`, `effects.radiantIgnition` and `effects.lightningStrikes`. Off, radiant heat no longer burns or sets things alight, and lightning is only shown.
+- Off by default: `reward.ores`, `reward.rockPicks` and `reward.geodes` make volcanoes more rewarding.
+- Off by default: `punishing.enabled` makes bombs lean a little toward players in the open. Everything under `punishing.` works only while it is on.
+
 ## The underground scale and the lava level
 Typhon never assumes a world height or a lava level. It reads the world's lowest and highest Y and its sea level, and it **observes** the level of the lava lakes at the bottom of the world in loaded chunks. The observed level is stored with the world.
 

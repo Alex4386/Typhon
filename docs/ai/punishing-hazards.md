@@ -2,13 +2,19 @@
 
 # Punishing hazards (option layer)
 
-Status: design only, 2026-12-11. None of this is built.
+Status: design of 2026-12-11, partly built in products P27 (see `docs/v1/products.md`, "P27").
+
+- Built: the settings and player eligibility (P27a), the bomb tilt (P27b), the shared choice tilt
+  `reward.Tilt` (P27e).
+- Not built yet: the PDC and collapse-sector tilts. They wait for P17c and P23, which give the
+  candidates.
+- Where this note and the "As built" sections disagree, the "As built" sections are right.
 
 ## Purpose
 
 - The owner wants an option layer, off by default, that makes it hard to live and build near an active volcano.
 - It sits beside the realism defaults and does not replace them. With the layer off, Typhon runs pure physics.
-- The main example is v0.9.x "sentient bombs". The owner has overruled `docs/ai/v0-parity.md` line 140 ("drop candidate"). That line should change to "option layer, tilted sampling".
+- The main example is v0.9.x "sentient bombs". The owner has overruled the "drop candidate" in `docs/ai/v0-parity.md`; that note now says "option layer".
 - The layer must stay believable. Every single event must be something the volcano could have done anyway.
 - Owner rule (2026-12-11): the tilt is only a slight preference toward player builds, not "much more often". The eruption as a whole must still look natural: the bomb field, the deposit pattern and the statistics must not look skewed. With players as the only target (decisions below), the default gives at most 1.1 times the natural hit rate on an exposed player.
 
@@ -31,6 +37,7 @@ These override the rest of this note where they disagree.
   - This layer is left with slight player tilts only: bombs and pyroclastic flows.
 - **Pyroclastic flows also lean slightly toward players.**
   - Candidates are only the directions the physics already allows. Where the column collapses, the low points of the crater rim, the oversteepened sides of a dome, and how the mass splits where a divide can be overtopped by every lobe.
+  - Narrowed in P27 (owner decision 2, pending review): the built PDC enters evenly around the vent and its lobes come out of the flow solver, so only the dome-collapse sectors (P17c) and flank-collapse surfaces (P23) are candidates. The lobe split is never tilted.
   - The flow's volume, speed, temperature and runout are never tilted. Neither are the plume and the wind.
   - The same rejection rule and the same player score `Tp` as for bombs. A player out of every lobe's reach is never a target.
   - Setting `punishing.pdc.playerOdds`, default 0.1, gated by `punishing.enabled`.
@@ -90,7 +97,8 @@ These override the rest of this note where they disagree.
 
 ### Natural launch distribution p
 
-This needs a core bomb launcher, which does not exist yet. Today `Conduit` computes `bombSpeedMPerS` and `bombDiameterM`, but `EruptionDriver.Feed` passes only an integer bomb count.
+The core launcher is built (products P3 to P5). The plan below was written before it; the
+event tier that came out of it does not draw single bombs (see "Tilt").
 
 For each bomb in a burst, draw from hash streams:
 
@@ -117,33 +125,38 @@ Reach is whatever the integration gives. It is never a quoted number.
 
 ### Tilt
 
-The method is exact rejection sampling over the untilted launcher's own draws.
+Built in P27b as a rate tilt, not as rejection sampling.
 
-- Weight: `w(x) = 1 + kB·Tb(x) + kP·Tp(x)`, with maximum `W = 1 + kB + kP`.
-  - `kB` = `punishing.bombs.structureOdds`.
-  - `kP` = `punishing.bombs.playerOdds`.
-  - `Tb` and `Tp` are the target scores (see "Detecting player structures and players").
-- For t = 0 … `maxTries` − 1:
-  - take the natural candidate `x_t` from try stream t (the same draw the untilted launcher makes) and fly it;
-  - accept it if `u_accept(t) · W < w(x_t)`.
-- If no try is accepted, use `x_0`. This only weakens the tilt; it never creates an impossible bomb.
+- The event tier does not draw single bombs. `BombField.owe` gives each target (roof or player) an
+  owed amount λ = clasts·A/area per launch and size, and a hit fires when it reaches 1. So there are
+  no launches to reject.
+- The exact equivalent of q = p·w/E_p[w], with w = 1 + k·Tp:
+  - an eligible player in the open owes λ·(1 + k)/E[w];
+  - every other target owes λ/E[w];
+  - E[w] = 1 + k·P_S, where P_S is the eligible players' natural λ over the pass's clasts, per
+    launch and size, from a sweep over the players at the start of the pass.
+- k is `punishing.bombs.playerOdds` (0.1), 0 while `punishing.enabled` is off.
+- Tp is 1 for an eligible player in the open, 0 otherwise. It reads only the player's own column, so
+  there is no player kernel.
+- There is no build score: the owner removed the build tilt (`kB`, `Tb`).
 
 Properties:
 
-- Accepted landings have density `p·w / E_p[w]`. Support is kept, so a base beyond reach gets nothing and distance is a hard defence.
-- The gain at a target is at most `1 + kB + kP` (1.1 at the defaults, since kB is removed and only kP = 0.1 remains).
-- Bomb count, mass and size distribution per burst do not change. Only landing points move, so `Placed()` accounting is unaffected.
-- Expected tries per bomb are at most W, about 1.35 at the defaults. The fallback chance is at most `(1 − 1/W)^maxTries`, about 1e-5 for 8 tries.
-- With k = 0, try 0 is always accepted, so the result is bit-identical to the untilted launcher. A test should assert this.
+- Support is kept: a player outside the bomb pattern owes 0 at any k. Distance is a hard defence.
+- The gain on a player is at most 1 + k (1.1 at the default).
+- Hits never change deposits, so the mass tier and the deposit pattern are untouched.
+- With k = 0 the pass takes a branch with no multiply: bit-identical to the untilted run.
+- There are no tries, so there is no `maxTries` and no fallback.
 - Bias grows with eruption strength only because reach grows. Nothing else escalates.
 
-M-candidate importance resampling was considered instead. It is approximate for finite M, and at k = 0 it is not identical to the natural launcher.
+Where physics does give a discrete set of candidates at one re-test (dome-collapse sectors,
+flank-collapse surfaces), the shared `reward.Tilt.pick` uses exact rejection over them with the
+same w.
 
 ### Staying believable
 
 - Hits are Poisson. A base that naturally expects λ hits gets at most (1+k)λ.
 - If an owner wants the tilt to stay statistically invisible, keep k ≤ 1/√λ. This is documentation guidance, not an automatic curve.
-- Repeated hits on one house are what give a tilt away. `punishing.bombs.hitMemoryDays` lowers `Tb` for recently hit cells. It is named, persisted with the region store, and 0 (off) by default.
 - The tilt rides on real asymmetries: a field lopsided toward a town is something real vents produce.
 
 ### Impact damage (baseline physics, products stage)
@@ -194,10 +207,10 @@ The owner chose the 1 m scale for player-built blocks. The text below is the rea
 ### Telegraph
 
 - Precursors at the MC-day scale: felt swarms, inflation, rising SO2 flux and fumarole heat. Early small bursts land short of the base.
-- With `punishing.disclose` on, the inspect tool shows:
-  - the current drag-based reach ring;
-  - that the tilt is on, with the active odds;
-  - the cell's target score.
+- With `punishing.disclose` on, the inspect tool's overview line shows (built, P27b):
+  - that the layer is on, with the active odds;
+  - the most it multiplies a player's hits by (1 + k);
+  - how far the bombs land now.
 - The vent blast sound and glowing bombs follow. The client should draw the flight at visual speed.
 
 ### Counterplay
@@ -210,16 +223,7 @@ The owner chose the 1 m scale for player-built blocks. The text below is the rea
 
 ### Interim Paper path
 
-Use this until the core launcher exists.
-
-- Delete the `Math.random` block at `VolcanoExplosion.java:157-176` and the no-op `launchBombToDestination` (`VolcanoBombs.java:449`).
-- Do not add bombs. Choose which of the batch's own launch targets gets tilted, using the same rejection rule over hashed candidates from the legacy target generator. The count stays the same.
-- Clip candidates to the vacuum cap above, or to a drag table if one is available. Launch through `generateBombToDestination` + `launchSpecifiedBomb`.
-- Limits to state plainly:
-  - Legacy flight is a vanilla FallingBlock (gravity 0.115, free apex height). It is not the core drag ODE and not at the physical clock.
-  - A speed check against `bombSpeedMPerS` compares two different models.
-  - Full believability waits for the core launcher.
-- Fabric has no bombs yet (`FabricVolcano` sends an empty list), so the interim path is Paper-only.
+Not needed: the core launcher was built first (P3 to P5), and the v0 code is gone.
 
 ## Other behaviours
 
@@ -345,6 +349,8 @@ They are ranked from pure physics (no tilt) to the strongest tilt. The user docs
 - **Physical basis.** Plumes charge by particle collision. Most strikes stay inside the plume near the vent. Cloud-to-ground strikes fall mostly under the plume within a few km (Redoubt 2009, Calbuco 2015; numbers to check).
 - **Rule.** Strike candidates only under the charged plume. Vanilla highest-point and lightning-rod rules choose within that area.
 - **Counterplay.** Lightning rods. Avoid wooden towers under the plume.
+  - Rods hold: P2 strikes the ground through the host's own lightning (`world.strikeLightning`
+    on Paper, `LightningBolt` on Fabric), behind `effects.lightningStrikes`.
 
 #### Player digging and water near hot ground
 
@@ -453,20 +459,19 @@ Builds are not targets, so patches are not scored. Kept for reference only.
 
 ### Players
 
-`Tp` uses the same kernel around eligible players. A player is eligible when they are:
+A player is eligible when they are:
 
 - online, in survival or adventure, and not flying;
 - outside the respawn grace window (`punishing.targets.respawnGraceSeconds`);
 - for player odds only, outdoors (no solid roof column above).
 
-The kernel aims only at the target player's own column. Respawn points (bed or anchor) are never targets, which avoids spawn-kill loops.
+The tilt aims only at the player's own column. Respawn points (bed or anchor) are never targets, which avoids spawn-kill loops.
 
-**Viewer cadence.** `TyphonWorlds.tick` pushes viewers only every 16 server ticks (`TyphonWorlds.java:299`, about 0.8 s real). By landing, a position can be about 1.2 s old, which is 6–7 blocks for a sprinting player.
+As built (P27a): eligible means survival or adventure, not flying or gliding, alive, and past the
+respawn grace. Shelter is a separate flag. Both hosts report it with the player's position.
 
-- Either push viewers every tick while a burst is pending,
-- or set `punishing.targets.playerKernelRadius` to match the cadence.
-
-Aim at the position at launch, with no lead.
+The rate tilt reads only the player's own column, so it needs no kernel and no
+`punishing.targets.playerKernelRadius`.
 
 ### Protection
 
@@ -494,8 +499,9 @@ Aim at the position at launch, with no lead.
 
 ## Shared helper
 
-- `Tilt.pick(hashKey, naturalDraw, score, odds, maxTries)` returns the accepted candidate, or try 0.
-- Every tilted choice point in the core uses it.
+- Built (P27e): `reward.Tilt.pick(key, weights, leans, n, k)`. Exact rejection over the candidates
+  with their natural weights; the natural draw (`Tilt.natural`) where it cannot act.
+- Every tilted choice point with several candidates uses it. The bombs use the rate tilt instead.
 
 ## Settings
 
@@ -503,17 +509,19 @@ Unless noted, each is a "Gameplay value" and is inert while `punishing.enabled` 
 
 | Key | Kind, scope | Default | Meaning |
 |---|---|---|---|
-| `punishing.enabled` | toggle, WORLD | off | Master gate for the layer. |
-| `punishing.disclose` | toggle, WORLD | on | Inspect tool shows that the layer is on, the odds, target scores and the reach ring. |
-| `punishing.targets.players` | toggle, WORLD | on | Eligible players can be targets. |
-| `punishing.targets.playerKernelRadius` | number, VOLCANO, blocks, 0.5–16 | 4 | σ of the player score, matched to the viewer cadence. |
-| `punishing.targets.respawnGraceSeconds` | number, WORLD, s (real), 0–600 | 60 | Player not eligible after respawn. |
-| `punishing.targets.legacyMaterials` | toggle, WORLD | on | Count block entities and BUILT palettes in inhabited chunks. |
-| `punishing.bombs.playerOdds` | number, VOLCANO, 0–3 | 0.1 | kP, only for exposed, eligible players. |
-| `punishing.pdc.playerOdds` | number, VOLCANO, 0–3 | 0.1 | Slight lean of collapse sector and lobe split toward exposed, eligible players. |
-| `punishing.bombs.maxTries` | number, VOLCANO, 1–64 | 8 | Rejection tries before the natural fallback. |
+| `punishing.enabled` | toggle, WORLD | off | Master gate for the layer. Built. |
+| `punishing.disclose` | toggle, WORLD | on | Inspect tool shows that the layer is on, the odds, the most it multiplies a player's hits by and the bombs' reach. Built. |
+| `punishing.targets.respawnGraceSeconds` | number, WORLD, s (real), 0–600 | 60 | Player not eligible after respawn. Built. |
+| `punishing.bombs.playerOdds` | number, VOLCANO, 0–3 | 0.1 | k of the bomb rate tilt, only for eligible players in the open. Built. |
+| `punishing.pdc.playerOdds` | number, VOLCANO, 0–3 | 0.1 | Slight lean of the dome-collapse sector toward eligible players. Comes with P17c. |
+| `punishing.collapse.playerOdds` | number, VOLCANO, 0–3 | 0.1 | Slight lean of the flank-collapse surface toward eligible players. Comes with P23. |
 
 Dropped from the earlier drafts:
+
+- `punishing.bombs.maxTries` and `punishing.targets.playerKernelRadius`: the rate tilt has no tries
+  and reads only the player's column.
+- `punishing.targets.players`: `playerOdds` 0 does the same.
+- `punishing.targets.legacyMaterials`: builds are not targets.
 
 - `exposure.lightWeight`: it has no physical basis and reads as "the volcano sees light".
 - `exposure.referenceBlocks`, `homeWeight` and `memoryDays` (occupancy pressure): the owner-online rule is simpler. If they come back, they must be persisted and named.
@@ -543,10 +551,10 @@ Dropped from the earlier drafts:
 
 1. Answered: player-built blocks use the 1 m scale.
 2. Answered: building damage is baseline physics, always on. `punishing.buildDamage` is removed.
-3. Should disclosure in the inspect tool be on by default? It is honest, but it removes the "it just happened" feel.
+3. Answered (P27 owner decision 7, pending review): disclosure is on by default.
 4. Answered: players are the target; builds are not tilted toward.
 5. Should the legacy-material fallback stay on, given that villages and ruins will count as targets ("settlements get hit")?
-6. Should a tilt of the PDC collapse sector among oversteepened sectors be allowed (default 0), or should only the split at divides be tilted?
+6. Answered (P27 owner decision 2, pending review): only the collapse sectors and flank surfaces are tilted, default 0.1. The lobe split at divides comes out of the flow solver and is never tilted.
 7. Should fissure segment tilt be offered at all, and with what default?
 8. Answered: `hitMemoryDays` is removed with the build tilt.
 9. What vertical scale applies to player cellars and pits (10 m or 40 m per block)? This affects CO2 pooling and hot-aquifer flashing.

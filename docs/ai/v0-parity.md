@@ -43,6 +43,11 @@ Sections 1 to 6 are the audit report as it came out.
     - crying obsidian in dacitic lava;
     - netherrack and nether quartz ore in basaltic bombs.
     The old code is in git history before that change.
+- Built in products P27, each behind its own option, all off by default:
+  - sentient bombs: `punishing.enabled` with `punishing.bombs.playerOdds`;
+  - ores: `reward.ores`;
+  - geodes: `reward.geodes`;
+  - rock picks: `reward.rockPicks`, without netherrack (it burns for ever).
 - Not on the list: the coal block for burnt trunks. It is the vanilla stand-in for charcoal
   (palette kind `CHARRED_WOOD`, owner decision 10).
 
@@ -143,6 +148,9 @@ Duplicates are merged. Each entry gives what the player saw in v0.9.x and a prop
 **Bombs aimed at players ("sentient mode")** (2 rows merged)
 - v0: intended as about 10 % of each burst aimed at each player in range. `launchBombToDestination` is a no-op, so only a log line appeared.
 - Proposal: put to the owner as a drop candidate. It never worked, ballistics do not aim, and it breaks the "no arbitrary switches" rule.
+- Decided (owner, 2026-12-11): an option layer, not a drop. Built in products P27b behind `punishing.enabled` (off by default).
+  - Bombs are never aimed. The event tier scales the hit rate instead: a player in the open owes λ·(1 + k)/(1 + k·P_S), every other target λ/(1 + k·P_S).
+  - k is `punishing.bombs.playerOdds` (0.1). A player out of the bombs' reach is never hit, and the deposits do not change.
 
 ### Explosions, bombs and pyroclastic products
 
@@ -286,6 +294,9 @@ Duplicates are merged. Each entry gives what the player saw in v0.9.x and a prop
 **Amethyst geode generator**
 - v0: nothing. The only call is commented out.
 - Proposal: drop candidate for the owner, grouped with the ore ruling: it comes back with ore gameplay. A later physical version would fill gas vesicles by hydrothermal deposition over long times.
+- Decided: a reward option, `reward.geodes` (products P27d), off by default.
+  - Real geodes take millions of years to fill (Arduin-Rode et al. 2025), longer than any clock Typhon runs. So the fill is skipped.
+  - Only the position follows the source: the upper part of thick basalt to andesite flows, once cooled below 60 °C.
 
 ### Web and commands
 

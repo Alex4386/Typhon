@@ -8856,8 +8856,8 @@ Taken from the P25 plan's recommended answers; they bind the later substeps.
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).
-- Content: sentient bombs by rejection sampling over natural launches (w = 1 + k·Tp, `playerOdds`
-  0.1, at most 1.1× hits); PDC player tilt only among physical directions; collapse-sector tilt
+- Content: sentient bombs (w = 1 + k·Tp, `playerOdds` 0.1, at most 1.1× hits; built as a rate
+  tilt, owner decision 1); PDC player tilt only among physical directions; collapse-sector tilt
   (D17); amethyst geodes and v0 rock picks; `reward.ores`.
 - Tests: k = 0 bit-identical to the untilted run.
 - Also fix stale text: `punishing-hazards.md` "Tilt" (`kB`, `hitMemoryDays`), `v0-parity.md`
@@ -9042,6 +9042,27 @@ several candidates at one re-test. Only the shared part is built.
   follows the weights; the choice frequency is p·w/E[w] for k 0.1, 1 and 3; two failing sectors with a
   player in one stay within (1 + k)/(1 + k·P); p = 0 never chosen; deterministic per key; only
   eligible players within reach lean).
+
+#### As built, P27f
+
+Docs only; no code changed.
+
+- Thresholds table (`subsurface-design.md` 2.12): rows for `punishing.bombs.playerOdds` 0.1, the
+  bomb rate tilt, player eligibility and the 60 s respawn grace, each flagged as gameplay. The rock
+  pick, geode (5 m, 60 °C, size and density) and choice-tilt rows came with P27c to P27e.
+- `punishing-hazards.md`: status says what is built. "Tilt" now describes the rate tilt; `kB`, `Tb`,
+  `hitMemoryDays` and `maxTries` are gone from it. The settings table lists the built keys and drops
+  `maxTries`, `playerKernelRadius`, `targets.players` and `legacyMaterials`. Rods as counterplay
+  hold (P2's host strikes). The interim Paper path is marked not needed. Questions 3 and 6 are
+  answered by owner decisions 7 and 2.
+- `v0-parity.md`: the gamification list says where each item was built; sentient bombs are an
+  option layer with the rate tilt; geodes are a reward option.
+- `ore-genesis.md`: geodes take millions of years (Arduin-Rode et al. 2025), so they leave the sprint
+  list and are a reward option only; the fill bound is 60 °C. The v0 quartz and amethyst rule is
+  back only as `reward.rockPicks`.
+- User docs: a short "Gameplay switches" list in `settings.md`; `volcano/bombs.md` mentions the
+  rock picks.
+- Tests: `SettingsDocTest`.
 
 ### P28: eruption sounds and BlueMap markers
 

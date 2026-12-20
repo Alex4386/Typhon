@@ -313,18 +313,25 @@ These are environment, not reward. They stay on regardless of the option.
 
 ### Amethyst geodes
 
-- **Real analogue:** Paraná / Serra Geral basalt geodes, filled at about 15–120 °C (Gilg et al. 2003, Min. Deposita; Morteani et al. 2010).
+- **Real analogue:** Paraná / Serra Geral basalt geodes. Los Catalanes (Uruguay) geodes filled at
+  15–60 °C from meteoric groundwater (Arduin-Rode et al. 2025, full text read); Gilg et al. 2014
+  give 40–90 °C in Brazil (not read, requested).
 - **Process:**
   - Cavities in the upper third of thick flows are filled much later by silica from groundwater.
   - How the cavities formed is contested: ballooning (Hartmann), magmatic vapour (Proust & Fontaine 2007), or an aquifer model (Gilg; Duarte 2009).
   - Real geodes have a celadonite and agate rim, with calcite late and inside.
 - **Trigger:**
   - flow thickness and H2O at freeze;
-  - T below about 100 °C;
+  - T below about 60 °C (Arduin-Rode et al. 2025);
   - groundwater throughput.
-  - `LavaGround` stores neither thickness nor vesicularity yet. The fill time τ_fill is unsourced.
+  - The fill takes millions of years (below), so the reward option skips it.
 - **Where:** upper part of old, thick, water-saturated basalt flows.
-- **Time scale:** 10³–10⁶ yr. Pre-age only.
+- **Time scale:** millions of years. Celadonite in the geodes is 90–65 Ma old in basalts of about
+  135 Ma, and 1 cm³ of quartz needs at least 163 L of water (Arduin-Rode et al. 2025).
+  - No clock Typhon runs can fill one, not even a `gaia.siteAge` sprint.
+  - So geodes are only a gameplay reward: the `reward.geodes` option (products P27d), off by default.
+    Only where they sit follows the source: the upper part of thick basalt to andesite flows, once
+    cooled below 60 °C.
 - **Block:** the vanilla geode set. The calcite shell is a texture stand-in.
   - At 10 m per block a vanilla geode is a 100–200 m cavity. Flag it as display.
 - **Prospecting cue:** exploring old, quiet volcanoes.
@@ -379,7 +386,8 @@ Practically absent. Lowest priority, or drop it.
 - **Ancient debris:** no real analogue. Off even with the option on.
 - **Nether quartz ore, nether gold ore, gilded blackstone in the overworld:** Nether host textures. A Nether volcano could be a separate, labelled game rule.
 - **Diamond in basalt or lava:** no diamond window, and lava is the slowest-cooling host.
-- **Emerald and quartz/amethyst as plain silicic lava "rock":** silica in a melt does not crystallise as amethyst or emerald. v0's rule is dropped.
+- **Emerald and quartz/amethyst as plain silicic lava "rock":** silica in a melt does not crystallise as amethyst or emerald. v0's rule is dropped from physics.
+  - The quartz, amethyst and crying obsidian picks are back only as the `reward.rockPicks` option (products P27c), off by default. Netherrack is not.
 - **Kiruna-type iron lava:** contested science. Leave it out or flag it.
 - **Supergene blankets, gossans, laterites, placers:** real, but they need millions of years and erosion that v1 does not simulate (Sillitoe 2005).
 
@@ -396,9 +404,9 @@ Practically absent. Lowest priority, or drop it.
 - **Sprint or `gaia.siteAge`** (10³–10⁵ yr):
   - porphyry copper, epithermal gold, quartz veins;
   - oxide and sulfide floors, sinter terraces;
-  - geodes, skarn, emerald.
+  - skarn, emerald.
   - Players meet Gaia volcanoes pre-aged, so `gaia.siteAge` directly sets how rewarding they are. That is a physical knob, not a drop rate.
-- **Fossil systems** (Myr):
+- **Fossil systems** (Myr), geodes among them:
   - out of scope;
   - later option: at site creation, run an extinct predecessor through the same engine, then strip overburden by age × a denudation rate. Label it as a host-side history step.
 - **Today's sprint is silent.**
