@@ -84,9 +84,11 @@ import java.util.TreeMap;
  *
  * <p>Sources (products plan P12b): the column's collapse enters the surge ({@link DiluteLayer}) on the ring at √(2 g H),
  * as the collapsing core's mixture; the dense layer forms from it by sedimentation (Doyle et al. 2010). The dome-collapse
- * shortcut enters the dense layer at rest (Kelfoun et al. 2017), until the classifier sees the domes' own collapses. A
- * failing sector of a dome ({@link me.alex4386.typhon.core.products.DomeCollapse}, products plan P17c) enters through
- * {@link #collapse} as a phase of its own, at its toe, with the speed of what is left of its fall. The air over each cell is the vent's ({@link World#air}).
+ * shortcut ({@link VentOutput#domeCollapseKgPerS}) enters the dense layer at rest (Kelfoun et al. 2017); it stays until
+ * the classifier counts the domes' own collapses. A failing sector of a dome
+ * ({@link me.alex4386.typhon.core.products.DomeCollapse}, products plan P17c) enters through {@link #collapse} as a phase
+ * of its own, at its toe, with the speed of what is left of its fall. The air over each cell is the vent's
+ * ({@link World#air}).
  * What settled from the surge, traced through the dense layer, is booked as {@code ASH} by silica, on land and under
  * water; the rest by the kinds below.
  *
@@ -829,7 +831,8 @@ public final class Pdc implements PdcListener {
     }
 
     /**
-     * Adds a step's collapse that all goes to the dense layer (no surge source: a dome's collapse; tests).
+     * Adds a step's collapse that all goes to the dense layer, with no surge source (tests). A dome's collapse comes
+     * through {@link #collapse} instead.
      *
      * @param rateKgPerS solids collapsing
      * @param heightM height they fall from (the phase's reach)

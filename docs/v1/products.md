@@ -8486,6 +8486,65 @@ P17e as built (2026-12-20), in part: conduit wall collapse, `physics/WallStabili
   density through the launcher, pulsing where no radius holds) follows it.
 - Thresholds rows added for the criterion, the index, the search and the unwired check.
 
+P17 as built (2026-12-20, P17f): the stage as a whole.
+
+- Built, by substep:
+  - P17a (`e542527b`): `plumbing/DomePlug`. Iverson 2008's plug forms in a degassed, jammed
+    flow and moves by stick-slip; each slip is a drumbeat quake.
+  - P17b (`cce27aa1`): `plumbing/Vulcanian`. The plug fails at σ_t + ρ_r g h; the explosion
+    empties the conduit down to Spieler's threshold, launches its blocks, feeds the column,
+    the tephra and the density currents, and digs the crater (P14's `ExplosionCrater`).
+  - P17c (`fccbee21`): `products/DomeCollapse` and `plumbing/CarapaceGas`. Voight & Elsworth's
+    sector block; the plug's gas diffuses into the dome; failed core goes to `Pdc.collapse`.
+  - P17d (`3aec5e11`, `ba3fbe36`, `2a16b785`, `6a07f8f0`): `products/BlastWave`, `BlastHarm`
+    and `Blasts`. Kingery–Bulmash in Swisdak's fits; harm, push and windows on both hosts. The
+    v0 explosion is deleted.
+  - P17e (`946d7c89`): `physics/WallStability`. Aravena et al. 2018's wall collapse, built and
+    tested but not wired into the run.
+- Deleted (v0): `erupt dome`, `HostActions.Verb.DOME`, `PaperActions.dome`, `explosion.size`,
+  `explosion.damageSize`, Paper `VolcanoExplosion` and `VolcanoExplosionSettings`.
+- Settings added: `effects.blastHarm`, `effects.blastGlass` (WORLD, both on).
+- `volcano.json` went from format 8 (P17a) to 10 (P17c), with no loader for older formats.
+- Numbers measured in the tests:
+  - Iverson's baseline plug (D = −2): a slip every 85 s, 5.7 mm of slip, 2.40 kPa dropped.
+  - Soufrière Hills plug: fails at once at 7.15 MPa (Voight: 3–8 MPa). About 2.9e5 m³ of dense
+    rock per explosion. Repeats every 10.0 h at 8 m³/s and 16.0 h at 5 m³/s (Voight: 7–12 h).
+    The dusty mixture leaves at 99–142 m/s at 10–27 MPa.
+  - Its air blast: 1.40e12 J, 335 t of TNT. Lethal within 170 m; a facing pane breaks out to
+    4.4 km.
+  - Voight & Elsworth's dome (b 200 m, a 15 m): F_s 1.18 dry, 0.99 at 10 MPa; under fig. 3's
+    loading it fails after 2.5 days (theirs about 4).
+  - Wall collapse: a 5 km dacite conduit is stable at every radius dry and unstable at every
+    radius with pore pressure. The plan's critical radii are not reproduced (see P17e).
+- Deviations, in short (details in each substep above):
+  - The guided rework is not built. A guided Vulcanian still solves a steady fragmenting
+    conduit and repeats on `guidedPlugPa` and `StyleSolver.repeatIntervalS`.
+  - The dome-collapse shortcut (`conduit.domeViscosity`, `VentOutput.domeCollapseKgPerS`)
+    stays until the classifier counts `DomeCollapse` events.
+  - Dome strength and κ use Voight & Elsworth's own values, not `RockTable.hoekBrown` or
+    `conduit.permeability`.
+  - The blast's push is the wind's drag, and harm uses p + q.
+  - The wall check waits for a choked fragmented column.
+- S8 step 7 open question (repeat sizing), answered for the free run: a plug forms while the
+  conduit still flows (Voight et al. 1999), and the repeat emerges from the refill after each
+  explosion. It is not closed for guided starts: `GuidedModeTest.anIndefiniteTransientStyleRepeats`
+  keeps its 400 kg/s until the guided rework lets the solver find a degassed, jamming conduit.
+- `TickGuardTest` is not run in the track's worktree. Its result is taken from the integration
+  build only.
+- Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P17a" to "P17e".
+  They cover Iverson's μ₀, c, u_ref and α₂, the plug's base, σ_t + ρgh and Spieler's σ_m/φ,
+  κ = kE/μ, the shaking δ, the hot or cold split, the Kingery–Bulmash ranges and TNT
+  equivalence, Sonder's air share, the window threshold on reflected pressure, Glasstone's
+  long-pulse harm and the unwired wall check.
+- Owner questions, all with the recommended answer (owner: pending review):
+  - 1 and 2 (P17b): intensity is the explosions' mass rate (not built); the interval emerges.
+  - 3, 4 and 5 (P17d): Kingery–Bulmash; one window threshold; two blast toggles, on.
+  - 6 (P17a): every slip booked, a capped number told.
+  - 7 (P17e): Aravena's wall collapse replaces Macedonio.
+  - 8: moot, Spieler was read.
+  - New (P17c): delete the shortcut when the classifier counts `DomeCollapse`.
+  - New (P17e): give the fragmented column a choked exit before the wall check is wired.
+
 ### P18: lava tubes, voids, skylights, inflation
 
 - Goal: drained tubes stay hollow; flows inflate.
@@ -10066,8 +10125,9 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
 
 ## S8 and subsurface leftovers that touch this stage
 
-- **Repeat sizing** (S8 step 7 open question): narrowed conduit flow against a plug forming while it
-  flows. Goes with P17.
+- **Repeat sizing** (S8 step 7 open question): answered in P17 for the free run: a plug forms while
+  the conduit flows and the repeat emerges from the refill. Guided starts still wait (P17, "as a
+  whole").
 - **Coarse-first heat refinement** (S8 step 1, "Footprint sections"): deferred. 248 sections
   (about 1 MB) at the default site; about 22 000 sections (about 90 MB) for a 1e13 m³ source. With
   P21 or a large-source campaign (G10).
@@ -10102,7 +10162,7 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
 | `conduit.waterAccess`, `conduit.optimalWaterRatio`, the explosivity shape | P14 |
 | `VolcanoVentSurtseyan` | P15 |
 | `conduit.domeViscosity`, the dome split | P16 |
-| `erupt dome`, `explosion.*`, `VolcanoExplosion`, `VolcanoExplosionSettings` | P17 |
+| `erupt dome`, `explosion.*`, `VolcanoExplosion`, `VolcanoExplosionSettings` | P17 (deleted in P17d) |
 | drained tube roofs freezing solid | P18 |
 | `VolcanoVentCaldera`, `erupt collapse`, `rock.roofStrength`, `!erupting` gate | P21 |
 | `VolcanoLandslide`, `erupt slide`, `slide.angle` | P23 |
