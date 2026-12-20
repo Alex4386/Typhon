@@ -22,6 +22,8 @@ final class WetBlasts {
     /** Since this was made: work accrued and work fired as explosions (J), and explosions fired. Not saved. */
     double accruedJ, firedJ;
     long fired;
+    /** Room the crater's floor sank by into what the explosions emptied under it (m³), since this was made. Not saved. */
+    double sunkM3;
     /** The breccia contained explosions wrote here, as elevations (m); NaN for none. Not saved: one more write after a load. */
     double brecciaTopM = Double.NaN, brecciaBottomM = Double.NaN;
 

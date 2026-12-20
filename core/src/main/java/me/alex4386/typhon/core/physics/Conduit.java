@@ -301,6 +301,7 @@ public final class Conduit {
         o.submarineRunoutM = subFountain > 0 ? subRunout / subFountain : 0;
         o.fountainHeightM = o.jetSpeedMPerS * o.jetSpeedMPerS / (2 * Magma.GRAVITY);
         o.ascentSpeedMPerS = parts[widest].ascentSpeedMPerS;
+        o.wetFill = parts[widest].wetFill;
         o.drivingPressurePa = drain > 0 ? drive / drain : parts[widest].drivingPressurePa;
         o.slotJetSpeedMPerS = jet;
         if (sum > 0) {
@@ -672,6 +673,7 @@ public final class Conduit {
         MagmaWater.Peak peak = MagmaWater.peak(at);
         if (!(peak.conversion() > 0) || !(peak.ratio() > 0)) return o;
         double erupted = water / peak.ratio();
+        o.wetFill = true;
         o.massRateKgPerS = erupted;
         o.drainM3PerS = erupted / rho;
         o.magmaDensityKgPerM3 = rho;

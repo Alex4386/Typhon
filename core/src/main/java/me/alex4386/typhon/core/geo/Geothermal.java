@@ -541,6 +541,12 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         return true;
     }
 
+    /** Whether a crater whose middle is the column (x, z) is waiting for blocks. */
+    public boolean digging(int x, int z) {
+        for (Crater c : craters) if (c.x == x && c.z == z) return true;
+        return false;
+    }
+
     /** Craters waiting for blocks. */
     public int cratersPending() {
         return craters.size();

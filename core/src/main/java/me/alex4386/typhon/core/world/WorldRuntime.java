@@ -337,7 +337,25 @@ public final class WorldRuntime implements AutoCloseable {
         }));
         plumbing.bombs(products.bombs());
         // a phreatomagmatic explosion that widened its vent's crater: dug by the steam-blast digger, its rock thrown as tuff (P14b)
-        plumbing.craters(this::phreatomagmaticCrater);
+        plumbing.craters(new me.alex4386.typhon.core.plumbing.CraterListener() {
+            @Override
+            public void grew(long uid, int x, int topY, int z, me.alex4386.typhon.core.products.ExplosionCrater.Blast blast, double steamPa,
+                             double steamK, me.alex4386.typhon.core.settings.GeoScale scale, me.alex4386.typhon.core.settings.SettingsLayer settings) {
+                phreatomagmaticCrater(uid, x, topY, z, blast, steamPa, steamK, scale, settings);
+            }
+
+            @Override
+            public void subsided(long uid, int x, int topY, int z, double radiusM, double sinkM, double fromDepthM, double kg, double steamPa,
+                                 double steamK, me.alex4386.typhon.core.settings.GeoScale scale,
+                                 me.alex4386.typhon.core.settings.SettingsLayer settings) {
+                craterSank(x, topY, z, radiusM, sinkM, fromDepthM, kg, steamPa, steamK, scale, settings);
+            }
+
+            @Override
+            public boolean digging(int x, int z) {
+                return geo.digging(x, z);
+            }
+        });
         // the column's ash falls through the world's air onto the ash raster (products P6)
         products.tephra(new me.alex4386.typhon.core.products.Tephra(new me.alex4386.typhon.core.products.AshGround(store), products.solvers,
                 new me.alex4386.typhon.core.products.Tephra.World() {
@@ -1283,8 +1301,8 @@ public final class WorldRuntime implements AutoCloseable {
 
     /**
      * A phreatomagmatic explosion widened its vent's crater (products plan P14b): the ring between the
-     * old cone and the new is dug, and its rock thrown out through the bomb field, landing as tuff once
-     * the crater is written.
+     * old cone and the new is dug, and its rock thrown out through the bomb field, landing once the crater
+     * is written: as tuff on the ring, as the crater's loose fill within it (products maar-fill).
      */
     private void phreatomagmaticCrater(long uid, int x, int topY, int z, me.alex4386.typhon.core.products.ExplosionCrater.Blast b, double steamPa,
                                        double steamK, me.alex4386.typhon.core.settings.GeoScale scale,
@@ -1294,7 +1312,22 @@ public final class WorldRuntime implements AutoCloseable {
         me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.of(atmosphere.column(x, z), atmosphere.input(), x, z,
                 scale.elevationM(topY), clock == clock ? clock : 0);
         products.bombs().blast(x, topY, z, b.coneDepthM(), b.radiusM(), b.dugM3() * me.alex4386.typhon.core.products.BombField.LITHIC_DENSITY, steamPa,
-                steamK, me.alex4386.typhon.core.platform.BlockKind.TUFF, air, scale, volcano);
+                steamK, me.alex4386.typhon.core.platform.BlockKind.TUFF, b.radiusM(), air, scale, volcano);
+    }
+
+    /**
+     * A vent's crater floor sank into the room its explosions emptied under it (products maar-fill): the ground within the
+     * crater is lowered, and the room's {@code kg} thrown out from {@code fromDepthM} under the floor through the bomb field,
+     * landing once that is written: as tuff on the ring, as the crater's loose fill within it.
+     */
+    private void craterSank(int x, int topY, int z, double radiusM, double sinkM, double fromDepthM, double kg, double steamPa, double steamK,
+                            me.alex4386.typhon.core.settings.GeoScale scale, me.alex4386.typhon.core.settings.SettingsLayer volcano) {
+        if (!geo.crater(x, z, radiusM, sinkM, radiusM, 0, () -> products.bombs().craterDug(x, z))) return;
+        double clock = lava.clockS();
+        me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.of(atmosphere.column(x, z), atmosphere.input(), x, z,
+                scale.elevationM(topY), clock == clock ? clock : 0);
+        products.bombs().blast(x, topY, z, Math.max(sinkM, fromDepthM), radiusM, kg, steamPa, steamK, me.alex4386.typhon.core.platform.BlockKind.TUFF,
+                radiusM, air, scale, volcano);
     }
 
     /** The ejecta of a hydrothermal explosion: thrown through the bomb field. */

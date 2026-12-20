@@ -46,6 +46,12 @@ public final class ExplosionCrater {
     public static final int SETTLED = (int) Math.ceil(N0 * 53 * Math.log(2));
     /** The crater's walls: the angle of repose ({@link Groundwater#CRATER_WALL_RAD}, 35°). */
     public static final double WALL_TAN = Math.tan(Groundwater.CRATER_WALL_RAD);
+    /**
+     * What fills the crater and the diatreme under it while the vent erupts: loose debris (products maar-fill). The fill is
+     * unconsolidated juvenile and lithic debris, an aquifer of high permeability (Valentine et al. 2017, read; White &amp; Ross
+     * 2011, read: mostly cool, unwelded); it lithifies only after the eruption, which is not modelled (flag).
+     */
+    public static final me.alex4386.typhon.core.platform.BlockKind FILL = me.alex4386.typhon.core.platform.BlockKind.DEBRIS;
 
     /** Radius at the original ground (m) and depth of the floor below it (m) of the crater now; 0 for none. */
     public double radiusM, depthM;
@@ -146,6 +152,21 @@ public final class ExplosionCrater {
         double dug = dug(last.radiusM, last.coneDepthM, first.oldRadiusM, first.oldDepthM);
         return dug > 0 ? new Blast(last.explosionDepthM, last.depthM, last.scaledDepth, last.energyJ, last.radiusM, last.coneDepthM,
                 first.oldRadiusM, first.oldDepthM, dug, false) : null;
+    }
+
+    /**
+     * The room one explosion empties under the crater's fill (m³; products maar-fill): its single-blast crater, the cone of
+     * radius r1 = r̄(d̄) E^(1/3) and of depth d or the walls' repose from its rim, whichever is less, d its depth under the
+     * top of the fill. That is the material it breaks up and throws out from where it is (flag: the single-blast crater taken
+     * for it, as Sonder et al. 2022 take a blast's ejecta to come from its crater). 0 where it is at or over that top, or
+     * contained (Graettinger et al. 2014).
+     */
+    public static double emptiedM3(double depthUnderFillM, double energyJ) {
+        if (!(depthUnderFillM > 0) || !(energyJ > 0)) return 0;
+        double dBar = scaledDepth(depthUnderFillM, energyJ);
+        if (dBar >= CONTAINED) return 0;
+        double r = scaledRadius(dBar) * Math.cbrt(energyJ), h = Math.min(depthUnderFillM, r * WALL_TAN);
+        return Math.PI / 3 * r * r * h;
     }
 
     /** How far below the ground a column at {@code r} (m) from the middle is dug by a cone of radius {@code radius} and depth {@code depth}. */

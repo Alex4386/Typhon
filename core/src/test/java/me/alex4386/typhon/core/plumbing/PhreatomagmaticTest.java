@@ -45,6 +45,8 @@ class PhreatomagmaticTest {
         double dugKg;
         final List<Double> radii = new ArrayList<>();
         int grown;
+        /** Each sinking of the crater's floor: its radius, sink, depth thrown from and mass. */
+        final List<double[]> sank = new ArrayList<>();
 
         Run(boolean wet) {
             this(wet ? 1 : 0, wet ? AQUIFER : 0);
@@ -69,13 +71,25 @@ class PhreatomagmaticTest {
                 }
             });
             bombs = new BombField(ledger, this);
-            rig.world.craters((uid, x, topY, z, b, steamPa, steamK, scale, settings) -> {
-                grown++;
-                radii.add(b.radiusM());
-                double kg = b.dugM3() * BombField.LITHIC_DENSITY;
-                dugKg += kg;
-                bombs.blast(x, topY, z, b.coneDepthM(), b.radiusM(), kg, steamPa, steamK, BlockKind.TUFF, Column.Air.STANDARD, scale, settings);
-                bombs.craterDug(x, z); // no digger here: the crater is written at once
+            rig.world.craters(new CraterListener() {
+                @Override
+                public void grew(long uid, int x, int topY, int z, ExplosionCrater.Blast b, double steamPa, double steamK,
+                                 me.alex4386.typhon.core.settings.GeoScale scale, me.alex4386.typhon.core.settings.SettingsLayer settings) {
+                    grown++;
+                    radii.add(b.radiusM());
+                    double kg = b.dugM3() * BombField.LITHIC_DENSITY;
+                    dugKg += kg;
+                    bombs.blast(x, topY, z, b.coneDepthM(), b.radiusM(), kg, steamPa, steamK, BlockKind.TUFF, Column.Air.STANDARD, scale, settings);
+                    bombs.craterDug(x, z); // no digger here: the crater is written at once
+                }
+
+                @Override
+                public void subsided(long uid, int x, int topY, int z, double radiusM, double sinkM, double fromDepthM, double kg, double steamPa,
+                                     double steamK, me.alex4386.typhon.core.settings.GeoScale scale,
+                                     me.alex4386.typhon.core.settings.SettingsLayer settings) {
+                    // recorded, not thrown: the rig's ground does not sink, so the same floor would be emptied again
+                    sank.add(new double[] {radiusM, sinkM, fromDepthM, kg});
+                }
             });
             if (lakeBlocks > 0) rig.world.standingWater((x, z) -> x == 0 && z == 0 ? lakeBlocks : 0);
             if (aquifer > 0) rig.plumbing.aquiferForTests = c -> aquifer;
@@ -232,6 +246,25 @@ class PhreatomagmaticTest {
         assertEquals(w.crater.depthM, back.crater.depthM);
         assertEquals(w.deepestM, back.deepestM);
         assertEquals(saved.toString(), fresh.plumbing.toJson().toString(), "loading what was saved changes nothing");
+    }
+
+    /**
+     * The crater's floor sinks into the room the explosions under it empty (products maar-fill, White &amp; Ross 2011): never
+     * deeper than the explosions nor than its walls at repose, and the mass thrown is that room of the fill.
+     */
+    @Test
+    void theFloorSinksIntoTheRoomTheExplosionsEmptyUnderIt() {
+        Run run = new Run(true);
+        run.run(120, 30);
+        assertTrue(run.grown > 0, "the crater grew");
+        assertFalse(run.sank.isEmpty(), "its floor sank");
+        for (double[] s : run.sank) {
+            double radius = s[0], sink = s[1], from = s[2], kg = s[3];
+            assertTrue(sink > 0 && sink <= from * (1 + 1e-12), "no deeper than the explosion: " + sink + " m of " + from);
+            assertTrue(sink <= radius * ExplosionCrater.WALL_TAN * (1 + 1e-12), "no steeper than the walls' repose");
+            double room = Math.PI / 3 * radius * radius * sink * me.alex4386.typhon.core.field.RockTable.density(ExplosionCrater.FILL);
+            assertEquals(room, kg, 1e-9 * room, "the room's fill thrown");
+        }
     }
 
     @Test

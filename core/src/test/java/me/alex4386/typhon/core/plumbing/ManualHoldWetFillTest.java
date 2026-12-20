@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test;
 /**
  * The pressure hold over a conduit whose hole holds water (products wet-fill). Two pressures carry a flux the water can break
  * up: a lower one whose column stands with its top under the table, broken up there, and a higher one whose column reaches
- * the vent. The hold takes the lower, at the shallowest level whose water breaks up the flux. A flux more than the water can
- * break up at any level is carried to the vent, as without water.
+ * the vent. A column under the water takes the lower, at the shallowest level whose water breaks up the flux. A flux more than the water can
+ * break up at any level is carried to the vent, as without water. The hold keeps the state the conduit is in: one flowing
+ * to the vent stays there where that carries the flux, one under the water takes the lower.
  */
 class ManualHoldWetFillTest {
     static final ConduitConfig C = new ConduitConfig();
@@ -65,6 +66,15 @@ class ManualHoldWetFillTest {
         assertTrue(more.matched());
         assertEquals(0, Conduit.pressure(in, m, more.overpressurePa(), env).levelM(), "the column reaches the vent");
         assertEquals(2 * deepest, Conduit.drain(in, m, more.overpressurePa(), env).drainM3PerS, 1e-6 * deepest);
+
+        // a conduit already flowing to the vent keeps flowing there: the vent's state carries the flux too
+        ManualHold kept = new ManualHold();
+        kept.fluxM3PerS = flux;
+        kept.reachesVent = true;
+        kept.solve(in, m, env, 0);
+        assertTrue(kept.matched());
+        assertEquals(0, Conduit.pressure(in, m, kept.overpressurePa(), env).levelM(), "it stays reaching the vent");
+        assertEquals(flux, Conduit.drain(in, m, kept.overpressurePa(), env).drainM3PerS, 1e-6 * flux);
 
         // at rest the hole has no wet-fill state: the flux is carried to the vent
         ManualHold rest = new ManualHold();

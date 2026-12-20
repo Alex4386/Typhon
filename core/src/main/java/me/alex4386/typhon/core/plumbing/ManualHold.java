@@ -19,8 +19,10 @@ import me.alex4386.typhon.core.physics.VentOutput;
  * </ul>
  * Where water stands in the conduit's hole, two pressures can carry a flux: one whose column stands with its top under the
  * water, which breaks up what rises to it (the wet-fill state, {@code Conduit}), and a higher one whose column reaches the vent.
- * The pressure hold takes the lower where it exists: a body pressurising from below reaches it first (flag). Of the wet
- * states it takes the shallowest level whose water breaks up the flux, found by scanning the levels down.
+ * The pressure hold keeps the state the conduit is in ({@link #reachesVent}): a column flowing to the vent stays there where
+ * that carries the flux, and one standing or broken up under the water stays under it where its water breaks up the flux.
+ * Only where its own state cannot carry the flux does it take the other. Of the wet states it takes the shallowest level whose
+ * water breaks up the flux, found by scanning the levels down.
  * Either way the conduit is held open: the eruption cannot end by freezing; {@code stop} ends it, and the
  * body keeps the state it has. The pressure solved ({@link #overpressurePa}) is the steady state of both.
  */
@@ -39,6 +41,17 @@ public final class ManualHold {
     boolean supply;
     /** Under a supply hold on a reservoir, what comes in from below this step (m³/s): the conduit's inflow; 0 else. */
     double inflowM3PerS;
+    /**
+     * The state the conduit is held in: its magma flows to the vent (true), or its column stands, or is broken up, under the vent
+     * (false). Each solve keeps it where that carries the flux, and leaves the state it chose. Before the first solve the
+     * plumbing sets it from the conduit's last output ({@link #holding}).
+     */
+    boolean reachesVent;
+    /**
+     * Whether a solve has chosen the state: from then on the hold keeps its own, not the last output's (a step at the pressure
+     * before a solve, in surroundings that just changed, can pass to the other state for that step alone).
+     */
+    boolean holding;
 
     double pressurePa = DEFAULT_OVERPRESSURE_PA, effectiveFluxM3PerS;
     private boolean matched;
@@ -123,10 +136,15 @@ public final class ManualHold {
             hi = MAX_OVERPRESSURE_PA;
             wetLevel = false;
             wetTop = Conduit.wetTopM(in, env);
-            // the wet-fill state first: its levels are scanned down from the water's top (below); the column standing with its
-            // top at the water's carries nothing either way, so the flow to the vent is bisected over the pressures above it
+            // the column standing with its top at the water's carries nothing either way, so the flow to the vent is bisected over
+            // the pressures above it. The state the conduit is in is tried first: a conduit flowing to the vent keeps flowing
+            // there where that carries the flux; else the wet-fill state's levels are scanned down from the water's top (below)
             if (wetTop == wetTop) lo = Conduit.standingOverpressurePa(in, magma, env, wetTop);
-            if (wetTop == wetTop) {
+            if (wetTop == wetTop && reachesVent && Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS) {
+                scan = SCAN_LEVELS + 1;
+                matched = true;
+                bisections = 0;
+            } else if (wetTop == wetTop) {
                 scan = 1;
                 bisections = 0;
             } else {
@@ -141,7 +159,7 @@ public final class ManualHold {
         // that carries the flux is bisected against the one over it
         while (scan <= SCAN_LEVELS) {
             double h = scanLevel(in, scan);
-            if (Conduit.drain(in, magma, Conduit.standingOverpressurePa(in, magma, env, h), env).drainM3PerS >= fluxM3PerS) {
+            if (breaksUp(in, magma, env, h)) {
                 wetLevel = true;
                 levelLo = scanLevel(in, scan - 1);
                 levelHi = h;
@@ -160,7 +178,7 @@ public final class ManualHold {
         while (bisections < BISECTIONS) {
             if (wetLevel) {
                 double mid = 0.5 * (levelLo + levelHi);
-                if (Conduit.drain(in, magma, Conduit.standingOverpressurePa(in, magma, env, mid), env).drainM3PerS >= fluxM3PerS) levelHi = mid;
+                if (breaksUp(in, magma, env, mid)) levelHi = mid;
                 else levelLo = mid;
             } else {
                 double mid = 0.5 * (lo + hi);
@@ -171,11 +189,26 @@ public final class ManualHold {
             if (bisections < BISECTIONS && stop.getAsBoolean()) return false;
         }
         pressurePa = wetLevel ? Conduit.standingOverpressurePa(in, magma, env, levelHi) : hi;
+        // the state it holds now, where both could be had: the vent's where no wet level carries the flux
+        if (fluxM3PerS > 0 && wetTop == wetTop) {
+            reachesVent = !wetLevel;
+            holding = true;
+        }
         VentOutput o = Conduit.drain(in, magma, pressurePa, env);
         effectiveFluxM3PerS = matched ? fluxM3PerS : o.drainM3PerS;
         freezesInS = freezesIn(in, o, solvingAgeS);
         solvingIn = null;
         return true;
+    }
+
+    /**
+     * Whether the column standing with its top {@code levelM} under the vent is in the wet-fill state there and its water breaks up
+     * the flux. A level so shallow that the column flows to the vent instead (debris piled over the vent, which a flowing
+     * column's own balance does not carry) is not a wet level.
+     */
+    private boolean breaksUp(ConduitInput in, Magma magma, VentEnvironment env, double levelM) {
+        VentOutput o = Conduit.drain(in, magma, Conduit.standingOverpressurePa(in, magma, env, levelM), env);
+        return o.wetFill && o.drainM3PerS >= fluxM3PerS;
     }
 
     /**

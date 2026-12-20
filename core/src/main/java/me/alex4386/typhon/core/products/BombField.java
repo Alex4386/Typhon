@@ -1051,6 +1051,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Sea[] sea = {new Sea(), new Sea()};
         /** What its deposits are: null for magmatic clasts (scoria, spatter, red scoria), else that kind (a blast's lithics). */
         BlockKind kind;
+        /**
+         * A blast's crater radius (m) within which what falls back lands as the crater's loose fill ({@link ExplosionCrater#FILL});
+         * 0 for none.
+         */
+        double fillRadiusM;
         /** Hit areas at the apparent scale (D6, {@code bombs.apparentHitArea}). */
         boolean apparent = true;
         /** k of the punishing layer's bomb tilt (products P27b): {@code punishing.bombs.playerOdds} where {@code punishing.enabled}, else 0. */
@@ -2473,6 +2478,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         if (!(th > 0)) return;
         int floor = floor(v, y);
         boolean wet = world.waterBlocks(x, z) > 0;
+        // a blast's clasts that fall back into its crater are the crater's loose fill
+        if (as == null && v.fillRadiusM > 0 && Math.hypot(x - v.x, z - v.z) * v.metresPerBlock < v.fillRadiusM) as = ExplosionCrater.FILL;
         BlockKind kind = as != null ? as : v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, v.aged ? v.bookC : tempC, clockS, wet);
         forgetHeight(x, z);
@@ -3026,13 +3033,23 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /**
      * {@link #blast} with its mass and steam given: {@code kg} of the crater's rock leave as cold lithic
      * clasts, driven by steam at {@code steamPa} (absolute) and {@code steamK}, and land as {@code kind}.
-     * A phreatomagmatic explosion's (products plan P14b) is the room its crater grew by, driven by the
-     * water's equilibrium with the magma ({@code MagmaWater}), and lands as tuff.
      *
      * @param depthM the crater's depth at its middle (m): the gas drags the clasts up over it
      */
     public void blast(int x, int topY, int z, double depthM, double craterRadiusM, double kg, double steamPa, double steamK, BlockKind kind,
                       Column.Air air, GeoScale scale, SettingsLayer settings) {
+        blast(x, topY, z, depthM, craterRadiusM, kg, steamPa, steamK, kind, 0, air, scale, settings);
+    }
+
+    /**
+     * {@link #blast} whose clasts that fall back within {@code fillRadiusM} of its middle land as the crater's loose fill
+     * ({@link ExplosionCrater#FILL}), the rest as {@code kind}. A phreatomagmatic explosion's (products plan P14b) is the room its
+     * crater grew by, or the room it emptied under the crater's floor (products maar-fill), driven by the water's equilibrium
+     * with the magma ({@code MagmaWater}): tuff on the ring, the diatreme's unconsolidated fill in the crater (Valentine et al.
+     * 2017).
+     */
+    public void blast(int x, int topY, int z, double depthM, double craterRadiusM, double kg, double steamPa, double steamK, BlockKind kind,
+                      double fillRadiusM, Column.Air air, GeoScale scale, SettingsLayer settings) {
         if (!(depthM > 0) || !(craterRadiusM > 0) || !(kg > 0)) return;
         double packing = settings.get(Settings.BOMBS_PACKING);
         double[] a = new double[5];
@@ -3066,6 +3083,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
         v.odds = playerOdds(settings);
         v.kind = kind;
+        v.fillRadiusM = Math.max(0, fillRadiusM);
         v.srcX = new int[] {x};
         v.srcZ = new int[] {z};
         v.srcShare = new double[] {1};
@@ -3119,7 +3137,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             JsonArray numbers = new JsonArray();
             for (double d : new double[] {v.metresPerBlock, v.areaM2, v.bulkDensity, v.reposeTan, v.clastDensity, v.secondsPerTick, v.heatTransfer,
                     v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg, v.liquid ? 1 : 0, v.drains ? 1 : 0, v.fedClockS, v.fedDtS,
-                    v.pours ? 1 : 0})
+                    v.pours ? 1 : 0, v.fillRadiusM})
                 numbers.add(number(d));
             o.add("numbers", numbers);
             o.addProperty("apparent", v.apparent);
@@ -3234,7 +3252,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.z = Json.int32(o, "z");
             v.kind = o.get("kind").isJsonNull() ? null : kind(o.get("kind"));
             v.magma = o.get("magma").isJsonNull() ? null : me.alex4386.typhon.core.plumbing.Plumbing.magma(Json.object(o, "magma"));
-            double[] n = numbers(Json.array(o, "numbers"), 16);
+            double[] n = numbers(Json.array(o, "numbers"), 17);
             v.metresPerBlock = n[0];
             v.areaM2 = n[1];
             v.bulkDensity = n[2];
@@ -3251,6 +3269,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.fedClockS = n[13];
             v.fedDtS = n[14];
             v.pours = n[15] != 0;
+            v.fillRadiusM = n[16];
+            if (!(v.fillRadiusM >= 0)) throw new IOException("a bomb vent's crater fill radius is out of range");
             if (!(v.metresPerBlock > 0) || !(v.areaM2 > 0) || !(v.bulkDensity > 0)) throw new IOException("a bomb vent's scale is out of range");
             v.apparent = Json.bool(o, "apparent");
             v.aged = Json.bool(o, "aged");

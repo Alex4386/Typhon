@@ -571,6 +571,7 @@ public final class Plumbing {
 
     /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
     private void solveManual(ConduitState c, VentEnvironment env) {
+        if (!c.manual.holding) c.manual.reachesVent = reachesVent(c);
         c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env, c.heldAgeS());
         if (!c.manual.supply) holdBody(c.feedId, c.manual.pressurePa);
     }
@@ -667,8 +668,15 @@ public final class Plumbing {
                 });
             }
         }
+        if (!m.holding) m.reachesVent = reachesVent(c);
         m.begin(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env, c.heldAgeS());
         return true;
+    }
+
+    /** Whether a conduit's magma flows to its vent now, by its last output: not in the wet-fill state, not standing. */
+    private static boolean reachesVent(ConduitState c) {
+        VentOutput o = c.lastOutput;
+        return o != null && o.drainM3PerS > 0 && !o.wetFill;
     }
 
     /**
@@ -2810,8 +2818,10 @@ public final class Plumbing {
     /**
      * What stands in a conduit over its magma's level (products maar-confinement): the groundwater floods it up to the table at
      * the vent, and where the vent's explosions dug a crater, the debris from the ground at the vent down to the deepest of
-     * them fills it: what fell back into the crater, and the column they brecciated. The debris is taken as tuff, which the
-     * ejecta land as ({@link RockTable}; flag: what stands over the crater's floor is not read by kind). Null where the table
+     * them fills it: what fell back into the crater, and the column they brecciated. While the crater is being dug, its floor is
+     * taken for the top of the fill: the explosion has thrown out what the blocks still show. The debris is taken as loose debris, which
+     * the ejecta that fall back into the crater land as: the diatreme's fill is unconsolidated and an aquifer (Valentine et al.
+     * 2017) ({@link RockTable}; flag: what stands over the crater's floor is not read by kind). Null where the table
      * at the vent is not known. Flow runs through it (products wet-fill) while the conduit erupts or is held open: the mix carries
      * its water up; else it is at rest.
      *
@@ -2824,10 +2834,12 @@ public final class Plumbing {
         double top = 0, bottom = 0;
         if (w != null && (w.crater.depthM > 0 || w.deepestM > 0)) {
             top = groundM - surfaceM(c.ventX + 0.5, c.ventZ + 0.5, domain);
+            // a crater still being dug is open down to its floor already: the ground there is the rock it threw out (products maar-fill)
+            if (world.craters.digging(c.ventX, c.ventZ)) top = Math.max(top, w.crater.depthM);
             bottom = Math.max(w.crater.depthM, w.deepestM);
         }
         return new me.alex4386.typhon.core.physics.ConduitHole(groundM - head, top, bottom,
-                RockTable.density(BlockKind.TUFF), RockTable.porosity(BlockKind.TUFF),
+                RockTable.density(ExplosionCrater.FILL), RockTable.porosity(ExplosionCrater.FILL),
                 config.waterDensityKgPerM3, c.heldOpen() || c.system.erupting);
     }
 
@@ -3453,10 +3465,49 @@ public final class Plumbing {
                 }
             } else {
                 ExplosionCrater.Blast widened = ExplosionCrater.widened(first, b);
+                // what widened the crater dug it; what did not empties the room under its fill, into which the floor sinks
                 if (widened != null)
                     world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, widened, out.steamPressurePa, out.steamTemperatureK, scale, settings);
+                else subside(c, w, b.explosionDepthM(), energy, count, groundM, out, domain);
             }
         }
+    }
+
+    /**
+     * The crater's floor sinks by the room a band's explosions empty under it (products maar-fill). Each explosion that is not
+     * contained breaks up and throws out its single-blast crater's room from under the top of the fill
+     * ({@link ExplosionCrater#emptiedM3}); what lay over it sinks into that room (White &amp; Ross 2011, read: excavation at depth
+     * undermines what lies higher, and the crater deepens or fills by what is ejected for good against what falls back).
+     *
+     * <ul>
+     * <li>The fill's top is the ground at the vent now. The room is spread over the crater as a cone of its radius, so the
+     * floor sinks most at the middle.</li>
+     * <li>The floor sinks no deeper than the explosions, nor than the crater's walls at repose from its rim.</li>
+     * <li>Explosions are worked one by one, each from the floor the last left, at most {@link ExplosionCrater#SETTLED} of them
+     * (numerical, as the widening).</li>
+     * <li>What sank is dug and its room thrown out through the bomb field ({@link CraterListener#subsided}), at the fill's dry
+     * bulk density; what falls back into the crater fills it again.</li>
+     * <li>None while the vent's crater is being dug (its growth or a sinking): the ground at the vent is not yet lowered there
+     * (flag: what the explosions empty meanwhile is not kept).</li>
+     * </ul>
+     */
+    private void subside(ConduitState c, WetBlasts w, double explosionDepthM, double energy, long count, double groundM, VentOutput out,
+                         ScaleDomain domain) {
+        double radius = w.crater.radiusM;
+        if (!(radius > 0) || count <= 0 || world.craters.digging(c.ventX, c.ventZ)) return;
+        double floor = groundM - surfaceM(c.ventX + 0.5, c.ventZ + 0.5, domain), deepest = Math.min(explosionDepthM, radius * ExplosionCrater.WALL_TAN);
+        double at = floor, cone = Math.PI / 3 * radius * radius;
+        for (long k = 0; k < Math.min(count, ExplosionCrater.SETTLED) && at < deepest; k++) {
+            double room = ExplosionCrater.emptiedM3(explosionDepthM - at, energy);
+            if (!(room > 0)) break;
+            at = Math.min(deepest, at + room / cone);
+        }
+        double sink = at - floor;
+        if (!(sink > 0)) return;
+        double kg = cone * sink * RockTable.density(ExplosionCrater.FILL);
+        w.sunkM3 += cone * sink;
+        world.craters.subsided(uid, c.ventX, c.ventY + 1, c.ventZ, radius, sink, explosionDepthM - floor, kg, out.steamPressurePa,
+                out.steamTemperatureK, domain.scale, settings);
     }
 
     /** Tells the host of one phreatomagmatic explosion. */

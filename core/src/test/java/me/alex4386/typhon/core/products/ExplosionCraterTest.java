@@ -202,6 +202,21 @@ class ExplosionCraterTest {
         assertEquals(null, ExplosionCrater.widened(none, none));
     }
 
+    /**
+     * The room one explosion empties under the crater's fill (products maar-fill): its single-blast crater's cone, nothing at or
+     * over the fill's top, nothing once contained.
+     */
+    @Test
+    void anExplosionEmptiesItsSingleBlastCratersRoomUnderTheFill() {
+        double e = 1e10, d = 0.003 * Math.cbrt(e);
+        double r = ExplosionCrater.scaledRadius(0.003) * Math.cbrt(e), h = Math.min(d, r * ExplosionCrater.WALL_TAN);
+        assertEquals(Math.PI / 3 * r * r * h, ExplosionCrater.emptiedM3(d, e), 1e-9 * r * r * h);
+        assertEquals(0, ExplosionCrater.emptiedM3(0, e), "at the fill's top");
+        assertEquals(0, ExplosionCrater.emptiedM3(-5, e), "over it");
+        assertEquals(0, ExplosionCrater.emptiedM3(ExplosionCrater.CONTAINED * Math.cbrt(e), e), "contained");
+        assertTrue(ExplosionCrater.emptiedM3(0.5 * d, e) > 0);
+    }
+
     /** One explosion's energy for a wet basalt conduit of radius {@code r}: its work per wet kg from a solved conduit. */
     private static double eventEnergy(double r) {
         VentOutput o = Conduit.solve(new ConduitInput(2000, r, 2700, new ConduitConfig()), new Magma(50, 1200, 0.5, 0.05), 3e7,

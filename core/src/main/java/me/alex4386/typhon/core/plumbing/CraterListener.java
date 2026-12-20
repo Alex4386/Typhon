@@ -23,5 +23,20 @@ public interface CraterListener {
      */
     void grew(long uid, int x, int topY, int z, ExplosionCrater.Blast blast, double steamPa, double steamK, GeoScale scale, SettingsLayer settings);
 
+    /**
+     * The crater's floor sinks into the room the explosions emptied under it (products maar-fill): each column within
+     * {@code radiusM} is lowered from its ground by a cone of {@code sinkM} at the middle, and {@code kg} thrown out from
+     * {@code fromDepthM} under the floor.
+     *
+     * @param topY the block over the vent's original ground
+     */
+    default void subsided(long uid, int x, int topY, int z, double radiusM, double sinkM, double fromDepthM, double kg, double steamPa,
+                          double steamK, GeoScale scale, SettingsLayer settings) {}
+
+    /** Whether a crater whose middle is the column (x, z) is still being dug: its ground there is not yet lowered. */
+    default boolean digging(int x, int z) {
+        return false;
+    }
+
     CraterListener NONE = (uid, x, topY, z, blast, steamPa, steamK, scale, settings) -> {};
 }

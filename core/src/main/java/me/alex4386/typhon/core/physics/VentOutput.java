@@ -142,6 +142,11 @@ public final class VentOutput {
     public double[] slotJetSpeedMPerS, slotThrownShare;
     /** Viscosity of the magma as it leaves the vent (Pa·s) and its bubble-free density (kg/m³). */
     public double exitViscosityPaS, magmaDensityKgPerM3;
+    /**
+     * Whether the column flows in the wet-fill state: its top stands under the water in the hole, which breaks up what rises
+     * to it ({@code Conduit}, products wet-fill). False where the magma reaches the vent, or nothing flows.
+     */
+    public boolean wetFill;
     /** Rise speed in the conduit (m/s), the pressure driving it (Pa) and the volume leaving the chamber (m³/s). */
     public double ascentSpeedMPerS, drivingPressurePa, drainM3PerS;
 
@@ -272,8 +277,12 @@ public final class VentOutput {
         return this;
     }
 
-    /** Adds {@code weight} × every rate of {@code o}; heights, speeds and sizes are those of the first part added. */
+    /**
+     * Adds {@code weight} × every rate of {@code o}; heights, speeds and sizes are those of the first part added. The wet-fill
+     * state is the last flowing part's: the state the conduit is in at the end.
+     */
     public VentOutput add(VentOutput o, double weight) {
+        if (o.massRateKgPerS > 0) wetFill = o.wetFill;
         if (massRateKgPerS == 0) {
             bombDiameterM = o.bombDiameterM;
             bombSpeedMPerS = o.bombSpeedMPerS;
