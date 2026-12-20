@@ -109,7 +109,6 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/volcano <volcano> vent <vent> goto [summit] [player]` | teleport yourself or a player to it or its summit. | `typhon.volcano.goto` |
 | `/volcano <volcano> vent <vent> cool` | freeze this vent's lava. | `typhon.volcano.cool` |
 | `/volcano <volcano> vent <vent> remove` | remove this vent. | `typhon.volcano.vent.remove` |
-| `/volcano <volcano> vent <vent> erupt collapse <start\|status\|cancel> [radius] [depth]` | caldera collapse: start, status, cancel. Paper plugin only. | `typhon.volcano.vent.erupt` |
 | `/volcano <volcano> vent <vent> erupt slide <start\|status\|cancel> [degrees\|auto]` | landslide or lateral blast: start, status, cancel. Paper plugin only. | `typhon.volcano.vent.erupt` |
 | `/volcano <volcano> vent <vent> erupt quake [magnitude]` | a felt earthquake at the vent. Paper plugin only. | `typhon.volcano.vent.erupt` |
 | `/volcano <volcano> plumbing` | supply, source, reservoirs, dikes, conduits, unrest. | `typhon.volcano.plumbing` |

@@ -5,7 +5,7 @@ import me.alex4386.typhon.core.world.WorldVolcano;
 
 /**
  * What only a host can do for a command: move players, give a tool, run the engines only one host
- * has (the Paper plugin's bombs, flows, caldera and landslide), answer the web app
+ * has (the Paper plugin's flows and landslide), answer the web app
  * for remote access, and keep its own objects in step with a volcano's life. A verb a host does not
  * implement ({@link #supports} false) replies "not simulated on this host" and is left out of
  * completion. Everything else a command does is core code.
@@ -17,8 +17,6 @@ public interface HostActions {
         TELEPORT,
         /** {@code cool}: freeze the lava of a vent (or of every vent with no vent given). */
         COOL,
-        /** {@code erupt collapse start|status|cancel}: a caldera. */
-        COLLAPSE,
         /** {@code erupt slide start|status|cancel}: a landslide or lateral blast. */
         SLIDE,
         /** {@code erupt quake}: a felt tremor at a vent. */

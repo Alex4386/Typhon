@@ -31,7 +31,7 @@ public enum VolcanoEruptStyle {
     // tuff pyroclastic flows
     PELEAN("pelean", new String[] { "pelèan" }, VolcanoEruptCauseType.MAGMATIC, 5, 4, 4),
 
-    // no lava overflow + caldera + top collapse + (granite) rhyolite volcano bombs
+    // no lava overflow + top collapse + (granite) rhyolite volcano bombs
     // (A LOT)
     // **RAINING TUFF**
     PLINIAN("plinian", new String[] { "vesuvian" }, VolcanoEruptCauseType.MAGMATIC, 0, 0, 5),
@@ -52,8 +52,6 @@ public enum VolcanoEruptStyle {
     public double bombMultiplier;
     public double ashMultiplier;
 
-    public boolean canFormCaldera = false;
-
     VolcanoEruptStyle(
             String rawType,
             String[] aliases,
@@ -69,19 +67,6 @@ public enum VolcanoEruptStyle {
         this.lavaMultiplier = lavaMultiplier;
         this.bombMultiplier = bombMultiplier;
         this.ashMultiplier = ashMultiplier;
-    }
-
-    VolcanoEruptStyle(
-            String rawType,
-            String[] aliases,
-            VolcanoEruptCauseType causeType,
-            double lavaMultiplier,
-            double bombMultiplier,
-            double ashMultiplier,
-            boolean canFormCaldera
-    ) {
-        this(rawType, aliases, causeType, lavaMultiplier, bombMultiplier, ashMultiplier);
-        this.canFormCaldera = canFormCaldera;
     }
 
     public static VolcanoEruptStyle getVolcanoEruptStyle(String name) {

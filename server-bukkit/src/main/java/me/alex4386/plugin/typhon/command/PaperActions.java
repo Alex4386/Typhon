@@ -37,7 +37,7 @@ import java.util.Locale;
 
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
- * objects around the core's, the plugin's own engines (flows, caldera, landslide),
+ * objects around the core's, the plugin's own engines (flows, landslide),
  * Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
@@ -286,7 +286,6 @@ public final class PaperActions implements CommandHost {
         return switch (verb) {
             case TELEPORT -> teleport(sender, args);
             case COOL -> cool(args);
-            case COLLAPSE -> collapse(args);
             case SLIDE -> slide(sender, args);
             case QUAKE -> quake(args);
             case WEB -> web(sender, args);
@@ -323,30 +322,6 @@ public final class PaperActions implements CommandHost {
         }
         volcano.quickCool();
         return Reply.of().line("Froze all lava of %s.", volcano.name).build();
-    }
-
-    private Reply collapse(Args args) throws CommandException {
-        VolcanoVent vent = vent(args);
-        switch (args.word("action")) {
-            case "start" -> {
-                if (vent.isCaldera()) throw new CommandException("this vent has a caldera already; cancel it first");
-                if (!vent.caldera.canCreateCaldera()) throw new CommandException("this vent is too small for a caldera");
-                if (args.has("radius") && args.has("depth")) vent.caldera.autoSetup(args.get("radius"), args.get("depth"));
-                else if (args.has("radius")) vent.caldera.autoSetup((int) args.get("radius"));
-                else if (!vent.caldera.isSettedUp()) throw new CommandException("give the radius: erupt collapse start <radius> [depth]");
-                vent.caldera.startErupt();
-                return Reply.of().line("The caldera collapse has started.").build();
-            }
-            case "cancel" -> {
-                vent.calderaRadius = -1;
-                vent.getVolcano().trySave(true);
-                return Reply.of().line("The caldera of this vent is cleared.").build();
-            }
-            default -> {
-                return Reply.of().line("Caldera: ring %d of %d, %.1f %% done.", vent.caldera.currentRadius, vent.caldera.radius,
-                        vent.caldera.getProgress() * 100).build();
-            }
-        }
     }
 
     private Reply slide(Sender sender, Args args) throws CommandException {

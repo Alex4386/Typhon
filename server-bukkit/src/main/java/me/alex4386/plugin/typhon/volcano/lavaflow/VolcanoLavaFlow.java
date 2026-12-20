@@ -330,18 +330,12 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
      * the supply, and keeps it at the closed vent columns until they open.
      */
     private synchronized void closed() {
-        if (vent.caldera.isForming()) return;
         if (field != null && !field.scale.equals(scale())) return;
         double rate = applySupply();
         suppliedM3 += rate * Clock.seconds(settingsLayer(), 1);
     }
 
     private synchronized void step(long stepTicks, boolean second) {
-        if (vent.caldera.isForming()) {
-            // The collapse takes the ground from under the lava: what is out freezes now, nothing new comes out.
-            if (field != null && stats().cells() > 0) cooldownAll();
-            return;
-        }
         double seconds = Clock.seconds(settingsLayer(), stepTicks);
         if (field != null && !field.scale.equals(scale())) {
             // the volcano was re-scaled and a field cannot change its scale: the lava under the old one
@@ -418,7 +412,6 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
             vent.currentFlowLength = vent.currentNormalLavaFlowLength = length;
             vent.longestFlowLength = Math.max(vent.longestFlowLength, length);
             vent.longestNormalLavaFlowLength = Math.max(vent.longestNormalLavaFlowLength, length);
-            if (vent.calderaRadius < length) vent.calderaRadius = -1; // lava has run out over the caldera rim
             getVolcano().trySave(false);
         }
     }
@@ -491,9 +484,9 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
 
     // --- lava from elsewhere ---
 
-    /** One block's volume of lava dropped on a column. False if the column is closed or a caldera is forming. */
+    /** One block's volume of lava dropped on a column. False if the column is closed. */
     private boolean add(Block at) {
-        if (vent.caldera.isForming() || !world().open(at.getX(), at.getY(), at.getZ())) return false;
+        if (!world().open(at.getX(), at.getY(), at.getZ())) return false;
         this.registerTask();
         LavaField field = field();
         synchronized (runtime()) {

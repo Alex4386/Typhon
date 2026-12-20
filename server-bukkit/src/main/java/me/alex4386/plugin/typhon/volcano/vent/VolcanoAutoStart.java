@@ -45,8 +45,6 @@ public class VolcanoAutoStart {
     /** What the first driven conduit did over the last step, and the volcano's unrest. */
     public VentOutput lastOutput = new VentOutput();
     public Unrest lastUnrest = Unrest.QUIET;
-    /** A roof that foundered since the last step: the volume it fell into (m³), or 0. */
-    private double collapsedM3 = 0;
 
     /** One erupting conduit and the plugin vent it comes out of. */
     static final class Drive {
@@ -199,12 +197,14 @@ public class VolcanoAutoStart {
 
     public void step() {
         Plumbing plumbing = plumbing();
-        GeoScale scale = getScale();
         List<Polled> polled = new ArrayList<>();
         EruptionDriver.Tick main = null;
         synchronized (volcano.runtime()) { // the plumbing is the core volcano's, stepped and saved with the world
             plumbing.drainEvents(event -> {
-                if (event instanceof PlumbingEvent.CalderaSlip slip) collapsedM3 += slip.volumeM3();
+                if (event instanceof PlumbingEvent.CalderaSlip slip) volcano.logger.log(VolcanoLogClass.CALDERA, String.format(
+                        "Caldera block over reservoir %d at %d %d dropped %.2f m in %.0f s: ring %.0f m across, %.0f %% linked, %.3g m³ into the body, %.2f MPa back",
+                        slip.reservoirId(), slip.x(), slip.z(), slip.slipM(), slip.durationS(), 2 * slip.radiusM(), 100 * slip.arcShare(),
+                        slip.volumeM3(), slip.pressurePa() / 1e6));
                 else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
                 else if (event instanceof PlumbingEvent.HydrothermalExplosion blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Hydrothermal explosion at %d %d %d: a crater %.0f m across", blast.x(), blast.y(), blast.z(), 2 * blast.craterRadiusM()));
@@ -265,7 +265,7 @@ public class VolcanoAutoStart {
             }
             vent.lavaFlow.settings.silicateLevel = p.magma().silicaWt() / 100;
             boolean wasDriving = d.driving;
-            drive(d, vent, r.vent(), scale, p.magma()); // also the last step of an eruption, and one that began and ended within the step
+            drive(d, vent, r.vent(), p.magma()); // also the last step of an eruption, and one that began and ended within the step
             if (d.driving && first) {
                 lastOutput = r.vent();
                 first = false;
@@ -281,7 +281,7 @@ public class VolcanoAutoStart {
 
         VolcanoVent mainVent = volcano.mainVent;
         VolcanoVentStatus level = VolcanoVentStatus.valueOf(main.alert().name());
-        if (!mainVent.isStarted() && !mainVent.erupt.isErupting() && !mainVent.caldera.isForming() && mainVent.getStatus() != level) {
+        if (!mainVent.isStarted() && !mainVent.erupt.isErupting() && mainVent.getStatus() != level) {
             mainVent.setStatus(level);
             changed = true;
         }
@@ -345,46 +345,39 @@ public class VolcanoAutoStart {
     private void applyStyle(VolcanoVent vent, String conduitName) {
         ConduitState conduit = conduit(conduitName);
         EruptionClassifier.Style estimate = conduit == null ? null : conduit.system.classifier.style();
-        if (estimate == null || vent.caldera.isForming()) return;
+        if (estimate == null) return;
         VolcanoEruptStyle style = VolcanoEruptStyle.valueOf(estimate.name());
         if (vent.erupt.getStyle() != style) vent.erupt.setStyle(style);
     }
 
-    private void drive(Drive d, VolcanoVent vent, VentOutput out, GeoScale scale, Magma magma) {
+    private void drive(Drive d, VolcanoVent vent, VentOutput out, Magma magma) {
         if (!d.driving) return;
-        if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
-            // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
+        if (!vent.erupt.isErupting()) {
+            // stopped by hand: leave the vent alone
             releaseKnobs(d, vent);
             return;
         }
         applyStyle(vent, d.conduit);
-        if (!vent.caldera.isForming() && vent.getStatus() != VolcanoVentStatus.ERUPTING) {
+        if (vent.getStatus() != VolcanoVentStatus.ERUPTING) {
             vent.setStatus(VolcanoVentStatus.ERUPTING);
         }
 
         // Lava and dome: the erupted volume goes into the lava field as it is, with the magma's temperature and crystals
         // and the vent's vesicles, whether the vent's chunk is loaded or not; the field keeps what a closed vent column
         // cannot take yet.
-        if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
+        if (!vent.lavaFlow.settings.flowing) vent.erupt.startFlowingLava();
         vent.lavaFlow.setSupply(out.lavaM3PerS(), magma, out.porosity);
 
         // Bombs: core lands the erupted bombs as deposits (products P3); the plugin's own bomb engine is gone (P17d).
 
         // Density currents, the column and its ash are the core's (products P6, P11 to P13): nothing for the plugin's engines.
 
-        // Caldera: the roof foundered into the drained reservoir; its cone-shaped bowl (about radius/1.75 deep) holds what was withdrawn.
-        int radius = collapsedM3 > 0 ? (int) Math.cbrt(5.25 * scale.cubicMetresToBlocks(collapsedM3) / Math.PI) : 0;
-        if (radius > 0) collapsedM3 = 0;
-        if (radius > vent.craterRadius && !vent.caldera.isForming() && vent.caldera.canCreateCaldera()) {
-            volcano.logger.log(VolcanoLogClass.AUTOSTART, "Reservoir roof failed; caldera of radius " + radius + " collapsing");
-            vent.caldera.autoSetup(radius);
-            vent.caldera.startErupt();
-        }
+        // Calderas are the core's too (products P21): the block drops through the plumbing and the ground's column moves.
     }
 
     private void endEruption(Drive d, VolcanoVent vent) {
         volcano.logger.log(VolcanoLogClass.AUTOSTART, "Eruption of vent " + vent.getName() + " is over");
-        if (d.driving && !vent.caldera.isForming()) vent.stop(); // a collapsing caldera finishes on its own
+        if (d.driving) vent.stop();
         releaseKnobs(d, vent);
         if (!vent.isMainVent()) {
             // a vent with a reservoir under it can open again; one a dike fed straight from the source cannot

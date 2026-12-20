@@ -645,9 +645,6 @@ public final class TyphonCommands {
                 Node.literal("cool").help("freeze this vent's lava").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "vent")),
                 Node.literal("remove").help("remove this vent").perm("typhon.volcano.vent.remove").run(this::removeVent),
                 Node.literal("erupt").help("manual products of the host's engines").perm("typhon.volcano.vent.erupt").then(
-                        Node.literal("collapse").help("caldera collapse: start, status, cancel").needs(Verb.COLLAPSE)
-                                .args(Arg.choice("action", "start", "status", "cancel"), Arg.integer("radius", 1, 10_000).opt(),
-                                        Arg.integer("depth", 1, 10_000).opt()).run(hostVerb(Verb.COLLAPSE, "status")),
                         Node.literal("slide").help("landslide or lateral blast: start, status, cancel").needs(Verb.SLIDE)
                                 .args(Arg.choice("action", "start", "status", "cancel"), Arg.word("angle").as("degrees|auto").opt()).run(hostVerb(Verb.SLIDE, "status")),
                         Node.literal("quake").help("a felt earthquake at the vent").needs(Verb.QUAKE)

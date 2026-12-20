@@ -49,7 +49,6 @@ public class VolcanoVent {
     public double longestAshNormalFlowLength = 0.0;
     public double currentAshNormalFlowLength = 0.0;
 
-    public double calderaRadius = 0.0;
     private Block cachedSummitBlock = null;
     private Block previousSummitBlock = null;
     private long cachedSummitBlockLastSync = 0;
@@ -70,7 +69,6 @@ public class VolcanoVent {
     public VolcanoVentRecord record = new VolcanoVentRecord(this);
     public VolcanoErupt erupt = new VolcanoErupt(this);
     public VolcanoAsh ash = new VolcanoAsh(this);
-    public VolcanoVentCaldera caldera = new VolcanoVentCaldera(this);
     public VolcanoLandslide landslide = new VolcanoLandslide(this);
 
     long lastVentShuffle = 0;
@@ -262,10 +260,6 @@ public class VolcanoVent {
                 TyphonBlueMapUtils.removeVolcanoVentMarker(this);
             }
         }
-    }
-
-    public boolean isCaldera() {
-        return this.calderaRadius > 0;
     }
 
     public String getName() {
@@ -829,7 +823,6 @@ public class VolcanoVent {
         this.longestFlowLength = (double) configData.get("longestFlowLength");
         this.longestNormalLavaFlowLength = (double) configData.get("longestNormalLavaFlowLength");
         this.longestAshNormalFlowLength = (double) TyphonUtils.need(configData, "longestAshNormalFlowLength");
-        this.calderaRadius = (double) TyphonUtils.need(configData, "calderaRadius");
 
         this.postProcessImport();
     }
@@ -867,8 +860,6 @@ public class VolcanoVent {
 
         JSONObject recordConfig = this.record.exportConfig();
         configData.put("record", recordConfig);
-
-        configData.put("calderaRadius", calderaRadius);
 
         return configData;
     }

@@ -372,6 +372,9 @@ public final class TyphonMod implements ModInitializer {
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.FissureFocused focus)
                         announce(server, String.format("%s: the fissure of vent %s narrowed to one crater at %d %d %d", volcano.name, focus.vent(), focus.x(),
                                 focus.y(), focus.z()));
+                    else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.CalderaSlip slip)
+                        announce(server, String.format("%s: the caldera floor at %d %d dropped %.1f m, its ring %.0f m across", volcano.name, slip.x(),
+                                slip.z(), slip.slipM(), 2 * slip.radiusM()));
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.VentRetired retired)
                         announce(server, String.format("%s: vent %s froze shut with no reservoir under it and is extinct", volcano.name, retired.vent()));
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.PdcStarted pdc)
