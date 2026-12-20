@@ -9,4 +9,10 @@ package me.alex4386.typhon.core.plumbing;
  */
 public interface DeformationListener {
     void moved(int x, int z, int fromY, int dy);
+
+    /**
+     * A crack's blocks were written at a column: opened (air from {@code topY} down) or closed (its
+     * ground back up to {@code topY}). Called once the receipt of its top block came, on the same thread.
+     */
+    default void cracked(int x, int z, int topY, boolean opened) {}
 }

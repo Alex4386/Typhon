@@ -1,18 +1,26 @@
 package me.alex4386.typhon.core.plumbing;
 
+import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.store.StoreIo;
 import me.alex4386.typhon.core.store.WorldStore;
 import me.alex4386.typhon.core.stress.Okada85;
+import me.alex4386.typhon.core.stress.StressCells;
+import me.alex4386.typhon.core.stress.StressCellsFixture;
+import me.alex4386.typhon.core.testing.TestWorld;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DeformationWriterTest {
@@ -253,5 +261,196 @@ class DeformationWriterTest {
             w.written(40, 40, written);
             assertEquals(2, written[0]);
         }
+    }
+
+    // ---- the sideways part: cracks and ridges (products P20e) ----
+
+    /** Books a uniform step on the columns of [x0, x1) × [z0, z1) (blocks east), as a trace would. */
+    private static void stepEast(DeformationWriter w, int x0, int x1, int z0, int z1, double blocks) {
+        for (int x = x0; x < x1; x++) for (int z = z0; z < z1; z++) w.step(x, z, blocks * SCALE, 0, 0, 0);
+    }
+
+    /** A writer over a world of rock up to y 60, whose columns are all ready; the column writer at 800 blocks a tick. */
+    private static DeformationWriter writing(Deformation d, TestWorld world, BlockWriter writer) {
+        DeformationWriter w = new DeformationWriter(d, null, (x, z) -> SCALE);
+        w.writer = writer;
+        writer.receipt(BlockWriter.MOVE, w::receipt);
+        w.columns = (x, z, out) -> {
+            out[0] = out[1] = world.surfaceY(x, z);
+            return true;
+        };
+        return w;
+    }
+
+    private static void drain(DeformationWriter w, BlockWriter writer, TestWorld world) {
+        for (int tick = 0; tick < 200; tick++) {
+            writer.newTick(800);
+            w.drain(StepBudget.unlimited());
+            writer.flushAll(world);
+        }
+    }
+
+    /**
+     * Two sides of a line move apart by 2.5 blocks: a crack 2 blocks wide opens on the two columns at
+     * the line, and half a block is left unwritten. A uniform shift of 3 blocks writes nothing.
+     */
+    @Test
+    void anOpeningCracksAndAUniformShiftWritesNothing() {
+        TestWorld world = new TestWorld();
+        world.ground(-32, -16, 300, 80, 40, 60);
+        BlockWriter writer = new BlockWriter();
+        DeformationWriter w = writing(new Deformation(null), world, writer);
+        stepEast(w, 0, 32, 0, 64, -1.25);
+        stepEast(w, 32, 64, 0, 64, 1.25);
+        stepEast(w, 200, 264, 0, 64, 3);
+        w.scan(StepBudget.unlimited());
+        assertEquals(0, w.pendingQuads());
+        assertEquals(0, w.pendingCrackQuads());
+        double[] wanted = new double[3];
+        int[] written = new int[3];
+        for (int z = 8; z < 56; z++) {
+            for (int x = 24; x < 40; x++) assertEquals(x == 31 || x == 32, w.crack(x, z), "a crack on the two columns at the line, " + x + ", " + z);
+            double left = 0;
+            for (int x = 31; x <= 32; x++) {
+                w.wanted(x, z, wanted);
+                w.written(x, z, written);
+                left += Math.abs(wanted[0] / SCALE - written[1]);
+            }
+            assertEquals(0.5, left, 1e-6, "half a block left unwritten across the line");
+            for (int x = 210; x < 254; x++) {
+                w.written(x, z, written);
+                assertEquals(3, written[1], "the shift is booked");
+                assertFalse(w.crack(x, z), "no crack inside the shifted block");
+                assertEquals(0, w.ridge(x, z), "no ridge inside the shifted block");
+            }
+        }
+        drain(w, writer, world);
+        assertEquals(0, w.waitingCracks());
+        assertEquals(0, w.cracksInFlight());
+        for (int z = 8; z < 56; z++) {
+            assertEquals(BlockKind.AIR, world.kind(31, 60, z));
+            assertEquals(BlockKind.AIR, world.kind(32, 60, z));
+            assertEquals(BlockKind.ROCK, world.kind(31, 59, z), "one block deep where nothing failed under it");
+            assertEquals(BlockKind.ROCK, world.kind(30, 60, z));
+            assertEquals(BlockKind.ROCK, world.kind(33, 60, z));
+            for (int x = 210; x < 254; x++) {
+                assertEquals(60, world.surfaceY(x, z), "the shifted block is not touched at " + x + ", " + z);
+                assertEquals(BlockKind.ROCK, world.kind(x, 60, z));
+            }
+        }
+    }
+
+    /** Neighbours that move together raise the columns at their boundary by the blocks closed: as many blocks are added as are closed. */
+    @Test
+    void compressionKeepsTheVolume() {
+        Deformation d = new Deformation(null);
+        DeformationWriter w = new DeformationWriter(d, null, (x, z) -> SCALE);
+        Random random = new Random(7);
+        for (int k = 0; k < 4; k++)
+            d.dike(random.nextInt(200) - 100, random.nextInt(200) - 100, random.nextDouble() * Math.PI, 1500, 50, 2000, 20 + random.nextInt(40), NU, SCALE);
+        d.sill(0, 0, 300, 600, 4.5e7, NU, SCALE);
+        w.scan(StepBudget.unlimited());
+        int r = 700;
+        long closed = 0, ridges = 0, cracks = 0;
+        int[] here = new int[3], east = new int[3], south = new int[3];
+        for (int x = -r; x <= r; x++) {
+            for (int z = -r; z <= r; z++) {
+                w.written(x, z, here);
+                if (Math.abs(x) == r || Math.abs(z) == r) assertEquals(0, Math.abs(here[1]) + Math.abs(here[2]), "nothing moves sideways at the edge");
+                w.written(x + 1, z, east);
+                w.written(x, z + 1, south);
+                closed += Math.max(0, here[1] - east[1]) + Math.max(0, south[2] - here[2]);
+                ridges += w.ridge(x, z);
+                if (w.crack(x, z)) cracks++;
+            }
+        }
+        assertTrue(closed > 100 && cracks > 0, "the dikes open cracks over them and push their flanks together: " + closed + " closed, " + cracks + " cracked");
+        assertEquals(closed, ridges, "the blocks added equal the blocks closed");
+        // and the column owes its ridge as rise
+        double[] wanted = new double[3];
+        int[] owed = new int[3], written = new int[3];
+        for (int x = -r; x <= r; x += 5) {
+            for (int z = -r; z <= r; z += 5) {
+                w.wanted(x, z, wanted);
+                w.written(x, z, written);
+                w.owed(x, z, owed);
+                assertEquals(DeformationWriter.owe(wanted[2] / SCALE, written[0], Short.MIN_VALUE, Short.MAX_VALUE), owed[0], "owed at " + x + ", " + z);
+            }
+        }
+    }
+
+    /** A crack goes down to the topmost failed open stress cell under it, else one block; it closes again with the ground when the sides come back. */
+    @Test
+    void aCrackFollowsTheFailedOpenCellsAndCloses() {
+        TestWorld world = new TestWorld();
+        world.ground(-16, -16, 63, 63, 20, 60);
+        BlockWriter writer = new BlockWriter();
+        DeformationWriter w = writing(new Deformation(null), world, writer);
+        StressCells cells = new StressCells(null);
+        w.failures = DeformationWriter.failures(cells, (x, z) -> 16);
+        // under the heat cell from (0, 0): an open failure at y 48, a closed one above it at 55
+        StressCellsFixture.failed(cells, 0, 48, 0, true);
+        StressCellsFixture.failed(cells, 0, 55, 0, false);
+        StressCellsFixture.failed(cells, 0, 30, 0, true);
+        List<String> told = new ArrayList<>();
+        w.listen(new DeformationListener() {
+            @Override
+            public void moved(int x, int z, int fromY, int dy) {}
+
+            @Override
+            public void cracked(int x, int z, int topY, boolean opened) {
+                if (x == 4 && (z == 8 || z == 24)) told.add(z + (opened ? " opened at " : " closed at ") + topY);
+            }
+        });
+        // the columns from x 5 on move a block and a bit east: a crack a block wide on column 4
+        stepEast(w, 5, 40, 0, 32, 1.2);
+        w.scan(StepBudget.unlimited());
+        assertTrue(w.crack(4, 8) && !w.crack(3, 8) && !w.crack(5, 8));
+        drain(w, writer, world);
+        assertEquals(12, w.crackDepth(4, 8), "down to the open cell at 48");
+        assertEquals(60, w.crackTop(4, 8));
+        for (int y = 49; y <= 60; y++) assertEquals(BlockKind.AIR, world.kind(4, y, 8), "air at " + y);
+        assertEquals(BlockKind.ROCK, world.kind(4, 48, 8));
+        assertEquals(1, w.crackDepth(4, 24), "no failure under the next heat cell: one block");
+        assertEquals(BlockKind.AIR, world.kind(4, 60, 24));
+        assertEquals(BlockKind.ROCK, world.kind(4, 59, 24));
+        assertEquals(List.of("24 opened at 60", "8 opened at 60"), told.stream().sorted().toList());
+
+        // the sides come back: the crack is filled again
+        told.clear();
+        stepEast(w, 5, 40, 0, 32, -1.2);
+        w.scan(StepBudget.unlimited());
+        assertFalse(w.crack(4, 8));
+        drain(w, writer, world);
+        assertEquals(0, w.crackDepth(4, 8));
+        for (int y = 49; y <= 60; y++) assertEquals(BlockKind.ROCK, world.kind(4, y, 8), "filled at " + y);
+        assertEquals(BlockKind.ROCK, world.kind(4, 60, 24));
+        assertEquals(List.of("24 closed at 60", "8 closed at 60"), told.stream().sorted().toList());
+        assertEquals(0, w.waitingCracks());
+    }
+
+    /** A crack waits while deposits lie on its column, and while the column is not ready. */
+    @Test
+    void aCrackWaitsForItsColumn() {
+        TestWorld world = new TestWorld();
+        world.ground(-16, -16, 63, 63, 20, 60);
+        BlockWriter writer = new BlockWriter();
+        DeformationWriter w = writing(new Deformation(null), world, writer);
+        boolean[] ready = {false};
+        w.columns = (x, z, out) -> {
+            out[1] = world.surfaceY(x, z);
+            out[0] = x == 4 && z == 9 ? out[1] - 2 : out[1]; // ash on column 4, 9
+            return ready[0];
+        };
+        stepEast(w, 5, 40, 0, 32, 1.2);
+        w.scan(StepBudget.unlimited());
+        drain(w, writer, world);
+        assertEquals(BlockKind.ROCK, world.kind(4, 60, 8), "not ready: nothing written");
+        assertTrue(w.waitingCracks() > 0);
+        ready[0] = true;
+        drain(w, writer, world);
+        assertEquals(BlockKind.AIR, world.kind(4, 60, 8));
+        assertEquals(BlockKind.ROCK, world.kind(4, 60, 9), "deposits on it: the crack waits");
+        assertEquals(1, w.waitingCracks());
     }
 }

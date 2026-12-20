@@ -91,4 +91,42 @@ public class DeformationGameTest {
             });
         });
     }
+
+    /**
+     * Products step P20e: a crack opens as the deformation writer writes it, air in natural ground through the core's
+     * {@code MOVE} class, under a pig standing on the grass. The pig falls in; the player's wall beside it is not cut.
+     */
+    @GameTest(maxTicks = 100)
+    public void aMobOverAnOpeningCrackFallsIn(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++) {
+                level.setBlock(helper.absolutePos(new BlockPos(x, 1, z)), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+                level.setBlock(helper.absolutePos(new BlockPos(x, 2, z)), Blocks.DIRT.defaultBlockState(), Block.UPDATE_ALL);
+                level.setBlock(helper.absolutePos(new BlockPos(x, 3, z)), Blocks.GRASS_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+            }
+        BlockPos grass = helper.absolutePos(new BlockPos(2, 3, 2));
+        BlockPos wall = helper.absolutePos(new BlockPos(2, 4, 3));
+        build(level, wall, Blocks.STONE_BRICKS.defaultBlockState());
+        Pig pig = helper.spawnWithNoFreeWill(EntityTypes.PIG, new BlockPos(2, 4, 2));
+        helper.runAfterDelay(5, () -> {
+            HostWorld world = TyphonMod.dimension(level).runtime().world;
+            double feet = pig.getY();
+            helper.assertTrue(Math.floor(feet) == grass.getY() + 1, "the pig stands on the grass: " + feet);
+            me.alex4386.typhon.core.engine.BlockWriter writer = new me.alex4386.typhon.core.engine.BlockWriter();
+            // two blocks deep under the pig, and the wall's block, as a crack would ask: only natural ground opens
+            for (int y = grass.getY() - 1; y <= grass.getY(); y++)
+                writer.place(me.alex4386.typhon.core.engine.BlockWriter.MOVE, grass.getX(), y, grass.getZ(), me.alex4386.typhon.core.platform.BlockKind.AIR,
+                        me.alex4386.typhon.core.engine.BlockWriter.MODE_NATURAL);
+            writer.place(me.alex4386.typhon.core.engine.BlockWriter.MOVE, wall.getX(), wall.getY(), wall.getZ(), me.alex4386.typhon.core.platform.BlockKind.AIR,
+                    me.alex4386.typhon.core.engine.BlockWriter.MODE_NATURAL);
+            writer.flushAll(world);
+            helper.assertTrue(level.getBlockState(grass).isAir() && level.getBlockState(grass.below()).isAir(), "the crack is open");
+            helper.assertTrue(level.getBlockState(wall).is(Blocks.STONE_BRICKS) && built(level, wall), "the player's wall is not cut");
+            helper.runAfterDelay(20, () -> {
+                helper.assertTrue(pig.getY() < feet - 1.5, "the pig fell into the crack: " + pig.getY() + " from " + feet);
+                helper.succeed();
+            });
+        });
+    }
 }

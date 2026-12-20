@@ -22,6 +22,7 @@ import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.palette.PaletteCells;
 import me.alex4386.typhon.core.palette.PaletteWorld;
+import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.plumbing.PlumbingWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -1014,36 +1015,59 @@ public final class WorldRuntime implements AutoCloseable {
         moves.writer = writes;
         writes.guard(express::shown);
         writes.receipt(BlockWriter.MOVE, moves::receipt);
-        moves.columns = (x, z, out) -> {
-            if (lava.taken(x, z)) return false;
-            if (!reads.cached(x, z)) {
-                reads.request(x, z, HostWorld.UNKNOWN);
-                return false;
+        moves.columns = new me.alex4386.typhon.core.plumbing.DeformationWriter.Columns() {
+            @Override
+            public boolean start(int x, int z, int[] out) {
+                if (lava.taken(x, z)) return false;
+                if (!reads.cached(x, z)) {
+                    reads.request(x, z, HostWorld.UNKNOWN);
+                    return false;
+                }
+                int floor = reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+                if (floor == HostWorld.UNKNOWN || !lava.deposits.ready(x, floor, z)) return false;
+                me.alex4386.typhon.core.deposit.DepositGround.Column g = lava.deposits.storedIfLoaded(x, floor, z);
+                int start = floor;
+                if (g != null && g.topY == floor) {
+                    if (g.owed > 0) return false;
+                    start = Math.min(floor, g.baseY);
+                }
+                out[0] = start;
+                out[1] = floor;
+                return true;
             }
-            int floor = reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
-            if (floor == HostWorld.UNKNOWN || !lava.deposits.ready(x, floor, z)) return false;
-            me.alex4386.typhon.core.deposit.DepositGround.Column g = lava.deposits.storedIfLoaded(x, floor, z);
-            int start = floor;
-            if (g != null && g.topY == floor) {
-                if (g.owed > 0) return false;
-                start = Math.min(floor, g.baseY);
+
+            /** The ground at the bottom of the crack, where it is plain ground; else rock. */
+            @Override
+            public BlockKind fill(int x, int z) {
+                BlockKind kind = reads.cached(x, z) ? reads.surfaceKind(x, z) : BlockKind.ROCK;
+                return switch (kind) {
+                    case SOIL, SAND, GRAVEL, CLAY, SEDIMENT, DENSE_ROCK, ROCK -> kind;
+                    default -> BlockKind.ROCK;
+                };
             }
-            out[0] = start;
-            out[1] = floor;
-            return true;
         };
-        moves.listen((x, z, fromY, dy) -> {
-            lava.deposits.moved(x, z, fromY, dy);
-            if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) {
-                reads.invalidate(x, z);
-                return;
+        moves.listen(new me.alex4386.typhon.core.plumbing.DeformationListener() {
+            @Override
+            public void moved(int x, int z, int fromY, int dy) {
+                lava.deposits.moved(x, z, fromY, dy);
+                if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) {
+                    reads.invalidate(x, z);
+                    return;
+                }
+                int floor = reads.floorY(x, z, HostWorld.UNKNOWN), top = HostWorld.shifted(floor, fromY, dy);
+                // the surface model, the terrain and the groundwater are told through the reads' floor observer
+                reads.update(x, z, top, reads.water(x, z), reads.surfaceKind(x, z));
+                for (WorldVolcano v : volcanoOrder) {
+                    me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
+                    if (c != null) c.topMoved(x, z, top, v.ventXZ(c.vent));
+                }
             }
-            int floor = reads.floorY(x, z, HostWorld.UNKNOWN), top = HostWorld.shifted(floor, fromY, dy);
-            // the surface model, the terrain and the groundwater are told through the reads' floor observer
-            reads.update(x, z, top, reads.water(x, z), reads.surfaceKind(x, z));
-            for (WorldVolcano v : volcanoOrder) {
-                me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
-                if (c != null) c.topMoved(x, z, top, v.ventXZ(c.vent));
+
+            /** The floor under a crack is read again: what it holds now (air, water flowed in, a refused block) is the host's to say. */
+            @Override
+            public void cracked(int x, int z, int topY, boolean opened) {
+                reads.invalidate(x, z);
+                reads.request(x, z, topY);
             }
         });
     }

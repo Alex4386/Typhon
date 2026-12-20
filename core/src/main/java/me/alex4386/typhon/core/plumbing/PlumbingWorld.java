@@ -168,6 +168,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             return domain == null ? 0 : domain.scale.horizontalMetresPerBlock();
         });
         this.stress = new me.alex4386.typhon.core.stress.StressCells(store);
+        // a crack goes down to the topmost failed open cell under it (products P20e)
+        this.written.failures = DeformationWriter.failures(stress, (x, z) -> {
+            ScaleDomain domain = cells.domainAt(x, z);
+            return domain == null ? 0 : 1 << domain.grid.shift;
+        });
         // the stress field follows the load on the ground and the water in the pores, when they change
         if (surface != null) {
             surface.listen(new SurfaceModel.Listener() {
@@ -296,13 +301,13 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /**
      * The ground at a column as a load on the crust: {@link #surfaceM} less what the deformation has
      * written there. A column the ground raised carries no more rock than before: the rise is the
-     * crust's own response, not added mass (products P20c). The offset is the one of the column the
-     * surface model's cell was observed at.
+     * crust's own response, not added mass (products P20c); nor does a crack take any away (P20e). The
+     * offset is the one of the column the surface model's cell was observed at.
      */
     double loadSurfaceM(ScaleDomain domain, int x, int z) {
         if (!surface.observed(x, z)) return Double.NaN;
         int c = SurfaceModel.CELL, rx = (x & -c) | c >> 1, rz = (z & -c) | c >> 1;
-        return domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1 - written.writtenUp(rx, rz));
+        return domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1 - written.writtenUp(rx, rz) + written.crackDepth(rx, rz));
     }
 
     private double surfaceOr(ScaleDomain domain, int x, int z, double fallbackM) {

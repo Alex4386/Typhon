@@ -7653,6 +7653,12 @@ Built so far:
   each block's vanilla state and its block entity's contents, top-down when rising and bottom-up when
   sinking. The marks of placed blocks move with their blocks, and entities standing in the column
   move with it, without fall damage. A move from a thread that does not own the chunk is refused.
+- P20e, cracks and ridges: the sideways part is booked as written, never shifted. Where neighbouring
+  columns move apart by a block or more, a crack as wide as the gap opens at their boundary: air
+  from the ground down to the topmost failed open stress cell under it, else one block. Where they
+  move together, the columns at the boundary rise by the blocks closed. A crack that closes is
+  filled again. Strain damage to built blocks is not in: Boscardin and Cording (1989) has not come
+  (owner decision 4), so it moves to a later step.
 
 #### As built, P20a
 
@@ -7734,6 +7740,47 @@ Built so far:
   its items, nothing is spilled, the pig moves with its block and takes no damage). Fabric and Paper
   compile; the game tests and the tick guard run on the integration build.
 - Thresholds row: which entities go with a column.
+
+#### As built, P20e
+
+- The scan books the whole blocks of the sideways part as written at once; `owed` now answers 0
+  east and north. A crack pass per quad then works out, from the offsets in a 32-block window,
+  which columns a crack runs through and the rise each takes from closure. It runs once the scans
+  that change the offsets are done, and the quads round a changed one are marked for it.
+- A gap of w blocks covers the w columns centred on the boundary, the odd one on the west or north
+  side, at most 16. A closure of c blocks adds ⌈c/2⌉ blocks of rise to the west or north column and
+  the rest to the other. The ridge is added to what the column wants up, so the vertical moves of
+  P20c write it, and the load leaves it out as any written rise.
+- A smooth field cracks too: where the whole blocks of a column's offset step by one, the gap or the
+  closure is a block. Over a dike the ground pulls apart and cracks; its flanks close and rise.
+- Cracks are written in the `MOVE` class, a block each: air in natural ground only
+  (`MODE_NATURAL`), so builds, deposits and magma bodies are not cut. A column with deposits on it
+  waits to open. A closing crack is filled where its air still is (`MODE_FILL`) with the ground the
+  reads see at its bottom (soil, sand, gravel, clay, sediment or rock), else rock.
+- The crack's depth is set when it opens; a failure that comes later does not deepen it. The depth
+  is at most 127 blocks. A column's crack and its vertical move do not go out together: one waits
+  for the other's receipt. A move carries the crack's top with it.
+- A crack's blocks are booked when queued; one refused at the flush (not natural ground any more,
+  not air, not loaded) stays as it is.
+- After a crack's last block the reads drop the column and read it again. The load on the crust
+  adds the crack's depth back at the column the surface model observes.
+- Layer `deform.written` is version 2: owed east and north are gone; ridge, crack, crack depth and
+  crack top per column and the crack-pass bits per region are new.
+- Not done: strain damage to `BUILT` blocks (owner decision 4; Boscardin and Cording 1989 is still in
+  `REQUESTS.md`). The Fabric game test uses a mob in place of a player.
+- Tests: `DeformationWriterTest` (a 2.5-block opening across a line cracks the two columns at it and
+  leaves half a block; a uniform 3-block shift books the shift and writes nothing inside; dikes and
+  a sill: the blocks added as ridge equal the blocks closed, and the ridge is owed as rise; a crack
+  goes down to an open failed cell 12 blocks under it and not to a closed one above it, one block
+  where nothing failed, and fills again when the sides come back; a crack waits while its column is
+  not ready or carries deposits). The earlier `DeformationWriterTest` cases, `ColumnMoveTest`,
+  `DeformationTest`, `BlockWriterTest`, `DepositLedgerTest`, `PaletteCellsTest`, the stress tests,
+  `WorldRuntimeTest` and `SubsurfaceRuntimeTest` pass. `DeformationGameTest` (Fabric): a pig over
+  a crack written through the `MOVE` class falls in, and a player's wall in the crack's way is not
+  cut; it runs on the integration build.
+- Thresholds rows: the sideways part booked, the crack's width and place, its depth, the closure's
+  rise, where cracks open and how they close, refused crack blocks, the crack pass's cost, the load
+  without the crack.
 
 #### Owner decisions (owner: pending review)
 
