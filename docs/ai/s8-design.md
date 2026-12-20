@@ -278,7 +278,8 @@ Findings for later steps:
 - **Slip is displacement.** Each failure adds the surface displacement of its slip to
   `Deformation` by the Okada (1985) point shear source. A new `Deformation.shear(...)`.
   Writing scarps to blocks is the deformation block-writing rule, which is the products stage.
-  S8 keeps the vector; it does not write blocks.
+  S8 keeps the vector; it does not write blocks. Done in products P20b–P20e: failed patches that
+  break the surface step the block columns at their trace.
 - **Tests:**
   - the cascade conserves moment (released = stress drop × volume);
   - identical runs give identical catalogues;

@@ -48,4 +48,10 @@ public final class FieldSample {
     public FeatureKind feature;
     /** Accumulated ground displacement of the column (m): east, north, up. */
     public double eastM, northM, upM;
+    /** Whole blocks the deformation wrote at the column (up, east, north) and the blocks up it owes, as of its last scan. */
+    public int writtenUp, writtenEast, writtenNorth, owedUp;
+    /** The step booked at the column by a failed patch whose trace runs by it (m): up, and its size sideways. */
+    public double stepUpM, stepSideM;
+    /** Depth of the crack written at the column (blocks, 0 for none) and the blocks of rise it takes from closure at its boundaries. */
+    public int crackDepth, ridge;
 }

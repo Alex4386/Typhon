@@ -530,6 +530,7 @@ public final class Inspector {
                         fields.ppm(GasSpecies.H2S, x, y, z));
                 case LAVA -> fields.lavaThicknessM(x, z);
                 case MAGMA -> fields.magmaFraction(x, y, z);
+                case GROUND -> fields.groundUpM(x, z);
                 case WIND -> {
                     double height = heightM(x, y, z);
                     if (!(height == height)) yield Double.NaN;
@@ -645,6 +646,9 @@ public final class Inspector {
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0
                     ? new Bar(f("Airborne ash %.3g ug/m3", s.airborneAshKgPerM3 * 1e9), layer.fraction(s.airborneAshKgPerM3 * 1e9), InspectView.WHITE)
                     : new Bar("No ash in the air", 0, InspectView.WHITE);
+            case GROUND -> new Bar(s.f.writtenUp != 0 || s.f.owedUp != 0
+                    ? f("Ground %+.2f m up: %+d blocks written, %+d owed", s.f.upM, s.f.writtenUp, s.f.owedUp)
+                    : f("Ground %+.2f m up", s.f.upM), layer.fraction(s.f.upM), InspectView.GREEN);
         };
     }
 
@@ -695,6 +699,7 @@ public final class Inspector {
             case WIND -> "Wind";
             case ASH -> "Ash";
             case AIRBORNE_ASH -> "Airborne ash";
+            case GROUND -> "Ground";
         };
     }
 
@@ -722,8 +727,6 @@ public final class Inspector {
                     ? f("Magma %.1f wt%% SiO2, %.0f C, %.0f %% crystals (%s)", s.f.silicaWt, s.f.temperatureC, s.f.crystalFraction * 100, drawn(s))
                     : f("No magma here (rock %.0f C)", s.f.temperatureC))
                     + (s.reservoirId > 0 ? " | reservoir #" + s.reservoirId : "")
-                    + (Math.abs(s.f.upM) + Math.abs(s.f.eastM) + Math.abs(s.f.northM) >= 0.005
-                    ? f(" | ground moved %+.2f m up, %+.2f m east, %+.2f m north", s.f.upM, s.f.eastM, s.f.northM) : "")
                     + forecastText(s);
             case STRESS -> s.stressRatio == s.stressRatio
                     ? f("Stress %.2f of strength | plane strike %.0f, dip %.0f deg%s", s.stressRatio, Math.toDegrees(s.stressStrikeRad),
@@ -740,6 +743,7 @@ public final class Inspector {
                     s.ashFluorideKgPerM2 * 1e6, s.roofLoadPa == s.roofLoadPa ? f(" | roof %.2f kPa", s.roofLoadPa / 1000) : "")
                     : s.roofLoadPa == s.roofLoadPa ? f("No fresh ash | roof %.2f kPa", s.roofLoadPa / 1000) : "No ash here";
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0 ? f("Airborne ash %.3g ug/m3 near the ground", s.airborneAshKgPerM3 * 1e9) : "No ash in the air";
+            case GROUND -> ground(s);
         };
     }
 
@@ -787,6 +791,20 @@ public final class Inspector {
         return so2 >= co2 && so2 >= h2s ? "SO2" : h2s >= co2 ? "H2S" : "CO2";
     }
 
+    /** The ground layer's line: the field, the blocks written and owed, and a trace step, crack or ridge at the column. */
+    private static String ground(InspectSample s) {
+        StringBuilder b = new StringBuilder(Math.abs(s.f.upM) + Math.abs(s.f.eastM) + Math.abs(s.f.northM) >= 0.005
+                ? f("Ground moved %+.2f m up, %+.2f m east, %+.2f m north", s.f.upM, s.f.eastM, s.f.northM) : "Ground has not moved here");
+        if (s.f.writtenUp != 0 || s.f.writtenEast != 0 || s.f.writtenNorth != 0)
+            b.append(f(" | written %+d up, %+d east, %+d north blocks", s.f.writtenUp, s.f.writtenEast, s.f.writtenNorth));
+        if (s.f.owedUp != 0) b.append(f(" | %+d blocks up owed", s.f.owedUp));
+        if (Math.abs(s.f.stepUpM) >= 0.005 || s.f.stepSideM >= 0.005)
+            b.append(f(" | trace step %+.2f m up, %.2f m sideways", s.f.stepUpM, s.f.stepSideM));
+        if (s.f.crackDepth > 0) b.append(f(" | crack %d blocks deep", s.f.crackDepth));
+        if (s.f.ridge != 0) b.append(f(" | ridge %+d blocks", s.f.ridge));
+        return b.toString();
+    }
+
     private static double worstPpm(InspectSample s) {
         return switch (worstSpecies(s)) {
             case "SO2" -> s.f.so2Ppm;
@@ -808,6 +826,7 @@ public final class Inspector {
             case WIND -> f("wind %.1f m/s", v);
             case ASH -> "ash " + length(v);
             case AIRBORNE_ASH -> f("airborne ash %.3g ug/m3", v);
+            case GROUND -> f("ground %+.2f m up", v);
         };
     }
 

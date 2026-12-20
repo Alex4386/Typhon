@@ -633,7 +633,7 @@ public final class WorldRuntime implements AutoCloseable {
                 || express.draws(Keys.columnX(column) >> Keys.SECTION_SHIFT, Keys.columnZ(column) >> Keys.SECTION_SHIFT));
         this.fields = new Fields(heat, water, gas, surface, lava, this::domainAt);
         this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service, writes);
-        fields.magma(plumbing.cells, plumbing.deformation);
+        fields.magma(plumbing.cells, plumbing.deformation, plumbing.written);
         fields.features(geo);
         this.feed = new me.alex4386.typhon.core.visual.VisualFeed(this);
         this.displays = new me.alex4386.typhon.core.display.Displays(settings);

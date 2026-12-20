@@ -7659,6 +7659,9 @@ Built so far:
   move together, the columns at the boundary rise by the blocks closed. A crack that closes is
   filled again. Strain damage to built blocks is not in: Boscardin and Cording (1989) has not come
   (owner decision 4), so it moves to a later step.
+- P20f, inspect and notes: a `ground` inspect layer shows the field, the whole blocks written and
+  owed at the column, and its trace step, crack and ridge. The thresholds table and the S8 leftovers
+  are brought up to date.
 
 #### As built, P20a
 
@@ -7781,6 +7784,27 @@ Built so far:
 - Thresholds rows: the sideways part booked, the crack's width and place, its depth, the closure's
   rise, where cracks open and how they close, refused crack blocks, the crack pass's cost, the load
   without the crack.
+
+#### As built, P20f
+
+- The plan names a deformation layer; there was none. The ground's movement was a part of the
+  `magma` line. It is now its own layer, `ground`, after `stress`, so the cycle still wraps from
+  `overview` to `airborne_ash`. The `magma` line no longer shows it.
+- `Fields.sample` reads from `DeformationWriter`: the blocks written up, east and north, the blocks
+  owed up, the trace step (up, and its size sideways), the crack's depth and the ridge. They travel
+  to a client with the mod in eight new slots at the end of the wire.
+- The layer's value, for pins and the overlay, is the field's uplift in metres. The bar and overlay
+  use the log of its size, 1 cm to 10 m (thresholds table).
+- Not done: the one line in `DOCS.md` on ground moving with a volcano. The plan leaves it to the
+  owner, and `DOCS.md` is a list of links; the layer is in `.github/docs/inspect.md`.
+- Thresholds rows: the blocks a column cannot move (missing since P20d), the ground layer's ramp.
+  The other rows the plan lists (the `MOVE` share, the surface-patch distance, the insertion point,
+  the columns that wait, the crack depth, the whole-block rule) were written in P20a–P20e.
+- Tests: `FieldsTest` (new: after a dike, the sample's written, owed, step, crack and ridge values
+  are the writer's at the owing columns and on a grid; a paid debt reads as written and none owed;
+  the `ground` line shows it and a client rebuilds the same line). `InspectorTest`,
+  `AtmosphereTest`, `CommandTreeTest`, `FieldViewTest` and `DeformationWriterTest` pass. The full
+  `:core:test`, both game-test runs and the tick guard run on the integration build.
 
 #### Owner decisions (owner: pending review)
 
@@ -8587,8 +8611,8 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
   P8.
 - **Aged eruptions are dry and build nothing** (`subsurface-design.md` open points, S8 step 6):
   done in P8.
-- **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: P20. The 4× defect is
-  fixed in P20a; scarps to blocks waits for P20b–P20c.
+- **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: done in P20. The 4× defect
+  is fixed in P20a; scarps are booked in P20b and written by the column moves of P20c–P20e.
 - **Per-column alteration weakness** for flank collapse (S8 step 5): P22.
 - **Steam-blast ejecta** instead of the direct apron write (S8 step 5): P5.
 - **Caldera-floor vents** (S8 step 8): P21.

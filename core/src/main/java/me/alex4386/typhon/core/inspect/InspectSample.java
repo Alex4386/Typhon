@@ -67,7 +67,8 @@ public final class InspectSample {
             SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, WIND = 39, WIND_FROM = 40,
             JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, ASH = 49,
             ASH_LOAD = 50, ASH_WET = 51, ASH_FLUORIDE = 52, ROOF_LOAD = 53, AIRBORNE_ASH = 54, FORECAST_PDC_LOW = 55,
-            FORECAST_PDC_HIGH = 56, SLOTS = 57;
+            FORECAST_PDC_HIGH = 56, WRITTEN_UP = 57, WRITTEN_EAST = 58, WRITTEN_NORTH = 59, OWED_UP = 60, STEP_UP = 61, STEP_SIDE = 62,
+            CRACK_DEPTH = 63, RIDGE = 64, SLOTS = 65;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -76,7 +77,8 @@ public final class InspectSample {
             "feature", "eastM", "northM", "upM", "probeM", "magmaFlags", "stressRatio", "stressStrikeRad", "stressDipRad", "stressSlipM", "stressOpeningM",
             "stressDamage", "forecast", "forecastLowS", "forecastHighS", "windMPerS", "windFromRad", "jetMPerS", "tropopauseM", "heightM", "airC",
             "airPa", "humidity", "rainMPerS", "thunder", "ashM", "ashLoadPa", "ashWetShare", "ashFluorideKgPerM2", "roofLoadPa", "airborneAshKgPerM3",
-            "forecastPdcLowM", "forecastPdcHighM"};
+            "forecastPdcLowM", "forecastPdcHighM", "writtenUp", "writtenEast", "writtenNorth", "owedUp", "stepUpM", "stepSideM", "crackDepth",
+            "ridge"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -138,6 +140,14 @@ public final class InspectSample {
         v[AIRBORNE_ASH] = (float) airborneAshKgPerM3;
         v[FORECAST_PDC_LOW] = (float) forecastPdcLowM;
         v[FORECAST_PDC_HIGH] = (float) forecastPdcHighM;
+        v[WRITTEN_UP] = f.writtenUp;
+        v[WRITTEN_EAST] = f.writtenEast;
+        v[WRITTEN_NORTH] = f.writtenNorth;
+        v[OWED_UP] = f.owedUp;
+        v[STEP_UP] = (float) f.stepUpM;
+        v[STEP_SIDE] = (float) f.stepSideM;
+        v[CRACK_DEPTH] = f.crackDepth;
+        v[RIDGE] = f.ridge;
         return v;
     }
 
@@ -209,6 +219,14 @@ public final class InspectSample {
         airborneAshKgPerM3 = at(v, AIRBORNE_ASH);
         forecastPdcLowM = at(v, FORECAST_PDC_LOW);
         forecastPdcHighM = at(v, FORECAST_PDC_HIGH);
+        f.writtenUp = whole(v, WRITTEN_UP);
+        f.writtenEast = whole(v, WRITTEN_EAST);
+        f.writtenNorth = whole(v, WRITTEN_NORTH);
+        f.owedUp = whole(v, OWED_UP);
+        f.stepUpM = at(v, STEP_UP);
+        f.stepSideM = at(v, STEP_SIDE);
+        f.crackDepth = whole(v, CRACK_DEPTH);
+        f.ridge = whole(v, RIDGE);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;
@@ -217,5 +235,11 @@ public final class InspectSample {
 
     private static double at(float[] v, int slot) {
         return slot < v.length ? v[slot] : Double.NaN;
+    }
+
+    /** A slot that holds a whole number; 0 where it is missing. */
+    private static int whole(float[] v, int slot) {
+        double value = at(v, slot);
+        return value == value ? (int) value : 0;
     }
 }

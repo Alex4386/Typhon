@@ -23,8 +23,10 @@ public final class Fields {
     private final GasField gas;
     private me.alex4386.typhon.core.plumbing.MagmaCells magma;
     private me.alex4386.typhon.core.plumbing.Deformation deformation;
+    private me.alex4386.typhon.core.plumbing.DeformationWriter written;
     private me.alex4386.typhon.core.geo.Geothermal geo;
     private final double[] vector = new double[3];
+    private final int[] blocks = new int[3];
 
     public Fields(HeatField heat, Groundwater water, GasField gas, SurfaceModel surface, LavaWorld lava, HeatField.DomainAt domainAt) {
         this.heat = heat;
@@ -35,10 +37,20 @@ public final class Fields {
         this.domainAt = domainAt;
     }
 
-    /** The plumbing's magma cells and ground displacement, read by {@link #sample}; set once by the runtime. */
-    public void magma(me.alex4386.typhon.core.plumbing.MagmaCells magma, me.alex4386.typhon.core.plumbing.Deformation deformation) {
+    /**
+     * The plumbing's magma cells, ground displacement and what of it is written to blocks, read by
+     * {@link #sample}; set once by the runtime.
+     */
+    public void magma(me.alex4386.typhon.core.plumbing.MagmaCells magma, me.alex4386.typhon.core.plumbing.Deformation deformation,
+            me.alex4386.typhon.core.plumbing.DeformationWriter written) {
         this.magma = magma;
         this.deformation = deformation;
+        this.written = written;
+    }
+
+    /** Ground displacement of a column up (m); 0 without the plumbing. */
+    public double groundUpM(int x, int z) {
+        return deformation == null ? 0 : deformation.upM(x, z);
     }
 
     /** The geothermal features, read by {@link #sample}; set once by the runtime. */
@@ -202,6 +214,22 @@ public final class Fields {
             out.upM = vector[2];
         } else {
             out.eastM = out.northM = out.upM = 0;
+        }
+        if (written != null) {
+            written.written(x, z, blocks);
+            out.writtenUp = blocks[0];
+            out.writtenEast = blocks[1];
+            out.writtenNorth = blocks[2];
+            written.owed(x, z, blocks);
+            out.owedUp = blocks[0];
+            written.step(x, z, vector);
+            out.stepUpM = vector[2];
+            out.stepSideM = Math.hypot(vector[0], vector[1]);
+            out.crackDepth = written.crackDepth(x, z);
+            out.ridge = written.ridge(x, z);
+        } else {
+            out.writtenUp = out.writtenEast = out.writtenNorth = out.owedUp = out.crackDepth = out.ridge = 0;
+            out.stepUpM = out.stepSideM = 0;
         }
     }
 }

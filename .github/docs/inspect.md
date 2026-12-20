@@ -28,8 +28,9 @@ The tool never breaks a block. Every action has a command too (see below).
 | `water` | depth of the water table, saturation, boiling point | saturation |
 | `gas` | CO2, SO2, H2S, sulfur in the ground | worst gas against its damage limit |
 | `lava` | thickness, temperature, crust | lava temperature |
-| `magma` | silica, temperature, crystals, reservoir, ground movement, forecast | crystals against the lock-up fraction |
+| `magma` | silica, temperature, crystals, reservoir, forecast | crystals against the lock-up fraction |
 | `stress` | load on the rock against its strength, the plane it breaks on, slip and damage | load against strength |
+| `ground` | how far the ground moved, the whole blocks it moved the column by and still owes, and a step, crack or ridge there | how far it moved up |
 | `wind` | wind at the block's height and where it comes from, the wind at the tropopause, air temperature, pressure, humidity, rain and thunder | wind speed |
 | `ash` | fallen ash and lapilli: thickness, dry load, how much fell wet, soluble fluoride, and the load on a roof there | the roof's load, or the thickness |
 | `airborne_ash` | ash in the air near the ground | its concentration |
