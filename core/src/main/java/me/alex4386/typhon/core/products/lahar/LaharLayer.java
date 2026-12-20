@@ -111,6 +111,15 @@ public final class LaharLayer {
         public static FlowClass of(double cv) {
             return cv < STREAMFLOW_MAX_CV ? STREAMFLOW : cv < HYPERCONCENTRATED_MAX_CV ? HYPERCONCENTRATED : DEBRIS_FLOW;
         }
+
+        /** The class in words, for messages and the inspect tool. */
+        public static String label(FlowClass c) {
+            return switch (c) {
+                case STREAMFLOW -> "streamflow";
+                case HYPERCONCENTRATED -> "hyperconcentrated flow";
+                case DEBRIS_FLOW -> "debris flow";
+            };
+        }
     }
 
     /**
@@ -294,7 +303,10 @@ public final class LaharLayer {
      * <li>deposit: solids at {@link #PACKING} (m), the concentration of the mixture that came to rest there (NaN where
      *     none), water ponded on top (m);</li>
      * <li>loose ground taken up (m of bed);</li>
-     * <li>on a water cell, the mixture that entered it (m).</li>
+     * <li>on a water cell, the mixture that entered it (m);</li>
+     * <li>the last time the flow was at least {@link #INUNDATED_M} thick (s, NaN where never), and at the peak dynamic
+     *     pressure the flow's velocity (m/s, east and south) and its concentration C_v (products plan P26f: what the
+     *     hosts show and what pushes an entity).</li>
      * </ul>
      *
      * @param endS     when the solver stopped (s)
@@ -303,7 +315,7 @@ public final class LaharLayer {
      */
     public record Result(float[] peakDepthM, float[] peakSpeed, float[] peakPressurePa, float[] arrivalS, float[] depositM,
                          float[] depositCv, float[] pondedM, float[] erodedM, float[] intoWaterM, Event event, Books books, double endS,
-                         long substeps, long cellSteps) {}
+                         long substeps, long cellSteps, float[] lastS, float[] peakX, float[] peakZ, float[] peakCv) {}
 
     /** Solves one event until nothing moves and nothing enters, or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
@@ -320,7 +332,9 @@ public final class LaharLayer {
         double[] bed = new double[n], eroded = new double[n], into = new double[n];
         boolean[] rest = new boolean[n];
         float[] peakH = new float[n], peakU = new float[n], peakP = new float[n], arrival = new float[n];
+        float[] lastAt = new float[n], peakX = new float[n], peakZ = new float[n], cellCv = new float[n];
         Arrays.fill(arrival, Float.NaN);
+        Arrays.fill(lastAt, Float.NaN);
         if (in.bedM != null) for (int c = 0; c < n; c++) bed[c] = Math.max(0, in.bedM[c]);
 
         final Box held = new Box(nx, nz), box = new Box(nx, nz), sources = new Box(nx, nz), runoffBox = new Box(nx, nz);
@@ -574,11 +588,17 @@ public final class LaharLayer {
                     hTop = Math.max(hTop, hc);
                     if (hc >= INUNDATED_M) {
                         if (Float.isNaN(arrival[c])) arrival[c] = (float) t;
+                        lastAt[c] = (float) t;
                         double cv = Math.clamp(s[c] / hc, 0, PACKING), u = Math.hypot(qx[c], qz[c]) / hc;
                         double p = 0.5 * mixtureDensity(cv, rhoS) * u * u;
                         if (hc > peakH[c]) peakH[c] = (float) hc;
                         if (u > peakU[c]) peakU[c] = (float) u;
-                        if (p > peakP[c]) peakP[c] = (float) p;
+                        if (p > peakP[c]) {
+                            peakP[c] = (float) p;
+                            peakX[c] = (float) (qx[c] / hc);
+                            peakZ[c] = (float) (qz[c] / hc);
+                            cellCv[c] = (float) cv;
+                        }
                     }
                     if (hc != 0 || qx[c] != 0 || qz[c] != 0) held.include(c % nx, k);
                 }
@@ -657,7 +677,8 @@ public final class LaharLayer {
         Event event = new Event(waterIn + solidsIn + erodedM3, peakOut, wet * area, runout, drop, peakCv, FlowClass.of(peakCv));
         Books books = new Books(waterIn, solidsIn, erodedM3, deposited, pore, pondedM3, waterInto, solidsInto, waterLeft, solidsLeft,
                 waterFlowing, solidsFlowing, infiltrated);
-        return new Result(peakH, peakU, peakP, arrival, depM, depCv, ponded, erodedF, intoF, event, books, t, steps, cellSteps);
+        return new Result(peakH, peakU, peakP, arrival, depM, depCv, ponded, erodedF, intoF, event, books, t, steps, cellSteps, lastAt, peakX, peakZ,
+                cellCv);
     }
 
     /** A box of cells, as {@code DenseLayer}'s: a step works only on the cells held and one around them. */

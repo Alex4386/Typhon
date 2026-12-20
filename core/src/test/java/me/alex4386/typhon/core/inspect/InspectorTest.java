@@ -246,6 +246,39 @@ class InspectorTest {
         }
     }
 
+    /** Products P26f: the lahar layer is the last passage published over the column; the ice layer counts the snow and ice under it. */
+    @Test
+    void theLaharLayerShowsThePassageAndTheIceLayerTheIceUnderTheBlock() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            int ix = 40, iz = -40, top = rig.world.surfaceY(ix, iz);
+            rig.world.fill(ix, iz, top + 1, top + 20, me.alex4386.typhon.core.platform.BlockKind.ICE);
+            rig.tick(2);
+            double now = rig.runtime.clockS();
+            InspectSample none = rig.runtime.inspect.sample(36, 100, 36);
+            assertTrue(Double.isNaN(none.laharDepthM));
+            assertEquals("No lahar has passed here", Inspector.line(InspectLayer.LAHAR, none));
+            rig.runtime.view().mudflow(36, 36, new me.alex4386.typhon.core.field.FieldView.Mudflow(now - 10, now + 600, 2.5f, 6, 6, 0, 1800, 0.45f));
+            rig.runtime.view().publish();
+            InspectSample s = rig.runtime.inspect.sample(37, 100, 38);
+            assertEquals(2.5, s.laharDepthM, 1e-6);
+            assertEquals(1, s.laharFlowing);
+            assertEquals(2.5, InspectLayer.LAHAR.value(s), 1e-6);
+            String line = Inspector.line(InspectLayer.LAHAR, s);
+            assertTrue(line.startsWith("Lahar flowing: 2.50 m deep at 6.0 m/s, 45 % sediment"), line);
+            InspectSample back = new InspectSample().slots(s.slots(), 37, 100, 38, -1, 0, s.volcano, s.reservoirId);
+            assertEquals(line, Inspector.line(InspectLayer.LAHAR, back), "a client with the mod shows the same line");
+            // the ice: asked for at the first look, counted once the column is read
+            rig.runtime.inspect.sample(ix, top + 21, iz);
+            rig.tick(4);
+            InspectSample ice = rig.runtime.inspect.sample(ix, top + 21, iz);
+            double mpb = rig.runtime.domainAt(ix, iz).scale.metresPerBlock();
+            assertEquals(20 * mpb, ice.iceM, 1e-9, Inspector.line(InspectLayer.ICE, ice));
+            assertTrue(ice.iceHeadM == ice.iceHeadM, "Shreve's head at the bed");
+            assertTrue(Inspector.line(InspectLayer.ICE, ice).startsWith("Ice "), Inspector.line(InspectLayer.ICE, ice));
+            assertTrue(Double.isNaN(ice.vaultWaterM3), "no vault near");
+        }
+    }
+
     /** Products P27b: the overview line says the punishing layer is on, with its odds and the bombs' reach, only where it is on and disclosed. */
     @Test
     void theOverviewDisclosesThePunishingLayerWhereItIsOn() throws IOException {

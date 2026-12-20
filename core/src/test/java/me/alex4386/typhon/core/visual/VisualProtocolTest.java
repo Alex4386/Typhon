@@ -169,8 +169,42 @@ class VisualProtocolTest {
     }
 
     @Test
-    void densityCurrentsSurviveTheWireAtVersion11() throws IOException {
-        assertEquals(11, VisualProtocol.VERSION);
+    void theLaharAndIceLayersAndTheirSlotsSurviveTheWireAtVersion12() throws IOException {
+        assertEquals(12, VisualProtocol.VERSION);
+        me.alex4386.typhon.core.inspect.InspectSample sent = new me.alex4386.typhon.core.inspect.InspectSample();
+        sent.laharDepthM = 2.25;
+        sent.laharSpeed = 6.5;
+        sent.laharCv = 0.45;
+        sent.laharFlowing = 1;
+        sent.iceM = 410;
+        sent.iceHeadM = 1712.5;
+        sent.vaultWaterM3 = 3.5e7;
+        sent.sealPa = 1.25e5;
+        sent.floodM3PerS = 4200;
+        for (me.alex4386.typhon.core.inspect.InspectLayer layer : List.of(me.alex4386.typhon.core.inspect.InspectLayer.LAHAR,
+                me.alex4386.typhon.core.inspect.InspectLayer.ICE)) {
+            InspectState state = new InspectState(layer.ordinal(), true, false, 10, 64, -20, 3, 0, sent.slots(), "Katla", 0, List.of());
+            InspectState back = (InspectState) VisualProtocol.decode(VisualProtocol.encode(state));
+            assertEquals(layer, me.alex4386.typhon.core.inspect.InspectLayer.of(back.layer()));
+            me.alex4386.typhon.core.inspect.InspectSample got = new me.alex4386.typhon.core.inspect.InspectSample().slots(back.values(), back.x(),
+                    back.y(), back.z(), back.kind(), back.probeDepth(), back.volcano(), back.reservoirId());
+            assertEquals(me.alex4386.typhon.core.inspect.InspectSample.SLOTS, back.values().length);
+            assertEquals(2.25, got.laharDepthM, 1e-6);
+            assertEquals(6.5, got.laharSpeed, 1e-6);
+            assertEquals(0.45, got.laharCv, 1e-6);
+            assertEquals(1, got.laharFlowing);
+            assertEquals(410, got.iceM, 1e-6);
+            assertEquals(1712.5, got.iceHeadM, 1e-3);
+            assertEquals(3.5e7, got.vaultWaterM3, 1);
+            assertEquals(1.25e5, got.sealPa, 1e-2);
+            assertEquals(4200, got.floodM3PerS, 1e-3);
+            assertEquals(layer.value(sent), layer.value(got), 1e-3);
+        }
+        assertEquals(me.alex4386.typhon.core.inspect.InspectSample.SLOTS, me.alex4386.typhon.core.inspect.InspectSample.SLOT_NAMES.length);
+    }
+
+    @Test
+    void densityCurrentsSurviveTheWire() throws IOException {
         PdcState pdc = pdc();
         byte[] bytes = VisualProtocol.encode(pdc);
         assertEquals(VisualProtocol.PDC, bytes[0]);

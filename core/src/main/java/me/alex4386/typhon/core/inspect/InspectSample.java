@@ -54,6 +54,17 @@ public final class InspectSample {
      */
     public double calderaDropM = Double.NaN, calderaFloorM = Double.NaN;
     public int calderaLinked, calderaSectors;
+    /**
+     * The last lahar over the column (products P26f): its peak thickness (m) and speed (m/s), its sediment concentration by
+     * volume at its peak pressure, and 1 while it passes, 0 once it has passed. NaN where none passed.
+     */
+    public double laharDepthM = Double.NaN, laharSpeed = Double.NaN, laharCv = Double.NaN, laharFlowing = Double.NaN;
+    /**
+     * The snow and ice of the column (products P26f): its thickness from the floor down (m), Shreve's head at its bed (m
+     * above the datum: the bed plus the snow and ice as a depth of water); of the vault nearest it, its water (m³), the
+     * effective pressure at its seal (Pa) and its flood's discharge (m³/s). NaN where not known or no vault is near.
+     */
+    public double iceM = Double.NaN, iceHeadM = Double.NaN, vaultWaterM3 = Double.NaN, sealPa = Double.NaN, floodM3PerS = Double.NaN;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
@@ -104,7 +115,9 @@ public final class InspectSample {
             PLANT_TREE = 70, PLANT_AGE = 71, PLANT_SOURCE = 72, PLANT_TREELINE = 73, PLANT_HOLD = 74, PUNISHING_ODDS = 75, BOMB_REACH = 76,
             PILE_HEIGHT = 77, PILE_RADIUS = 78, PILE_VOLUME = 79, TUBE_VOID = 80, TUBE_ROOF = 81,
             CALDERA_DROP = 82, CALDERA_FLOOR = 83, CALDERA_LINKED = 84, CALDERA_SECTORS = 85,
-            SLOTS = 86;
+            LAHAR_DEPTH = 86, LAHAR_SPEED = 87, LAHAR_CV = 88, LAHAR_FLOWING = 89, ICE_M = 90, ICE_HEAD = 91, VAULT_WATER = 92, SEAL_PA = 93,
+            FLOOD = 94,
+            SLOTS = 95;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -117,7 +130,8 @@ public final class InspectSample {
             "ridge", "plantShown", "plantComputed", "plantCryptogam", "plantHerb", "plantShrub", "plantTree", "plantAgeYears", "plantSourceM",
             "plantTreelineK", "plantHold", "punishingOdds", "bombReachM",
             "pileHeightM", "pileRadiusM", "pileVolumeM3", "tubeVoidM", "tubeRoofM",
-            "calderaDropM", "calderaFloorM", "calderaLinked", "calderaSectors"};
+            "calderaDropM", "calderaFloorM", "calderaLinked", "calderaSectors",
+            "laharDepthM", "laharSpeed", "laharCv", "laharFlowing", "iceM", "iceHeadM", "vaultWaterM3", "sealPa", "floodM3PerS"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -208,6 +222,15 @@ public final class InspectSample {
         v[CALDERA_FLOOR] = (float) calderaFloorM;
         v[CALDERA_LINKED] = calderaLinked;
         v[CALDERA_SECTORS] = calderaSectors;
+        v[LAHAR_DEPTH] = (float) laharDepthM;
+        v[LAHAR_SPEED] = (float) laharSpeed;
+        v[LAHAR_CV] = (float) laharCv;
+        v[LAHAR_FLOWING] = (float) laharFlowing;
+        v[ICE_M] = (float) iceM;
+        v[ICE_HEAD] = (float) iceHeadM;
+        v[VAULT_WATER] = (float) vaultWaterM3;
+        v[SEAL_PA] = (float) sealPa;
+        v[FLOOD] = (float) floodM3PerS;
         return v;
     }
 
@@ -308,6 +331,15 @@ public final class InspectSample {
         calderaFloorM = at(v, CALDERA_FLOOR);
         calderaLinked = whole(v, CALDERA_LINKED);
         calderaSectors = whole(v, CALDERA_SECTORS);
+        laharDepthM = at(v, LAHAR_DEPTH);
+        laharSpeed = at(v, LAHAR_SPEED);
+        laharCv = at(v, LAHAR_CV);
+        laharFlowing = at(v, LAHAR_FLOWING);
+        iceM = at(v, ICE_M);
+        iceHeadM = at(v, ICE_HEAD);
+        vaultWaterM3 = at(v, VAULT_WATER);
+        sealPa = at(v, SEAL_PA);
+        floodM3PerS = at(v, FLOOD);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

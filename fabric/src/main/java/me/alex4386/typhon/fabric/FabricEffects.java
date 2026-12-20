@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.products.lahar.LaharHarm;
 import me.alex4386.typhon.core.products.pdc.PdcHarm;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
@@ -140,6 +141,8 @@ public final class FabricEffects {
             if (runtime == null) continue;
             Map<Entity, RadiantHarm.Dose> radiant = pruneRadiant(level, runtime, pass);
             Map<Entity, PdcHarm.Dose> pdc = prunePdc(level, runtime, pass);
+            Map<Entity, LaharHarm.Dose> lahar = LAHAR.computeIfAbsent(level, k -> new IdentityHashMap<>());
+            lahar.values().removeIf(d -> d.mark < pass - 2);
             if (level.players().isEmpty()) continue;
             FieldView view = runtime.view();
             boolean burn = runtime.settings.enabled(Settings.EFFECTS_BURN), gas = runtime.settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
@@ -161,6 +164,7 @@ public final class FabricEffects {
         if (entity.entityTags().contains(FabricRaftTops.TAG)) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(level, living, runtime, radiant);
         if (pdc != null && entity instanceof LivingEntity living) pdc(level, living, runtime, view, pdc);
+        if (entity instanceof LivingEntity living) lahar(level, living, runtime, view, LAHAR.get(level));
         int x = entity.getBlockX(), y = entity.getBlockY(), z = entity.getBlockZ();
         float groundC = view.groundC(x, z);
         int gasLevel = view.gasLevel(x, y, z);
@@ -210,6 +214,8 @@ public final class FabricEffects {
         if (doses != null) doses.remove(entity);
         Map<Entity, PdcHarm.Dose> pdc = PDC.get(from);
         if (pdc != null) pdc.remove(entity);
+        Map<Entity, LaharHarm.Dose> lahar = LAHAR.get(from);
+        if (lahar != null) lahar.remove(entity);
     }
 
     /**
@@ -319,6 +325,59 @@ public final class FabricEffects {
         }
     }
 
+    // ---- lahars (products P26f) ----
+
+    /** Doses of lahars by level and entity, kept while the mud reaches the entity. Always on: the flow's physics. */
+    private static final Map<ServerLevel, Map<Entity, LaharHarm.Dose>> LAHAR = new IdentityHashMap<>();
+
+    /**
+     * One look of a lahar at a living thing ({@link LaharHarm}), as the plugin's: the passage published at its column, its
+     * feet and body at the scale of {@code bombs.apparentHitArea}, and whether it stands on a slab or stair floor. The flow
+     * pushes it; under the mud it drowns.
+     */
+    private static void lahar(ServerLevel level, LivingEntity living, WorldRuntime runtime, FieldView view, Map<Entity, LaharHarm.Dose> doses) {
+        if (doses == null) return;
+        if (!living.isAlive() || living instanceof ServerPlayer p && (p.isCreative() || p.isSpectator())) {
+            doses.remove(living);
+            return;
+        }
+        int x = living.getBlockX(), z = living.getBlockZ();
+        FieldView.Mudflow m = view.mudflow(x, z);
+        double clock = runtime.clockS();
+        LaharHarm.Dose dose = doses.get(living);
+        if (dose == null) {
+            if (m == null || !m.passing(clock)) return;
+            dose = new LaharHarm.Dose();
+            doses.put(living, dose);
+        }
+        dose.mark = radiantPass;
+        ScaleDomain domain = runtime.domainAt(x, z);
+        double mpb = domain == null ? 1 : domain.scale.metresPerBlock();
+        double blockM = runtime.settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA) ? 1 : mpb;
+        double feet = Math.max(0, living.getY() - level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z)) * blockM;
+        LaharHarm.Result r = LaharHarm.expose(dose, clock, runtime.tickCount(), m,
+                new LaharHarm.Body(feet, living.getBbHeight() * blockM, raisedFloor(level.getBlockState(living.blockPosition()))));
+        if (!r.exposed()) {
+            doses.remove(living);
+            return;
+        }
+        if (r.harm() > 0) living.hurtServer(level, level.damageSources().drown(), (float) (living.getMaxHealth() * r.harm()));
+        if (r.pushX() != 0 || r.pushZ() != 0) {
+            double tick = me.alex4386.typhon.core.settings.Clock.seconds(runtime.settings, 1); // the push is on the world's clock
+            living.push(PdcHarm.blocksPerTick(r.pushX(), mpb, tick), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb, tick));
+            living.syncVelocity = true;
+        }
+    }
+
+    /** Whether a block a body stands in is a raised floor: a bottom slab or the lower half of a stair (punishing-hazards note). */
+    static boolean raisedFloor(BlockState s) {
+        if (s.getBlock() instanceof net.minecraft.world.level.block.SlabBlock)
+            return s.getValue(net.minecraft.world.level.block.SlabBlock.TYPE) == net.minecraft.world.level.block.state.properties.SlabType.BOTTOM;
+        if (s.getBlock() instanceof net.minecraft.world.level.block.StairBlock)
+            return s.getValue(net.minecraft.world.level.block.StairBlock.HALF) == net.minecraft.world.level.block.state.properties.Half.BOTTOM;
+        return false;
+    }
+
     /** Blocks the enclosure checks of one pass may fill together (chosen, flag: a bound on the server thread's work). */
     static final int ROOM_BUDGET_BLOCKS = 4 * ROOM_BLOCKS;
     /** Passes an entity's enclosure answer is kept before it is checked again (chosen, flag). */
@@ -417,6 +476,7 @@ public final class FabricEffects {
         DOSES.remove(player.getUUID());
         for (Map<Entity, RadiantHarm.Dose> doses : RADIANT.values()) doses.remove(player);
         for (Map<Entity, PdcHarm.Dose> doses : PDC.values()) doses.remove(player);
+        for (Map<Entity, LaharHarm.Dose> doses : LAHAR.values()) doses.remove(player);
     }
 
     /** The server stopped: a dose's clock is its world's, and the next world (single player) has its own. */
@@ -424,6 +484,7 @@ public final class FabricEffects {
         DOSES.clear();
         RADIANT.clear();
         PDC.clear();
+        LAHAR.clear();
     }
 
     /**

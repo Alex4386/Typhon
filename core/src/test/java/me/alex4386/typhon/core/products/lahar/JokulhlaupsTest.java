@@ -2,6 +2,7 @@ package me.alex4386.typhon.core.products.lahar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.job.StepBudget;
@@ -57,6 +58,8 @@ class JokulhlaupsTest {
         Jokulhlaups j = new Jokulhlaups(solvers, w);
         List<Lahars.Melt> melts = new ArrayList<>();
         j.lahars(melts::add);
+        List<Jokulhlaups.Flood> told = new ArrayList<>();
+        j.events(told::add);
         SubglacialVault v = new SubglacialVault(1e6);
         double melt = 50, step = 600, added = 0, capacity = Double.NaN;
         boolean flooded = false;
@@ -81,6 +84,16 @@ class JokulhlaupsTest {
         assertTrue(b.holds(), "the vent lies in a closed low");
         assertTrue(flooded && j.floods >= 1, "it flooded");
         assertTrue(j.sealed + j.emptied >= 1, "and ended");
+        // each flood's start is told once (products P26f), from the vent, with the lake as it floated, out at the margin
+        assertEquals(j.floods, told.size());
+        for (Jokulhlaups.Flood f : told) {
+            assertTrue(f.x() == 0 && f.z() == 0 && f.lakeM3() > 0, f.toString());
+            assertTrue(Math.abs(Math.hypot(f.marginX() + 2, f.marginZ() + 2) * SCALE.metresPerBlock() - 2400) < 120, f.toString());
+        }
+        Jokulhlaups.Seen seen = j.near(30, -20);
+        assertNotNull(seen, "the vault is seen from near it");
+        assertEquals(v.waterKg / 1000, seen.waterM3(), 1e-9);
+        assertNull(j.near(4000, 0), "and not from far off");
         double handed = 0;
         for (Lahars.Melt m : melts) handed += m.totalM3();
         System.out.printf("capacity %.3g m3; %d floods (%d sealed, %d emptied), %.3g m3 drained, %.3g handed in %d melts; peak %.0f m3/s%n",

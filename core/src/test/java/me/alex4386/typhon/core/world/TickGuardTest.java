@@ -621,6 +621,50 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("rain on fresh ash", (g, world, io) -> {
+            // products P26f: fresh fine ash over the site, as a Plinian fall leaves it, then an hour's thunderstorm: the runoff
+            // gathers, a lahar is solved off the tick, booked into the ledger at each cell's arrival, published and drawn.
+            // A minute a tick, so that the storm and the flow's hour fit the scenario.
+            SettingsLayer settings = global();
+            settings.set(Settings.SCALE_TIME, 60);
+            WorldRuntime runtime = open(g, world, io, settings);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            double mpb = v.domain().scale.metresPerBlock(), at = runtime.clockS();
+            // the fall is laid here, not erupted: the tick guard judges the lahar, "plinian tephra" the fall
+            for (int x = -GROUND + 8; x < GROUND - 8; x++)
+                for (int z = -GROUND + 8; z < GROUND - 8; z++)
+                    runtime.products.ledger.book(x, z, world.surfaceY(x, z), 0.3, mpb, me.alex4386.typhon.core.platform.BlockKind.ASH,
+                            me.alex4386.typhon.core.deposit.DepositGround.Source.TEPHRA, 60, 15, at, false);
+            world.weather = new me.alex4386.typhon.core.platform.Weather(true, true, 1);
+            g.ticks(runtime, 60);
+            world.weather = me.alex4386.typhon.core.platform.Weather.CLEAR;
+            me.alex4386.typhon.core.products.lahar.Lahars l = runtime.products.lahars();
+            for (int i = 0; i < 2400 && l.busy(); i++) g.tick(runtime);
+            System.out.printf("%s: %d spells, %d solves (%d dry, %d failed), %d lahars; %.3g m³ ran off, %.3g m³ of solids eroded; %d cells booked, "
+                    + "%d passed; %d mud displays drawn, %d capped%n", g.scenario, l.spells, l.solves, l.dry, l.failures, l.started, l.waterInM3,
+                    l.solidsErodedM3, l.cellsBooked, l.passed, runtime.laharDisplay.drawn, runtime.laharDisplay.capped);
+            assertTrue(l.spells > 0, "the storm's spell closed");
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("subglacial vent", (g, world, io) -> {
+            // products P26d-f: a vent under 30 blocks of ice. The vault melts, the cauldron sinks through the alteration class,
+            // the vault's lake is read in pieces and flooded when its seal floats.
+            for (int x = -GROUND; x < GROUND; x++)
+                for (int z = -GROUND; z < GROUND; z++) world.fill(x, z, 101, 130, me.alex4386.typhon.core.platform.BlockKind.ICE);
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            g.time("open vent", g.budget, () -> v.openManual(v.mainVent().name()));
+            g.ticks(runtime, 1200);
+            me.alex4386.typhon.core.products.lahar.Glacier ice = runtime.products.glacier();
+            me.alex4386.typhon.core.products.lahar.Jokulhlaups floods = runtime.products.jokulhlaups();
+            System.out.printf("%s: %d ice blocks sunk, %d handed to the writer; %d vaults followed, %d shapes, %d floods, %.3g m³ drained%n", g.scenario,
+                    ice.sunk, ice.handed, floods.sites(), floods.shapes, floods.floods, floods.drainedM3);
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("fissure eruption", this::fissure);
         scenarios.put("exact sprint", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);

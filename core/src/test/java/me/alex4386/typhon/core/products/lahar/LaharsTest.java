@@ -349,6 +349,38 @@ class LaharsTest {
     }
 
     @Test
+    void everyCellAFlowPassesIsToldAtItsArrival() {
+        Rig rig = new Rig(Runnable::run);
+        rig.ash(0.5, 0);
+        record Told(int x, int z, int floor, me.alex4386.typhon.core.field.FieldView.Mudflow m, double clockS) {}
+        List<Told> told = new ArrayList<>();
+        rig.lahars.passages((x, z, floor, mpb, m) -> {
+            assertEquals(SCALE.metresPerBlock(), mpb);
+            told.add(new Told(x, z, floor, m, rig.clock));
+        });
+        rig.storm(STORM, 3600, 60);
+        LaharLayer.Result flow = rig.lahars.last;
+        int inundated = 0, passedOnly = 0;
+        for (int c = 0; c < flow.arrivalS().length; c++) {
+            if (Float.isNaN(flow.arrivalS()[c])) continue;
+            inundated++;
+            if (!(flow.depositM()[c] > 0 || flow.erodedM()[c] > 0)) passedOnly++;
+        }
+        assertTrue(inundated > 0, "the storm made a flow");
+        assertEquals(inundated, told.size(), "each inundated cell once");
+        assertEquals(inundated, rig.lahars.passed);
+        java.util.Set<Long> cells = new java.util.HashSet<>();
+        for (Told t : told) {
+            assertTrue(cells.add(me.alex4386.typhon.core.platform.Keys.column(t.x, t.z)), "once: " + t);
+            assertTrue(t.clockS >= t.m.arrivalS(), "at its arrival or after: " + t);
+            assertTrue(t.m.endS() >= t.m.arrivalS() && t.m.depthM() >= LaharLayer.INUNDATED_M, t.toString());
+            assertTrue(t.m.density() >= LaharLayer.WATER_DENSITY && t.m.cv() >= 0 && t.m.cv() <= LaharLayer.PACKING, t.toString());
+            assertEquals(rig.floor(t.x + 2, t.z + 2), t.floor);
+        }
+        System.out.printf("passages: %d cells told, %d only passed%n", told.size(), passedOnly);
+    }
+
+    @Test
     void meltwaterRunsAsALaharAndBulksOnLooseTephra() {
         // a density current's meltwater (products P26c) at the head of the valley, 2e5 m³ over ten minutes, no rain
         Rig rig = new Rig(Runnable::run);

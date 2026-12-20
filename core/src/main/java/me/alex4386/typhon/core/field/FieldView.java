@@ -166,6 +166,46 @@ public final class FieldView {
         }
     }
 
+    /**
+     * A lahar's passage over one cell of {@link SurfaceModel#CELL}² columns (products plan P26f), as
+     * {@code products.lahar.Lahars} booked it. Times on the world clock (s): from its arrival to the last time it was at
+     * least 10 cm thick there. Its peak thickness (m) and peak speed (m/s); at its peak dynamic pressure its velocity (m/s,
+     * east and south), the mixture's density (kg/m³) and its sediment concentration by volume. Never changed once published.
+     */
+    public record Mudflow(double arrivalS, double endS, float depthM, float speed, float x, float z, float density, float cv) {
+        /** Whether it passes at {@code clockS}. */
+        public boolean passing(double clockS) {
+            return clockS >= arrivalS && clockS <= endS;
+        }
+    }
+
+    /** Lahars' passages per chunk, as {@link #currents}. */
+    private volatile Long2ObjectOpenHashMap<Mudflow[]> mudflows = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Mudflow[]> mudflowsPending = new Long2ObjectOpenHashMap<>();
+
+    /** The last lahar that passed the cell holding a column, or null. Callable from any thread. */
+    public Mudflow mudflow(int x, int z) {
+        Mudflow[] cells = mudflows.get(Keys.column(x >> 4, z >> 4));
+        return cells == null ? null : cells[index(x, z)];
+    }
+
+    /** Chunks with a lahar's passage published. */
+    public int mudflowChunks() {
+        return mudflows.size();
+    }
+
+    /** Sets the lahar's passage at the cell holding a column for the next publish; null clears it. Writer only. */
+    public void mudflow(int x, int z, Mudflow m) {
+        long key = Keys.column(x >> 4, z >> 4);
+        Mudflow[] cells = mudflowsPending.get(key);
+        if (cells == null) {
+            Mudflow[] old = mudflows.get(key);
+            if (old == null ? m == null : old[index(x, z)] == m) return;
+            mudflowsPending.put(key, cells = old == null ? new Mudflow[VALUES] : old.clone());
+        }
+        cells[index(x, z)] = m;
+    }
+
     /** Density currents' passages per chunk, one per value ({@link #index}); null entries where none. As {@link #chunks}. */
     private volatile Long2ObjectOpenHashMap<Current[]> currents = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Current[]> currentsPending = new Long2ObjectOpenHashMap<>();
@@ -405,6 +445,17 @@ public final class FieldView {
             }
             currentsPending.clear();
             currents = next;
+        }
+        if (!mudflowsPending.isEmpty()) {
+            Long2ObjectOpenHashMap<Mudflow[]> next = mudflows.clone();
+            for (var entry : mudflowsPending.long2ObjectEntrySet()) {
+                boolean any = false;
+                for (Mudflow m : entry.getValue()) any |= m != null;
+                if (any) next.put(entry.getLongKey(), entry.getValue());
+                else next.remove(entry.getLongKey());
+            }
+            mudflowsPending.clear();
+            mudflows = next;
         }
         if (!airPending.isEmpty()) {
             Long2ObjectOpenHashMap<Air> next = air.clone();

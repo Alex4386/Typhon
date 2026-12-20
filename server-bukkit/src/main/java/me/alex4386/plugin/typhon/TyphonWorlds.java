@@ -326,6 +326,7 @@ public final class TyphonWorlds implements Listener {
                 if (world != null) TyphonBombHits.drain(world, runtime);
                 if (world != null) TyphonBlasts.drain(world, runtime);
                 if (world != null) TyphonEffects.drainIgnitions(world, runtime);
+                runtime.drainProductEvents(TyphonWorlds::logProductEvent);
                 if (!TyphonMultithreading.isPaperMultithread || world == null) {
                     if (world != null && steam != null) steam(world, steam);
                     if (world != null) showEffects(world, effects);
@@ -466,6 +467,18 @@ public final class TyphonWorlds implements Listener {
     private static me.alex4386.typhon.core.geo.WorldEffect[] effectKind = new me.alex4386.typhon.core.geo.WorldEffect[64];
     private static int[] effectX = new int[64], effectY = new int[64], effectZ = new int[64];
     private static float[] effectIntensity = new float[64];
+
+    /** A products event of a world (products P26f): a lahar or a flood from under the ice, logged. */
+    private static void logProductEvent(Object e) {
+        if (e instanceof me.alex4386.typhon.core.products.lahar.Lahars.Started l)
+            TyphonPlugin.plugin.getLogger().info(String.format("Lahar near %d %d: a %s of %.3g m³ (%.3g m³ taken from the bed), %.0f m runout, "
+                    + "%.0f m drop, over %.2f km², peak outflow %.3g m³/s", l.x(), l.z(),
+                    me.alex4386.typhon.core.products.lahar.LaharLayer.FlowClass.label(l.flowClass()), l.volumeM3(), l.erodedM3(), l.runoutM(), l.dropM(),
+                    l.areaM2() / 1e6, l.peakOutflowM3PerS()));
+        else if (e instanceof me.alex4386.typhon.core.products.lahar.Jokulhlaups.Flood f)
+            TyphonPlugin.plugin.getLogger().info(String.format("Glacial flood: the ice over the vault at %d %d floated with %.3g m³ of water under it; "
+                    + "it comes out near %d %d", f.x(), f.z(), f.lakeM3(), f.marginX(), f.marginZ()));
+    }
 
     private static int drainEffects(WorldRuntime runtime) {
         int[] n = {0};

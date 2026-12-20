@@ -123,6 +123,13 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.products.FountainDisplay fountainDisplay;
     /** Density currents for players without the mod and the mod's {@code PDC} messages (products P13d). */
     public final me.alex4386.typhon.core.products.pdc.PdcDisplay pdcDisplay;
+    /** Flowing lahars as mud displays, for every player (products P26f). */
+    public final me.alex4386.typhon.core.products.lahar.LaharDisplay laharDisplay;
+    /**
+     * Products events not tied to a volcano (products P26f): {@code Lahars.Started} and {@code Jokulhlaups.Flood}, for the
+     * hosts to announce or log ({@link #drainProductEvents}).
+     */
+    private final java.util.ArrayDeque<Object> productEvents = new java.util.ArrayDeque<>();
     /** Pumice rafts as displays, and the blocks players stand on over them (products P15d). */
     public final me.alex4386.typhon.core.products.RaftDisplay raftDisplay;
     /** Discoloured water over submarine fountains (products P15d). */
@@ -981,6 +988,14 @@ public final class WorldRuntime implements AutoCloseable {
         this.fountainDisplay = new me.alex4386.typhon.core.products.FountainDisplay(displays, settings);
         this.pdcDisplay = new me.alex4386.typhon.core.products.pdc.PdcDisplay(displays, settings);
         products.pdc().display(pdcDisplay);
+        this.laharDisplay = new me.alex4386.typhon.core.products.lahar.LaharDisplay(displays, settings);
+        // the cells a lahar passes: published for the harm (FieldView.Mudflow) and drawn (products P26f)
+        products.lahars().passages((x, z, floor, mpb, m) -> {
+            view.mudflow(x, z, m);
+            laharDisplay.passage(x, z, floor, mpb, m, lava.clockS());
+        });
+        products.lahars().events(this::productEvent);
+        products.jokulhlaups().events(this::productEvent);
         this.raftDisplay = new me.alex4386.typhon.core.products.RaftDisplay(displays, this::waterTopY);
         products.bombs().targets(bombTargets);
         // the ash in the air where players are: fog levels and what they breathe (products P9)
@@ -1545,6 +1560,7 @@ public final class WorldRuntime implements AutoCloseable {
         bombDisplay.tick(tickCount);
         fountainDisplays();
         pdcDisplay.tick(lava.clockS(), tickCount);
+        laharDisplay.tick(lava.clockS(), tickCount);
         // the rafts' display: what the engines left of the slice, and at least a 32nd of it, the parcels near players first (flag)
         left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         raftDisplays(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / RAFT_DISPLAY_FLOOR, left)));
@@ -1717,6 +1733,22 @@ public final class WorldRuntime implements AutoCloseable {
      */
     public void drainIgnitions(me.alex4386.typhon.core.radiant.RadiantIgnition.Sink sink) {
         radiant.ignition.drain(sink, (int) settings.get(Settings.WORLD_BLOCK_WRITES));
+    }
+
+    /** Most products events kept for the hosts; older ones go (a host that never drains them keeps no more). */
+    static final int MAX_PRODUCT_EVENTS = 256;
+
+    private void productEvent(Object e) {
+        if (productEvents.size() >= MAX_PRODUCT_EVENTS) productEvents.poll();
+        productEvents.add(e);
+    }
+
+    /**
+     * Hands the products events since the last call to a host (products P26f): {@code Lahars.Started} and
+     * {@code Jokulhlaups.Flood}. Under the world lock.
+     */
+    public void drainProductEvents(java.util.function.Consumer<Object> sink) {
+        while (!productEvents.isEmpty()) sink.accept(productEvents.poll());
     }
 
     /** Where players are (blocks): what is nearest to one is written first, and what is near one is shown and heard. */

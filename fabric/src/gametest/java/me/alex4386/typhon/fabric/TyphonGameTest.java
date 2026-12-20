@@ -148,8 +148,22 @@ public class TyphonGameTest {
                 main.plume() == null ? java.util.List.of() : java.util.List.of(new me.alex4386.typhon.core.visual.PdcState.CoPlume(x + 40.5, 72, z + 0.5, main.plume())));
         FriendlyByteBuf pdcBuf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(pdcBuf, new VisualPayload(pdc));
-        helper.assertTrue(VisualProtocol.VERSION == 11 && VisualProtocol.decode(VisualPayload.CODEC.decode(pdcBuf).data()).equals(pdc),
-                "density current round trip");
+        helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(pdcBuf).data()).equals(pdc), "density current round trip");
+        // the inspect tool's lahar and ice layers and their slots (protocol 12, products P26f)
+        me.alex4386.typhon.core.inspect.InspectSample iceSample = new me.alex4386.typhon.core.inspect.InspectSample();
+        iceSample.laharDepthM = 1.5;
+        iceSample.iceM = 300;
+        iceSample.sealPa = 2e5;
+        me.alex4386.typhon.core.visual.InspectState iceState = new me.alex4386.typhon.core.visual.InspectState(
+                me.alex4386.typhon.core.inspect.InspectLayer.ICE.ordinal(), true, false, x, 70, z, 3, 0, iceSample.slots(), "gametest", 0, java.util.List.of());
+        FriendlyByteBuf iceBuf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(iceBuf, new VisualPayload(iceState));
+        me.alex4386.typhon.core.visual.InspectState iceBack = (me.alex4386.typhon.core.visual.InspectState) VisualProtocol.decode(
+                VisualPayload.CODEC.decode(iceBuf).data());
+        helper.assertTrue(VisualProtocol.VERSION == 12 && iceBack.layer() == me.alex4386.typhon.core.inspect.InspectLayer.ICE.ordinal()
+                && iceBack.values().length == me.alex4386.typhon.core.inspect.InspectSample.SLOTS
+                && iceBack.values()[me.alex4386.typhon.core.inspect.InspectSample.ICE_M] == 300f
+                && iceBack.values()[me.alex4386.typhon.core.inspect.InspectSample.LAHAR_DEPTH] == 1.5f, "inspect lahar and ice round trip");
 
         // the settings command: the time scale is the volcano's own setting, live, and says where it comes from
         helper.assertTrue(volcano.settings.resolve(Settings.SCALE_TIME).inherited(), "inherited until it is set");

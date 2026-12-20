@@ -11,7 +11,7 @@ import me.alex4386.typhon.core.platform.Keys;
  * breakout's hydrograph is the solver's own.
  *
  * <p>Between flows the water goes into the ground at the cell's infiltration capacity; nothing evaporates (flag). The
- * lakes are not written as blocks yet (owner decision 6 of P26: products P26f), nor saved (flag: a reopened world has no
+ * lakes are not written as blocks (owner decision 6 of P26; not built in P26f: see products.md), nor saved (flag: a reopened world has no
  * lakes). Books (m³): {@code inM3 − takenM3 − infiltratedM3 = heldM3()}. Used on the world's thread.
  */
 public final class Lakes {

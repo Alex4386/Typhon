@@ -77,6 +77,7 @@ public final class Jokulhlaups {
     private final Solvers solvers;
     private final World world;
     private Consumer<Lahars.Melt> out = m -> {};
+    private Consumer<Flood> events = e -> {};
     private final Long2ObjectLinkedOpenHashMap<Site> sites = new Long2ObjectLinkedOpenHashMap<>();
     /** The site whose shape is being read or computed. */
     private Site asking;
@@ -88,6 +89,17 @@ public final class Jokulhlaups {
     public Jokulhlaups(Solvers solvers, World world) {
         this.solvers = solvers;
         this.world = world;
+    }
+
+    /**
+     * A flood began under the ice (products event, P26f): the seal of the vault at the vent (x, z) floated at
+     * {@code startS} with {@code lakeM3} of water in its lake; the water comes out at the margin cell's corner.
+     */
+    public record Flood(int x, int z, double startS, double lakeM3, int marginX, int marginZ) {}
+
+    /** Where a flood's start is told. */
+    public void events(Consumer<Flood> events) {
+        this.events = events == null ? e -> {} : events;
     }
 
     /** Where the water that drained goes: the lahars' meltwater. */
@@ -126,6 +138,30 @@ public final class Jokulhlaups {
         return s == null ? null : s.basin;
     }
 
+    /**
+     * What the inspect tool shows of the vault nearest a column within its lake's grid (products P26f): the vent, the water
+     * in the vault (m³), the effective pressure at the seal (Pa; NaN until the lake's shape is known, or where the ground
+     * holds it), and the flood's discharge (m³/s).
+     */
+    public record Seen(int ventX, int ventZ, double waterM3, double sealPa, double floodM3PerS) {}
+
+    /** The vault nearest a column within half a lake's grid of it, or null. */
+    public Seen near(int x, int z) {
+        Site best = null;
+        long bestD = Long.MAX_VALUE, reach = (long) GRID * LaharLayer.BLOCKS_PER_CELL / 2;
+        for (Site s : sites.values()) {
+            long dx = s.x - x, dz = s.z - z, d = dx * dx + dz * dz;
+            if (d <= reach * reach && d < bestD) {
+                bestD = d;
+                best = s;
+            }
+        }
+        if (best == null || best.vault == null) return null;
+        Jokulhlaup.Lake lake = best.lake;
+        double n = lake != null && best.basin != null && best.basin.sealIceKgPerM2() > 0 ? lake.effectivePa() : Double.NaN;
+        return new Seen(best.x, best.z, best.vault.waterKg / Jokulhlaup.WATER, n, best.vault.floodM3PerS);
+    }
+
     /** Drains the lakes over the time since the last step, asks for their shapes, hands the floods on. */
     public void step(double clockS, StepBudget budget) {
         var it = sites.values().iterator();
@@ -161,8 +197,10 @@ public final class Jokulhlaups {
             double drained;
             if (s.basin.sealIceKgPerM2() > 0) {
                 long f = lake.floods, se = lake.sealed, em = lake.emptied;
+                double before = lake.volumeM3;
                 drained = lake.step(dt, inflow);
                 floods += lake.floods - f;
+                if (lake.floods > f) events.accept(new Flood(s.x, s.z, clockS, before, s.marginX, s.marginZ));
                 sealed += lake.sealed - se;
                 emptied += lake.emptied - em;
             } else {

@@ -160,6 +160,7 @@ Every setting is looked up through four layers:
 | `display.bombLandingWait` | 1 (on) | toggle | live | global | Whether the deposit block where a drawn bomb lands waits until the bomb is seen landing. |
 | `display.fountainPieces` | 16 | displays | live | global | Most glowing blocks a lava fountain is drawn with for players without the mod. A fissure's curtain of fire gets one per segment; a longer fissure has neighbouring segments merged to fit. 0 draws none. |
 | `display.pdcPuffs` | 128 | displays | live | global | Most grey puffs drawn at once for the ash clouds of pyroclastic density currents, for players without the mod. A puff stands where the cloud passes, as high as the cloud, and goes when it has passed. 0 draws none. |
+| `display.laharCells` | 512 | displays | live | global | Most mud blocks drawn at once for flowing lahars. A block stands over each 4 by 4 patch the flow runs over, as high as the flow there, until the flow has passed. Everyone sees them, with or without the mod. 0 draws none. |
 | `display.pdcTimeScale` | 0 | s/s | live | global | Slows down how pyroclastic density currents are drawn: screen seconds per physical second. Only the drawing is slowed; what a current buries, fells, breaks and burns happens at the world clock. 0 draws them at the world clock. |
 | `display.raftFooting` | 1 (on) | toggle | live | global | Whether players can stand on pumice rafts. Under a player over a raft the server keeps invisible shulkers, which do nothing; every client stands on them, with or without the mod. Paper does not save them. A Fabric server may save them with the chunk, and Typhon removes them when the chunk loads again; a world opened without the mod keeps them until `/kill @e[tag=typhon_raft_top]`. Off: rafts are only shown. |
 | `display.tubePassages` | 1 (on) | toggle | live | volcano | Whether a drained lava tube lower than a block is drawn as a one-block passage you can walk through. A tube a block or more tall is always drawn as it is. |
@@ -276,6 +277,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `display.bombsPerTick` | 0 to 64 |
 | `display.fountainPieces` | 0 to 64 |
 | `display.pdcPuffs` | 0 to 1024 |
+| `display.laharCells` | 0 to 4096 |
 | `display.pdcTimeScale` | 0 to 20 |
 | `display.tubePassageMin` | 0 to 1000 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |

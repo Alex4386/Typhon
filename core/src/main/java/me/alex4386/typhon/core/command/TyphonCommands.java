@@ -109,7 +109,7 @@ public final class TyphonCommands {
         Node inspect = Node.literal("inspect").help("the inspect tool: live values of the block you look at").perm("typhon.inspect")
                 .args(Arg.toggle("state").opt()).run(this::inspectToggle).then(
                         Node.literal("layer").help("what the tool shows")
-                                .args(Arg.choice("layer", "overview", "heat", "water", "gas", "lava", "magma", "stress", "ground", "plants", "wind", "ash", "airborne_ash")).run(this::inspectLayer),
+                                .args(Arg.choice("layer", "overview", "heat", "water", "gas", "lava", "magma", "stress", "ground", "plants", "wind", "ash", "lahar", "ice", "airborne_ash")).run(this::inspectLayer),
                         Node.literal("depth").help("probe that far below the block you look at")
                                 .args(Arg.word("blocks").as("blocks|off")).run(this::inspectDepth),
                         Node.literal("overlay").help("colour the cells around the block you look at (clients with the mod)")

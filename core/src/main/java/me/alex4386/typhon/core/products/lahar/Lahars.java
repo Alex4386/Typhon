@@ -264,6 +264,7 @@ public final class Lahars implements DepositLedger.Bookings {
     private final DepositLedger ledger;
     private final World world;
     private Consumer<Started> events = e -> {};
+    private Passages passages;
 
     /** Remembered squares with fine tephra, by tile key ({@link Keys#column} of the tile), and when it last came to rest there. */
     final Long2DoubleOpenHashMap tiles = new Long2DoubleOpenHashMap();
@@ -296,8 +297,8 @@ public final class Lahars implements DepositLedger.Bookings {
      * lahar deposit on land, booked under water.
      */
     public double ledgerErodedM3, erodeShortM3, ledgerDepositM3, ledgerUnderWaterM3;
-    /** Cells booked. */
-    public long cellsBooked;
+    /** Cells booked, and cells a flow passed told to the hosts (products plan P26f). */
+    public long cellsBooked, passed;
     /** Melts handed over (products plan P26c), their water (m³), and the water of melt cells outside their solve's square (m³: lost). */
     public long meltsIn;
     public double meltInM3, meltOutsideM3;
@@ -315,6 +316,19 @@ public final class Lahars implements DepositLedger.Bookings {
     /** Where a lahar's start is told. */
     public void events(Consumer<Started> events) {
         this.events = events == null ? e -> {} : events;
+    }
+
+    /**
+     * A cell a flow passes (products plan P26f), told when its arrival comes on the world's clock: its corner block, the floor
+     * under its middle column, the scale of its ground, and the passage. What the hosts draw and what pushes an entity.
+     */
+    public interface Passages {
+        void passage(int x, int z, int floor, double metresPerBlock, me.alex4386.typhon.core.field.FieldView.Mudflow m);
+    }
+
+    /** Where the cells a flow passes are told; null: nowhere. */
+    public void passages(Passages passages) {
+        this.passages = passages;
     }
 
     /** Whether a spell is open, waiting, solving or being booked. */
@@ -602,6 +616,11 @@ public final class Lahars implements DepositLedger.Bookings {
         int x0 = s.square.originX + (cell % nx) * b, z0 = s.square.originZ + (cell / nx) * b;
         double mpb = s.square.scale.metresPerBlock(), area = mpb * mpb;
         double eroded = r.flow.erodedM()[cell], deposit = r.flow.depositM()[cell], into = r.flow.intoWaterM()[cell];
+        if (!(eroded > 0 || deposit > 0 || into > 0)) {
+            // a cell the flow only passes: nothing for the ledger
+            pass(r, cell, x0, z0, budget);
+            return true;
+        }
         double sumLoose = 0;
         for (int i = 0; i < b * b; i++) {
             int x = x0 + i % b, z = z0 + i / b;
@@ -645,7 +664,25 @@ public final class Lahars implements DepositLedger.Bookings {
             budget.work(2);
         }
         if (into > 0 && sea(s, cell)) intoSeaM3 += into * s.square.cellArea();
+        pass(r, cell, x0, z0, budget);
         return true;
+    }
+
+    /** Tells of a cell the flow ran over at least {@link LaharLayer#INUNDATED_M} deep (products plan P26f). */
+    private void pass(Result r, int cell, int x0, int z0, StepBudget budget) {
+        LaharLayer.Result f = r.flow;
+        float arrival = f.arrivalS()[cell];
+        if (passages == null || Float.isNaN(arrival) || r.snapshot.water[cell] || !(f.peakDepthM()[cell] > 0)) return;
+        Snapshot s = r.snapshot;
+        int b = LaharLayer.BLOCKS_PER_CELL;
+        double start = s.spell.startS, last = f.lastS()[cell];
+        double cv = f.peakCv()[cell];
+        passages.passage(x0, z0, floorOf(s, x0 + b / 2, z0 + b / 2), s.square.scale.metresPerBlock(),
+                new me.alex4386.typhon.core.field.FieldView.Mudflow(start + arrival, start + (Float.isNaN((float) last) ? arrival : last),
+                        f.peakDepthM()[cell], f.peakSpeed()[cell], f.peakX()[cell], f.peakZ()[cell],
+                        (float) LaharLayer.mixtureDensity(cv, Magma.anhydrousDensity(s.silicaWt)), (float) cv));
+        passed++;
+        budget.work(1);
     }
 
     /** Whether a water cell is the sea: its surface at sea level (flag: a lake at sea level counts as sea). */
@@ -831,6 +868,11 @@ public final class Lahars implements DepositLedger.Bookings {
         return out;
     }
 
+    /** Whether a cell is booked: something for the ledger, or the flow passed it (products plan P26f: the hosts are told). */
+    private static boolean booked(float[] dep, float[] ero, float[] into, float[] arrived, int c) {
+        return dep[c] > 0 || ero[c] > 0 || into[c] > 0 || !Float.isNaN(arrived[c]);
+    }
+
     /** Of a melt, the water of its cells outside its square (m³). */
     static double outside(Snapshot s) {
         Melt m = s.spell.melt;
@@ -866,12 +908,13 @@ public final class Lahars implements DepositLedger.Bookings {
             LaharLayer.Result flow = LaharLayer.solve(in);
             float[] dep = flow.depositM(), ero = flow.erodedM(), into = flow.intoWaterM();
             int count = 0;
-            for (int c = 0; c < dep.length; c++) if (dep[c] > 0 || ero[c] > 0 || into[c] > 0) count++;
+            float[] arrived = flow.arrivalS();
+            for (int c = 0; c < dep.length; c++) if (booked(dep, ero, into, arrived, c)) count++;
             int[] order = new int[count];
             Result shell = new Result(s, flow, order, false);
             long[] keys = new long[count];
             for (int c = 0, i = 0; c < dep.length; c++) {
-                if (!(dep[c] > 0 || ero[c] > 0 || into[c] > 0)) continue;
+                if (!booked(dep, ero, into, arrived, c)) continue;
                 double t = shell.atS(c) - s.spell.startS;
                 keys[i++] = ((long) Float.floatToIntBits((float) t) << 32) | c;
             }

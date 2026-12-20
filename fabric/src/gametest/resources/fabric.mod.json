@@ -5,7 +5,7 @@
   "name": "Typhon game tests",
   "environment": "*",
   "entrypoints": {
-    "fabric-gametest": ["me.alex4386.typhon.fabric.TyphonGameTest", "me.alex4386.typhon.fabric.DisplayGameTest", "me.alex4386.typhon.fabric.AshFogGameTest", "me.alex4386.typhon.fabric.AshDepositsGameTest", "me.alex4386.typhon.fabric.RadiantHeatGameTest", "me.alex4386.typhon.fabric.PdcTreeGameTest", "me.alex4386.typhon.fabric.PdcHarmGameTest", "me.alex4386.typhon.fabric.RaftGameTest", "me.alex4386.typhon.fabric.DeformationGameTest", "me.alex4386.typhon.fabric.SuccessionGameTest", "me.alex4386.typhon.fabric.BlastGameTest"],
+    "fabric-gametest": ["me.alex4386.typhon.fabric.TyphonGameTest", "me.alex4386.typhon.fabric.DisplayGameTest", "me.alex4386.typhon.fabric.AshFogGameTest", "me.alex4386.typhon.fabric.AshDepositsGameTest", "me.alex4386.typhon.fabric.RadiantHeatGameTest", "me.alex4386.typhon.fabric.PdcTreeGameTest", "me.alex4386.typhon.fabric.PdcHarmGameTest", "me.alex4386.typhon.fabric.RaftGameTest", "me.alex4386.typhon.fabric.DeformationGameTest", "me.alex4386.typhon.fabric.SuccessionGameTest", "me.alex4386.typhon.fabric.BlastGameTest", "me.alex4386.typhon.fabric.LaharGameTest"],
     "typhon:atmosphere": ["me.alex4386.typhon.fabric.TestAtmosphere"]
   }
 }

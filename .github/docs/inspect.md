@@ -34,6 +34,8 @@ The tool never breaks a block. Every action has a command too (see below).
 | `plants` | plants growing back on killed ground: the stage shown and the one due, cover of moss, herbs, shrubs and trees, age, distance to surviving plants, the tree line, and what holds them back | the stage shown |
 | `wind` | wind at the block's height and where it comes from, the wind at the tropopause, air temperature, pressure, humidity, rain and thunder | wind speed |
 | `ash` | fallen ash and lapilli: thickness, dry load, how much fell wet, soluble fluoride, and the load on a roof there | the roof's load, or the thickness |
+| `lahar` | the last lahar here: how deep and fast it ran, how much of it was sediment, what kind of flow it was, and whether it still flows | its depth |
+| `ice` | snow and ice under the block: its thickness, the water pressure head at its bed, and the meltwater vault nearest it with its water, how close its seal is to floating, and its flood | how close the seal is to floating, or the thickness |
 | `airborne_ash` | ash in the air near the ground | its concentration |
 
 Without the mod you see the line above the hotbar, a boss bar, and dust around the block and your

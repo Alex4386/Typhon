@@ -681,6 +681,15 @@ public final class Settings {
             "Most display entities the surges of density currents are drawn with at once (0: none drawn)"));
 
     /**
+     * Most block displays a world's lahars are drawn with at once (products plan P26f): one mud block display per cell a flow
+     * passes, from its arrival to the last time it was 10 cm thick there, as high as its peak thickness. A presentation
+     * setting, flagged. 0 draws none.
+     */
+    public static final Setting DISPLAY_LAHAR_CELLS = register(Setting.number("display.laharCells",
+            Apply.LIVE, Scope.GLOBAL, 0, 4096, 512, "displays",
+            "Most display entities the lahars are drawn with at once (0: none drawn)"));
+
+    /**
      * Display time dilation of density currents (decision D4): screen seconds per physical second of a current, as
      * {@code display.bombTimeScale}. Only the drawing is slowed: the deposits, the alterations and the harm stay on the
      * world clock. Never faster than the world clock; 0 (the default) shows the world clock.

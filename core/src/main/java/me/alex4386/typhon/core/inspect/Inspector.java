@@ -279,6 +279,8 @@ public final class Inspector {
         air(x, y, z, out);
         ash(x, z, out);
         plants(x, z, out);
+        lahar(x, z, out);
+        ice(x, z, out);
         forecast(p, out);
         punishing(v, out);
         pile(v, x, z, out);
@@ -406,6 +408,43 @@ public final class Inspector {
     }
 
     private final SuccessionWorld.Report plantReport = new SuccessionWorld.Report();
+
+    /** The lahar layer of a sample (products P26f): the last lahar published over the column. */
+    private void lahar(int x, int z, InspectSample out) {
+        me.alex4386.typhon.core.field.FieldView.Mudflow m = runtime.view().mudflow(x, z);
+        if (m == null) {
+            out.laharDepthM = out.laharSpeed = out.laharCv = out.laharFlowing = Double.NaN;
+            return;
+        }
+        out.laharDepthM = m.depthM();
+        out.laharSpeed = m.speed();
+        out.laharCv = m.cv();
+        out.laharFlowing = m.passing(runtime.clockS()) ? 1 : 0;
+    }
+
+    /** The ice layer of a sample (products P26f): the snow and ice from the column's floor down, and the vault nearest it. */
+    private void ice(int x, int z, InspectSample out) {
+        out.iceM = out.iceHeadM = out.vaultWaterM3 = out.sealPa = out.floodM3PerS = Double.NaN;
+        var glacier = runtime.products.glacier();
+        var domain = runtime.domainAt(x, z);
+        if (glacier != null && domain != null) {
+            int frozen = glacier.frozen(x, z), blocks = me.alex4386.typhon.core.plumbing.IceCover.blocks(frozen);
+            double mpb = domain.scale.metresPerBlock();
+            out.iceM = blocks * mpb;
+            int floor = glacier.floorY(x, z);
+            if (floor != me.alex4386.typhon.core.platform.HostWorld.UNKNOWN)
+                out.iceHeadM = domain.scale.elevationM(floor + 1 - blocks)
+                        + me.alex4386.typhon.core.plumbing.IceCover.kgPerM2(frozen, mpb) / me.alex4386.typhon.core.products.lahar.Jokulhlaup.WATER;
+            else out.iceM = Double.NaN;
+        }
+        var floods = runtime.products.jokulhlaups();
+        var seen = floods == null ? null : floods.near(x, z);
+        if (seen != null) {
+            out.vaultWaterM3 = seen.waterM3();
+            out.sealPa = seen.sealPa();
+            out.floodM3PerS = seen.floodM3PerS();
+        }
+    }
 
     /**
      * The punishing layer's disclosure (products P27b): where {@code punishing.enabled} and {@code punishing.disclose} are on at the
@@ -613,6 +652,18 @@ public final class Inspector {
                 case MAGMA -> fields.magmaFraction(x, y, z);
                 case GROUND -> fields.groundUpM(x, z);
                 case PLANTS -> runtime.succession.shownValue(x, z);
+                case LAHAR -> {
+                    me.alex4386.typhon.core.field.FieldView.Mudflow m = runtime.view().mudflow(x, z);
+                    yield m == null ? Double.NaN : m.depthM();
+                }
+                case ICE -> {
+                    var glacier = runtime.products.glacier();
+                    var domain = runtime.domainAt(x, z);
+                    if (glacier == null || domain == null) yield Double.NaN;
+                    int blocks = me.alex4386.typhon.core.plumbing.IceCover.blocks(glacier.frozen(x, z));
+                    budget.work(blocks);
+                    yield blocks * domain.scale.metresPerBlock();
+                }
                 case WIND -> {
                     double height = heightM(x, y, z);
                     if (!(height == height)) yield Double.NaN;
@@ -731,6 +782,14 @@ public final class Inspector {
             case PLANTS -> s.plantShown == s.plantShown
                     ? new Bar("Plants: " + SuccessionWorld.stageName((int) s.plantShown), layer.fraction(s.plantShown + 1), InspectView.GREEN)
                     : new Bar("No plants killed here", 0, InspectView.GREEN);
+            case LAHAR -> s.laharDepthM == s.laharDepthM
+                    ? new Bar(f("Lahar %.2f m deep at %.1f m/s%s", s.laharDepthM, s.laharSpeed, s.laharFlowing == 1 ? ", flowing" : ", passed"),
+                            layer.fraction(s.laharDepthM), InspectView.PINK)
+                    : new Bar("No lahar here", 0, InspectView.PINK);
+            case ICE -> s.sealPa == s.sealPa
+                    ? new Bar(f("Seal %.2f MPa over flotation", s.sealPa / 1e6), Math.clamp(1 - s.sealPa / 2e6, 0, 1), InspectView.WHITE)
+                    : s.iceM > 0 ? new Bar("Ice " + length(s.iceM), layer.fraction(s.iceM), InspectView.WHITE)
+                    : new Bar("No ice here", 0, InspectView.WHITE);
             case GROUND -> new Bar(s.f.writtenUp != 0 || s.f.owedUp != 0
                     ? f("Ground %+.2f m up: %+d blocks written, %+d owed", s.f.upM, s.f.writtenUp, s.f.owedUp)
                     : f("Ground %+.2f m up", s.f.upM), layer.fraction(s.f.upM), InspectView.GREEN);
@@ -786,6 +845,8 @@ public final class Inspector {
             case AIRBORNE_ASH -> "Airborne ash";
             case GROUND -> "Ground";
             case PLANTS -> "Plants";
+            case LAHAR -> "Lahar";
+            case ICE -> "Ice";
         };
     }
 
@@ -833,6 +894,8 @@ public final class Inspector {
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0 ? f("Airborne ash %.3g ug/m3 near the ground", s.airborneAshKgPerM3 * 1e9) : "No ash in the air";
             case GROUND -> ground(s);
             case PLANTS -> plants(s);
+            case LAHAR -> lahar(s);
+            case ICE -> ice(s);
         };
     }
 
@@ -913,6 +976,26 @@ public final class Inspector {
         return b.toString();
     }
 
+    /** The lahar layer's line: the last lahar's thickness, speed, concentration and class, and whether it still flows. */
+    private static String lahar(InspectSample s) {
+        if (!(s.laharDepthM == s.laharDepthM)) return "No lahar has passed here";
+        return f("Lahar %s: %.2f m deep at %.1f m/s, %.0f %% sediment, %s", s.laharFlowing == 1 ? "flowing" : "passed", s.laharDepthM, s.laharSpeed,
+                s.laharCv * 100, me.alex4386.typhon.core.products.lahar.LaharLayer.FlowClass.label(
+                        me.alex4386.typhon.core.products.lahar.LaharLayer.FlowClass.of(s.laharCv)));
+    }
+
+    /** The ice layer's line: thickness, Shreve's head at the bed, and the nearest vault's water, seal and flood. */
+    private static String ice(InspectSample s) {
+        StringBuilder b = new StringBuilder(s.iceM > 0 ? "Ice " + length(s.iceM) + f(" | head at the bed %.0f m", s.iceHeadM)
+                : s.iceM == s.iceM ? "No snow or ice here" : "Ice: the column is not read yet");
+        if (s.vaultWaterM3 == s.vaultWaterM3) {
+            b.append(f(" | vault %.3g m3 of water", s.vaultWaterM3));
+            if (s.sealPa == s.sealPa) b.append(f(", seal %.2f MPa over flotation", s.sealPa / 1e6));
+            if (s.floodM3PerS > 0) b.append(f(", flooding %.3g m3/s", s.floodM3PerS));
+        }
+        return b.toString();
+    }
+
     /** The plants layer's line: the stage shown and the model's, cover by life form, age, survivors, tree line and what holds it. */
     private static String plants(InspectSample s) {
         SuccessionWorld.Hold[] holds = SuccessionWorld.Hold.values();
@@ -967,6 +1050,8 @@ public final class Inspector {
             case AIRBORNE_ASH -> f("airborne ash %.3g ug/m3", v);
             case GROUND -> f("ground %+.2f m up", v);
             case PLANTS -> "plants " + SuccessionWorld.stageName((int) Math.round(v) - 1);
+            case LAHAR -> f("lahar %.2f m", v);
+            case ICE -> "ice " + length(v);
         };
     }
 

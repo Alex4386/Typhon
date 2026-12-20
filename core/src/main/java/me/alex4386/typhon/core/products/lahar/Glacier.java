@@ -76,6 +76,11 @@ public final class Glacier implements IceCover {
         this.writer = writer;
     }
 
+    /** The floor block of a column as the reads hold it; {@link HostWorld#UNKNOWN} where not read yet (it is asked for). */
+    public int floorY(int x, int z) {
+        return world.floorY(x, z);
+    }
+
     @Override
     public int frozen(int x, int z) {
         int floor = world.floorY(x, z);

@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.products.lahar.LaharHarm;
 import me.alex4386.typhon.core.products.pdc.PdcHarm;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
@@ -189,6 +190,8 @@ public final class TyphonEffects implements Listener {
             if (opened == null) continue;
             pruneRadiant(world, opened, pass);
             prunePdc(world, opened, pass);
+            Map<UUID, LaharHarm.Dose> lahar = laharDoses.get(world.getUID());
+            if (lahar != null) lahar.values().removeIf(d -> d.mark < pass - 2);
             for (Player player : world.getPlayers()) {
                 // the entities near a player are the player's region's: looked at by its thread
                 if (TyphonMultithreading.isPaperMultithread) player.getScheduler().run(TyphonPlugin.plugin, task -> around(player), null);
@@ -214,17 +217,19 @@ public final class TyphonEffects implements Listener {
                 ? radiantDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
         Map<UUID, PdcHarm.Dose> pdc = runtime != null && settings.enabled(Settings.EFFECTS_PDC_HARM)
                 ? pdcDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
-        look(player, view, burn, gas, cookDose, runtime, radiant, pdc);
-        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose, runtime, radiant, pdc);
+        Map<UUID, LaharHarm.Dose> lahar = runtime != null ? laharDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
+        look(player, view, burn, gas, cookDose, runtime, radiant, pdc, lahar);
+        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose, runtime, radiant, pdc, lahar);
     }
 
     private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose, WorldRuntime runtime,
-            Map<UUID, RadiantHarm.Dose> radiant, Map<UUID, PdcHarm.Dose> pdc) {
+            Map<UUID, RadiantHarm.Dose> radiant, Map<UUID, PdcHarm.Dose> pdc, Map<UUID, LaharHarm.Dose> lahar) {
         if (!seen.add(entity.getUniqueId())) return;
         // the invisible shulkers players stand on over a raft are not animals: no doses, no gas, nothing to show
         if (entity.getScoreboardTags().contains(TyphonRaftTops.TAG)) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(living, runtime, radiant);
         if (pdc != null && entity instanceof LivingEntity living) pdc(living, runtime, view, pdc);
+        if (lahar != null && entity instanceof LivingEntity living) lahar(living, runtime, view, lahar);
         Location at = entity.getLocation();
         int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
         float groundC = view.groundC(x, z);
@@ -268,6 +273,7 @@ public final class TyphonEffects implements Listener {
     public void onDeath(EntityDeathEvent event) {
         for (Map<UUID, RadiantHarm.Dose> doses : radiantDoses.values()) doses.remove(event.getEntity().getUniqueId());
         for (Map<UUID, PdcHarm.Dose> doses : pdcDoses.values()) doses.remove(event.getEntity().getUniqueId());
+        for (Map<UUID, LaharHarm.Dose> doses : laharDoses.values()) doses.remove(event.getEntity().getUniqueId());
     }
 
     /** A player changed world: the doses of the old one go. */
@@ -277,6 +283,8 @@ public final class TyphonEffects implements Listener {
         if (doses != null) doses.remove(event.getPlayer().getUniqueId());
         Map<UUID, PdcHarm.Dose> pdc = pdcDoses.get(event.getFrom().getUID());
         if (pdc != null) pdc.remove(event.getPlayer().getUniqueId());
+        Map<UUID, LaharHarm.Dose> lahar = laharDoses.get(event.getFrom().getUID());
+        if (lahar != null) lahar.remove(event.getPlayer().getUniqueId());
     }
 
     /**
@@ -402,6 +410,63 @@ public final class TyphonEffects implements Listener {
             living.setVelocity(living.getVelocity().add(new org.bukkit.util.Vector(PdcHarm.blocksPerTick(r.pushX(), mpb, tick), 0,
                     PdcHarm.blocksPerTick(r.pushZ(), mpb, tick))));
         }
+    }
+
+    // ---- lahars (products P26f) ----
+
+    /** Doses of lahars by world and entity, kept while the mud reaches the entity. Always on: the flow's physics. */
+    private static final Map<UUID, Map<UUID, LaharHarm.Dose>> laharDoses = new ConcurrentHashMap<>();
+
+    /**
+     * One look of a lahar at a living thing ({@link LaharHarm}): the passage published at its column, its feet and body at
+     * the scale of {@code bombs.apparentHitArea}, and whether it stands on a slab or stair floor. The flow pushes it; under
+     * the mud it drowns. Creative and spectating players are left out. On the entity's thread.
+     */
+    private static void lahar(LivingEntity living, WorldRuntime runtime, FieldView view, Map<UUID, LaharHarm.Dose> doses) {
+        UUID id = living.getUniqueId();
+        if (living.isDead() || living instanceof Player p && (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR)) {
+            doses.remove(id);
+            return;
+        }
+        Location at = living.getLocation();
+        int x = at.getBlockX(), z = at.getBlockZ();
+        FieldView.Mudflow m = view.mudflow(x, z);
+        double clock = runtime.clockS();
+        LaharHarm.Dose dose = doses.get(id);
+        if (dose == null) {
+            if (m == null || !m.passing(clock)) return;
+            dose = new LaharHarm.Dose();
+            doses.put(id, dose);
+        }
+        dose.mark = radiantPass;
+        Volcano near = TyphonWorlds.nearestVolcano(at.getBlock());
+        double mpb = near == null ? 1 : near.core.scale().metresPerBlock();
+        double blockM = runtime.settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA) ? 1 : mpb;
+        World world = living.getWorld();
+        double feet = Math.max(0, at.getY() - (world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1)) * blockM;
+        LaharHarm.Result r = LaharHarm.expose(dose, clock, runtime.tickCount(), m,
+                new LaharHarm.Body(feet, living.getHeight() * blockM, raisedFloor(at.getBlock().getBlockData())));
+        if (!r.exposed()) {
+            doses.remove(id);
+            return;
+        }
+        if (r.harm() > 0) {
+            AttributeInstance max = living.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+            double health = max == null ? living.getHealth() : max.getValue();
+            living.damage(health * r.harm(), DamageSource.builder(DamageType.DROWN).build());
+        }
+        if (r.pushX() != 0 || r.pushZ() != 0) {
+            double tick = me.alex4386.typhon.core.settings.Clock.seconds(runtime.settings, 1); // the push is on the world's clock
+            living.setVelocity(living.getVelocity().add(new org.bukkit.util.Vector(PdcHarm.blocksPerTick(r.pushX(), mpb, tick), 0,
+                    PdcHarm.blocksPerTick(r.pushZ(), mpb, tick))));
+        }
+    }
+
+    /** Whether the block a body stands in is a raised floor: a bottom slab or the lower half of a stair (punishing-hazards note). */
+    static boolean raisedFloor(org.bukkit.block.data.BlockData data) {
+        if (data instanceof org.bukkit.block.data.type.Slab slab) return slab.getType() == org.bukkit.block.data.type.Slab.Type.BOTTOM;
+        if (data instanceof org.bukkit.block.data.type.Stairs stairs) return stairs.getHalf() == org.bukkit.block.data.Bisected.Half.BOTTOM;
+        return false;
     }
 
     /** Blocks the enclosure checks of one pass may fill together, over all regions (chosen, flag: a bound on the tick's work). */
@@ -594,6 +659,7 @@ public final class TyphonEffects implements Listener {
         doses.remove(event.getPlayer().getUniqueId());
         for (Map<UUID, RadiantHarm.Dose> radiant : radiantDoses.values()) radiant.remove(event.getPlayer().getUniqueId());
         for (Map<UUID, PdcHarm.Dose> pdc : pdcDoses.values()) pdc.remove(event.getPlayer().getUniqueId());
+        for (Map<UUID, LaharHarm.Dose> lahar : laharDoses.values()) lahar.remove(event.getPlayer().getUniqueId());
     }
 
     /** What an item on the head is as a respirator: the datapack's recipes mark it in its persistent data. */
