@@ -81,10 +81,7 @@ Follow these guides in order to understand the full lifecycle of a volcano:
 - What the landscape looks like after eruption
 - Ore where a magma body froze underground
 - Ecological succession (how life returns)
-  - Weathering and erosion
-  - Primary succession
-  - Secondary succession
-- Managing succession (enable/disable, manual tool)
+- Its speed (`speed.succession`)
 - Building on volcanic terrain
 - Long-term landscape changes
 - Aftermath of catastrophic events (caldera, lateral blast)

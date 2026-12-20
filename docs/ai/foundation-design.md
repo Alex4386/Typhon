@@ -123,7 +123,7 @@ Notes from Step A (implemented):
 - Only overridden values are persisted (`overrides()`); a layer without overrides writes `{}`.
 - Every query (`resolve`) reports the value, the layer it comes from, and whether it is pinned.
   Hosts print this as e.g. `scale.time = 3.6 s/tick (inherited from global)` or
-  `speed.succession = 20 (set on this volcano; world says 100)`.
+  `speed.hydrothermal = 2 (set on this volcano; world says 1)`.
 - A setting is refused below its `Scope` (`world.biomeChanges` cannot be set on a volcano).
 - `LIVE` settings (time scale, lava display thickness, every speed multiplier, toggles) take effect
   on the next step of every volcano that inherits them.
@@ -223,12 +223,12 @@ the host reports no sea level.
 | `speed.heatConduction` | 1 | × | live | volcano | Physical. Consumed by the heat field (next stage) |
 | `speed.hydrothermal` | 1 | × | live | volcano | Physical. Next stage |
 | `speed.gasDiffusion` | 1 | × | live | volcano | Physical. Next stage |
-| `speed.succession` | 100 | × | live | volcano | Forest on new lava takes 100 to 300 years; with the 72× clock that is 1.5 to 4 years of uptime. ×100 brings it to one to two weeks. Not observable as wrong, so not kept physical |
+| `speed.succession` | 10 | × | live | world | Forest on new lava takes 100 to 300 years; with the 72× clock that is 1.5 to 4 years of uptime. ×10 brings it to a few months (D38). World scope since P25: the plants belong to the world's deposit ledger, not to a volcano. Not observable as wrong, so not kept physical |
 | `speed.weathering` | 1000 | × | live | volcano | Soil on basalt takes 10³ to 10⁴ years; ×1000 gives days to weeks of uptime |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Biome edits are not undone by anything; opt in per world |
 
 The speed multipliers multiply on top of `scale.time`. This stage registers and exposes the five
-above; the plugin's current succession engine keeps its own timing until it is rebuilt.
+above. Succession (P25) reads `speed.succession` on both hosts; the legacy Paper engine is gone.
 
 ---
 

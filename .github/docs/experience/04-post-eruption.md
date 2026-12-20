@@ -85,137 +85,20 @@ Cooled lava and ordinary basalt hold no ore. Ore forms underground, where a magm
 
 ## Ecological Succession: Life Returns
 
-Over time, the barren volcanic landscape will naturally recover through ecological succession - the process where life gradually reclaims the land.
+Over time, plants come back on the ground the eruption killed: first moss, then soil and grass,
+then the shrubs and trees of the biome. It happens on its own; there is nothing to turn on.
 
-![Succession process](placeholder-succession.png)
+- Warm, wet biomes green fastest; cold or dry ones are several times slower.
+- Fine ash and old soil green faster than fresh lava or scoria.
+- Ground next to surviving plants greens first.
+- Hot ground and volcanic gas hold it back, so the ground near an active vent stays bare.
+- No new trees grow above the tree line.
 
-### How Succession Works
+With the default speed, grass covers new lava in a warm biome in about a month of server uptime,
+and forest takes most of a year. Change it per world with `speed.succession` (0 stops it). The
+inspect tool's `plants` layer shows what grows at a block and what holds it back.
 
-**The natural progression:**
-```
-Bare Rock → Weathered Rock → Soil Formation → Grass → Vegetation → Trees
-```
-
-This happens automatically over time, faster in some areas than others.
-
-### Stage 1: Weathering and Erosion
-
-The volcanic rock begins breaking down.
-
-![Weathering stage](placeholder-weathering.png)
-
-**What happens:**
-- Wind, rain, and temperature crack rocks
-- ⛈️ **Storms accelerate the process**
-- Chemical reactions alter volcanic minerals
-- Surface gradually softens
-
-**How long:** Days to weeks (Minecraft time)
-
-### Stage 2: Primary Succession
-
-Pioneer species colonize the barren rock.
-
-![Primary succession](placeholder-primary-succession.png)
-
-**What happens:**
-- 🌱 Grass blocks gradually appear on weathered materials
-- Initial vegetation emerges
-- Each plant generation builds more soil
-- Succession spreads from edges inward
-
-**Influenced by:**
-- Distance from heat sources (farther = faster)
-- Volcanic activity level (dormant = faster)
-- Weather (storms speed it up)
-
-### Stage 3: Secondary Succession
-
-More complex life returns.
-
-![Secondary succession](placeholder-secondary-succession.png)
-
-**What happens:**
-- Grass transitions to diverse vegetation
-- 🌳 Trees begin growing
-- Landscape returns to natural appearance
-- Animal spawning returns
-
-**Result:** The volcano looks like part of the natural landscape again
-
-### Factors Affecting Succession
-
-**Volcanic heat slows or prevents succession:**
-
-| Distance from Heat | Succession Speed |
-|-------------------|------------------|
-| Crater center | None (too hot) |
-| Upper flanks | Very slow |
-| Lower flanks | Moderate |
-| Beyond volcano | Normal |
-
-**Volcanic activity pauses succession:**
-- **Dormant/Minor Activity:** Succession progresses (except crater)
-- **Major Activity:** Succession halted
-- **Eruption Imminent/Erupting:** Succession completely stopped
-
-**Weather accelerates succession:**
-- ⛈️ Storms speed up weathering and erosion
-- 🌧️ Rain helps plant growth
-
-## Managing Succession
-
-### Global Volcano Control
-
-Turn recovery on or off for the whole volcano (Paper plugin):
-```
-/volcano <volcano_name> set recovery.enabled <on|off>
-```
-
-**Disable if you want to:**
-- Keep the raw volcanic landscape
-- Build on volcanic terrain
-- Study the volcanic features
-
-**Enable if you want:**
-- Natural landscape recovery
-- Vegetation to return
-- Realistic healing process
-
-### Per-Vent Control
-
-Control recovery around one vent; it follows the volcano until set:
-```
-/volcano <volcano_name> vent <vent> set recovery.enabled <on|off|inherit>
-```
-
-Useful if you have multiple vents and want different behaviors.
-
-### Manual Succession Tool
-
-Speed up succession in specific areas:
-
-1. **Get the recovery tool:**
-```
-/typhon recover on
-```
-
-2. **Use the tool** - Right-click volcanic terrain to let plants return there
-
-3. **Put it away when done:**
-```
-/typhon recover off
-```
-
-Or run it once at a position: `/volcano <volcano_name> recover here`.
-
-![Manual succession tool](placeholder-manual-succession.png)
-
-**Use cases:**
-- Speed up recovery in specific areas
-- Create contrast between recovered and raw terrain
-- Build artistic landscapes
-- Prepare building sites
+See [Ecological Succession](../volcano/succession.md) for more.
 
 ## Building on Volcanic Terrain
 
@@ -355,13 +238,11 @@ If you triggered special events, the aftermath is more dramatic:
 - [ ] Assess damage to structures
 
 **Recovery decisions:**
-- [ ] Enable/disable succession based on goals
-- [ ] Use manual succession tool for targeted recovery
+- [ ] Set `speed.succession` for the world if you want plants back faster or slower
 - [ ] Plan building locations if desired
 
 **Maintenance:**
 - [ ] Set volcano to desired activity level
-- [ ] Configure succession settings
 - [ ] Prepare for next eruption cycle (if polygenetic)
 
 ## What's Next?

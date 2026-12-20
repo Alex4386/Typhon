@@ -63,5 +63,5 @@ grow one.
 
 ## Succession
 
-[Ecological succession](./succession.md) still reads the status: it is slower while a vent erupts
-or an eruption is imminent, and it skips the crater of an active vent.
+[Ecological succession](./succession.md) does not read the status. Hot ground and volcanic gas
+hold plants back near an active vent.

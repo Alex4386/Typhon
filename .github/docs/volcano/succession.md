@@ -3,68 +3,53 @@
 
 # Ecological Succession
 
-Ecological succession is the process of landscapes recovering after volcanic devastation, where life gradually reclaims volcanic wastelands through predictable patterns.
-
-Typhon simulates this natural recovery process.
+Plants come back on ground an eruption killed. How fast depends on the age of the ground, what it
+is made of, the climate, and how far it is to plants that survived. Nothing is drawn at random, and
+there is nothing to trigger by hand. It works the same under the plugin and under the Fabric mod.
 
 <img src="/.github/docs/volcano/assets/succession.png" width="400" />
 
-## Recovery Stages
+## What kills plants
 
-Volcanic landscapes recover through ecological succession stages:
+- Lava, debris avalanches and deposits that land hot kill everything they cover.
+- Fresh ash kills by its real thickness: 10 cm kills moss and lichens, 30 cm grass and most shrubs,
+  70 cm trees. Under thinner ash the plants live on.
+- Hot ground, volcanic gas and pyroclastic surges kill plants where they reach.
 
-### Primary Succession
+## What grows back
 
-Pioneer species colonize barren volcanic rock:
-- Lichens and mosses create initial soil
-- Hardy plants with wind-dispersed seeds follow
-- Each plant generation contributes to soil building
+Each kind of plant comes back on its own, so the order is not fixed. On new lava it usually goes:
 
-Typhon simulates this gradual recovery by some of the volcanic rocks are turning into cobbled variants. and then into grass blocks over time.
+1. Moss: a moss carpet, or the mossy form of cobblestone and stone bricks.
+2. Soil: volcanic rock and ash turn to coarse dirt.
+3. Grass: grass blocks and short grass.
+4. Shrubs and trees: the ones the biome grows itself.
 
-**Implementation**:
-- Grass blocks gradually appearing on weathered materials
-- Initial vegetation in natural succession patterns
-- Soil formation building upon previous generations
+Nothing grows on blocks a player placed.
 
-### Secondary Succession
+## What makes it faster or slower
 
-More complex communities develop as soil improves:
-- Shrubs and small trees replace initial colonizers
-- Larger tree species establish
-- Animal life returns as habitat develops
+- **Climate**: warm, wet biomes are fastest. Cold or dry ones are several times slower; dry ground
+  can stay moss for a very long time.
+- **Ground**: fine ash and old soil green faster than lava or coarse scoria.
+- **Survivors**: ground next to surviving plants greens first. Trees spread over tens of metres,
+  shrubs hardly at all.
+- **Heat and gas**: hot ground and volcanic gas hold it back. When they are gone, it catches up at
+  once.
+- **Tree line**: where the growing season is too cold or too short, no new trees grow. Grass and
+  shrubs still do.
 
-**Implementation**:
-- Transition from grass to diverse vegetation
-- Tree growth in progressed succession areas
-- Return to natural-looking landscape over time
+With the default `speed.succession` (10), grass covers new lava in a warm biome in about a month of
+server uptime, and forest takes most of a year. A chunk that was not loaded catches up when it
+loads.
 
-## Volcanic Activity Impact
+## Settings
 
-Succession processes are influenced by volcanic activity:
-
-- **Active Zones Resist Recovery**: Areas with high [heat values](./status.md) and intense [geothermal activity](./geothermal.md) resist succession
-
-- **Activity Pauses Recovery**: Succession halts during `major activity` or `eruption imminent/erupting` states
-
-- **Zoned Recovery**: Succession advances faster at greater distances from heat sources, progressing from edges inward
-
-## Managing Succession in Your World
-
-Recovery is the Paper plugin's. Its one switch is the node `recovery.enabled`.
-
-### For a whole volcano
+`speed.succession` is set per world (see [settings](/.github/docs/settings.md)):
 ```
-/volcano <v> set recovery.enabled <on|off>
+/typhon settings world [world] speed.succession <speed>
 ```
-`/volcano <v> recover` shows whether it is on.
+0 stops plants coming back. Lowering it never takes plants away again.
 
-### For one vent
-A vent follows its volcano until set:
-```
-/volcano <v> vent <vent> set recovery.enabled <on|off|inherit>
-```
-
-### By hand
-- At a position: `/volcano <v> recover here [at <x> <y> <z> [world]]`.
-- With the recovery tool: `/typhon recover on` gives it to you; use it on volcanic ground. `/typhon recover off` takes it back.
+The inspect tool's `plants` layer shows what grows at a block and what holds it back (see
+[inspect](/.github/docs/inspect.md)).

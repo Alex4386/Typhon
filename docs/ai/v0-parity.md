@@ -85,8 +85,8 @@ Keep: real, build it physically. Change: real effect, wrong mechanism in v0.9.x.
 | PDC at the sea | Change | Dense underflow plus dilute surge over the water |
 | Heat kills marine life | Keep | By water temperature |
 | Eggs on hot ground | Keep | Above a lethal temperature only |
-| Tree line at Y 170 | Change | From climate temperature and a 6.5 °C/km lapse rate |
-| Rain speeds up succession | Keep | Mostly from biome rainfall |
+| Tree line at Y 170 | Change | From climate temperature and a 6.5 °C/km lapse rate; built in P25 |
+| Rain speeds up succession | Drop | Rates from biome downfall only, never live rain; built in P25 |
 | Rain turns burning into damage | Drop | Contact burn from ground temperature, whatever the weather |
 | Copper golem oxidation | Keep | Same gas dose as copper blocks |
 | Terrain smoothing | Change | Loose deposits settle to their angle of repose |
@@ -262,11 +262,19 @@ Duplicates are merged. Each entry gives what the player saw in v0.9.x and a prop
   - No trees where the growing-season mean is below about 6–7 °C (Körner and Paulsen 2004).
   - Above that, grass only up to a lower threshold.
 - Stage: products (succession).
+- Built in P25:
+  - The growing season comes from a sinusoidal year around the biome's annual mean.
+  - Trees need 6.4 °C and 94 days (Körner 2012), herbs and shrubs 45 days.
+  - Above the tree line herbs and shrubs grow, not grass only.
 
 **Rain speeds up succession**
 - v0: erosion, soil and tree chances were ×1.5 while it rained.
 - Proposal: take the weathering and growth rates from precipitation. Use biome downfall × `water.rainMax`, which recharge already uses, plus a live-weather factor once the host reports it.
 - Stage: products (succession).
+- Dropped in P25:
+  - Succession runs over decades and catches up from age when a chunk loads.
+  - The weather of that time cannot be replayed, so the rates use biome downfall only.
+  - There is no live-weather factor.
 
 **Terrain smoothing helper** (used by ash fall, PDC deposits, dome and soil spread)
 - v0: rough ground in a circle was levelled toward the mean of its neighbours. Pits were filled with dirt or tuff, and peaks were cut.
@@ -426,8 +434,8 @@ These exist in v1 but behave differently. Duplicates are merged.
 | No snow on warm ground | 2.9, 2.10 | S5 |
 | Mob spawn suppression | 2.10 | S5 |
 | Dropped food cooking | 2.10 | S5 |
-| Succession scheduler and stages 1–3, warm fringe | Scope note, 2.10 gating, 2.12, 7.3 | S5 gating, products rebuild |
-| Succession tool `/typhon recover` | 7.2, section 8 | S6, S7 |
+| Succession scheduler and stages 1–3, warm fringe | Scope note, 2.10 gating, 2.12, 7.3 | S5 gating; rebuilt in P25 (`docs/v1/products.md`) |
+| Succession tool `/typhon recover` | 7.2, section 8 | S6, S7; deleted in P25, the inspect tool's `plants` layer replaces it |
 | Fumaroles on slide scars (not a v0 feature) | Owner decisions (permeability, stress) | products |
 | Geothermal switches as settings | 2.11, 7.3 | S5 |
 | `dike` / `magmachamber` placeholders → `plumbing`, `intrude` | 7.3 | S6 |

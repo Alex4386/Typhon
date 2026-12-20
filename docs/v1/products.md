@@ -7893,9 +7893,9 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
 ### P25: vegetation succession
 
 - Goal: life returns by age, substrate, climate and distance to survivors.
-- Physics: rates by substrate (del Moral & Grishin 1999; Walker & del Moral 2003, **verify**), seed
-  rain by distance (del Moral & Wood 1993, **verify**), suppression by heat, gas and fresh ash; tree
-  line at about 6.4–6.7 °C growing-season mean (Körner & Paulsen 2004).
+- Physics: rates by substrate (del Moral & Grishin 1999; Walker & del Moral 2003 ch. 2 and 5, read),
+  seed rain by distance (Fuller & del Moral 2003, read; see the corrections in P25e), suppression by
+  heat, gas and fresh ash; tree line at 6.4 °C growing-season mean and 94 days (Körner 2012, read).
 - Data and code: stage as a function of ledger age and substrate, rates and `StateHash.unit`
   thresholds; catch-up from age on chunk load; regression on new ash, heat or gas. Change
   `speed.succession` default from 100 to 10 (D38). Biome change stays behind `world.biomeChanges`
@@ -8043,6 +8043,58 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
   chunk is gone over), `CommandTreeTest`. The tree line is covered by `SuccessionTest` only: the
   game test world has no scale for elevation. The Paper side was not tried on a live server in this
   step.
+
+#### As built, P25e
+
+- Docs only, no code change.
+- The thresholds table (`docs/ai/subsurface-design.md` 2.12) has the P25 rows: burial, heat limits,
+  seed rain, rates and anchors, substrate, lag, tree line, season, ecotone, the herbs' season,
+  `speed.succession`, the engine's budget and the flags of P25a-d. The legacy row of
+  `recovery.soilChance`, `recovery.treeChance` and the old bomb timers is gone; none of them is in
+  the code any more.
+- `docs/ai/foundation-design.md` 2.4: `speed.succession` is 10 and world scope; the layering example
+  uses `speed.hydrothermal`, a volcano setting.
+- `docs/ai/v0-parity.md`: "Rain speeds up succession" is dropped, the tree line is built, the
+  recovery tool is replaced by the inspect tool's `plants` layer.
+- `.github/docs/volcano/succession.md` rewritten. `status.md` no longer says succession reads the
+  status; `installation.md` no longer lists succession in the plugin's own folder. The experience
+  guide (`experience/04-post-eruption.md` and its index) loses the recovery switch and tool.
+
+Corrections to the stage plan, found while reading the sources and the code:
+
+1. Seed rain by distance comes from Fuller & del Moral 2003, Table 3, not del Moral & Wood 1993.
+   - Cover 18 years after the eruption: 81.8 % in refugia; 25.5, 13.8, 10.3 and 8.2 % at 1-5, 6-10,
+     11-15 and 16-20 m; 4.24 % beyond 100 m. The excess falls about as 1/d, not exponentially.
+   - Del Moral & Wood 1993 gives cover by isolation and the amelioration lag (2-7 years).
+   - Shrubs spread only vegetatively. Trees fall off over 30-180 m.
+   - Distances are metres, so at 10 m a block the near effect is 0-2 blocks.
+2. Coarse tephra (scoria, lapilli) is as slow as lava, not faster (del Moral & Grishin 1999). Fine
+   ash is fast, and tephra over lava speeds it up.
+3. A'a against pāhoehoe depends on moisture (Aplet et al. 1998, not read). Lava texture is not
+   recorded, so there is one lava class.
+4. Rates use biome downfall, never live rain: catch-up from age cannot replay the weather. The v0
+   "rain ×1.5" roll is gone.
+5. The order is not a fixed chain. On Kilauea Iki algae came first, woody plants before grass
+   (Smathers & Mueller-Dombois 1974). Each life form has its own cover; soil is the block change
+   vascular plants need, not a stage.
+6. The clock of each life form starts when the deposit has cooled below its heat limit, not at the
+   deposit's time.
+7. Ash kills by true thickness (Grishin et al. 1996, Table 7); thin ash is recovery, not a reset.
+8. `DepositGround.lastAtS` moves on every booking and cannot be the succession clock. The ledger got
+   its own plant fields (`deposit.ground` version 4).
+9. The tree line is a growing-season mean (Körner 2012: 6.4 ± 0.7 °C, at least 94 days), not an
+   annual mean. `HostWorld.celsius` behaves like an annual mean, so the season is derived (owner
+   decision 1). Above the tree line herbs and shrubs grow, not grass only.
+10. `speed.succession` was registered with volcano scope; ledger cells belong to the world. It is
+    world scope now, default 10.
+11. The shown stage never goes backwards except through a disturbance, so lowering the speed takes
+    nothing away.
+12. Only cobblestone and stone bricks have mossy forms, so moss is mostly a carpet on top.
+13. The time anchors (Sakurajima, Kamchatka, Mount St. Helens, Ksudach) are not rate laws; the climate
+    and substrate factors stay calibrations fitted to them.
+14. `world.biomeChanges` has nothing to do in P25.
+
+- Tests: `SettingsDocTest`.
 
 #### Owner decisions, P25 (owner: pending review)
 

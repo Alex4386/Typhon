@@ -93,7 +93,7 @@ The volcano is becoming dangerous. This is your warning to evacuate.
   - Nausea and poison
   - Faster tool corrosion on iron and copper tools
   - Death to nearby trees and plants
-- ⚠️ **No ecological succession** - Nothing grows while volcano is active
+- ⚠️ **No ecological succession** on hot or gassy ground - nothing grows back there
 
 ![Major activity volcano](placeholder-major-activity.png)
 
