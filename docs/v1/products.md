@@ -8719,6 +8719,57 @@ setting (D9).
   not run here.
 - Papers (D39): none new; the passage threshold leans on Keszthelyi 1994 Table 5-1 (read).
 
+P18d as built (2026-12-20): downcutting where a tube has headspace; inflation where it is full.
+
+- A cell cuts its floor when all of these hold in its update:
+  - it had a roof over headspace when the update began (a free surface);
+  - its melt came from a vent and moved;
+  - the melt went to a lower bed.
+- Rate: 10 cm/day (`LavaConfig.tubeDowncutMPerS`, flagged, D23), over the tube's width. A lone 4 m tube in a
+  10 m cell lowers the cell's floor by 4 cm/day. A run of roofed cells cuts the whole cell.
+- Base level: a stream cuts no deeper than the bed it runs out onto. A flat bed is not cut, and the end
+  of a tube cuts no lower than the open channel past it.
+- The cut is booked in metres per cell: the veneer goes below 0, down to minus one block. The melt deepens
+  by the cut; its surface and the roof stay where they were.
+- The eroded rock joins the melt at the solidus, so the melt pays its latent heat (Keszthelyi 1994, thesis
+  eq. 5.11). `Stats.erodedM3` books the volume: erupted + eroded = pending + field + rock + dropped + removed.
+- Through the whole floor block, the cell moves down onto the block under it. The floor block is converted
+  to the lava shown, and the column keeps its place in the world. Only natural ground is cut: at a
+  player's block the cut stops.
+- A full tube neither cuts nor makes skylights. It inflates through the head rule, as before.
+- Display: a cell cut into its floor block is drawn from its real top, so the display does not jump when it
+  moves down.
+- `lava.cells` format 6 (the veneer may be below 0); lava field format 4 (`erodedM3` in the totals).
+- Results:
+  - Keszthelyi benchmark (long): 1.18 °C/km after ten days, inside 0.44–1.2. It was 0.81 without the cut;
+    melting the cut rock costs about 0.37 °C/km. The steady roof is unchanged.
+  - Keszthelyi calls this heat negligible below 1 m/day. By his eq. 5.11 at 10 cm/day under a 4 m tube it
+    is about 5 kW per metre of tube, against about 9 kW/m for each °C/km at 3 m³/s. So it is not
+    negligible here.
+- Owner questions, recommended answers taken (owner: pending review):
+  - Question 4: a tube that cuts through a whole floor block moves down onto the block under it, and the
+    eroded rock joins the melt.
+  - Question 5: tumulus clefts and breakouts wait for Rossi & Gudmundsson 1996 and Hon et al. 1994 (D39). No
+    2–4 bar breakout check. Inflation itself happens through the head rule.
+- Plan deviations:
+  - The plan's condition "a cell with headspace" alone also cut flat inflating sheets. There a full tube's
+    crust stands as a roof for a moment, whenever a cell passes melt on before it is fed again. The cut
+    therefore needs headspace at the start of the update, and a lower bed downstream (base level).
+  - The plan cut the whole cell at 10 cm/day. The cut is over the tube's width instead, which matches the
+    4 m sub-grid tube of the beam check. Over the whole cell the benchmark cooled 1.74 °C/km, outside the
+    band.
+  - Tests cut faster than 10 cm/day so that a few hours show it; the default rate has its own check.
+- Tests: `LavaTubeTest`:
+  - A roofed channel cuts at the rate near the vent and never faster elsewhere. Its end cuts no lower than
+    the open channel past it, and the books hold. A replay is bit-identical.
+  - A flat trough fed by its vent under a standing crust inflates and does not cut its floor.
+  - A tube at the lip of a cliff cuts down through blocks to the basin floor. Each floor block becomes
+    lava, the column is drawn right, and a floor a player built stops the cut.
+- Failures: none new. The 18 lava failures from P16 fail with the same messages. The tick guard and
+  `LavaTickBenchmark` were not run here.
+- Papers (D39): Keszthelyi 1994 thesis section 5.3.8 read again (eq. 5.11). Not available: Kerr 2001 and
+  Kauahikaua et al. 1998 (owner: no access), Rossi & Gudmundsson 1996.
+
 ### P19: lava underfill, laze, rootless and littoral cones
 
 - Goal: lava into caves; lava meeting the sea.
