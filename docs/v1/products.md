@@ -10011,7 +10011,7 @@ Plan corrections:
   so it has no heat to give. The conductive rate (0.015–0.03 mm/s) is not used, and the "5 cm hot fall" test is not
   built. This agrees with Ruiz, where tephra under 10 cm made no lahars.
 - The rate is read as water, not snow: the paper does not say, and its sums fit water.
-- Wet-tephra slides are not built (decision 9: after P22, which has not landed).
+- Wet-tephra slides are not built (decision 9: after P22; only P22a's solver is in so far).
 - The melt is booked as heat taken from the layer, not "heat passed − heat field": the layer carries its cooling,
   so the books close without a second pass.
 
