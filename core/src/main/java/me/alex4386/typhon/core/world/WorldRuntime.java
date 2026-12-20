@@ -100,6 +100,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final GasField gas;
     /** The geothermal features: what warm, wet and gassy ground is, and what of it stands in the world. */
     public final Geothermal geo;
+    /** Vegetation succession on the ground the ledger killed (products plan P25). */
+    public final me.alex4386.typhon.core.succession.SuccessionWorld succession;
     /** The magma: resolved cells, reservoirs, deformation, and the plumbing of each volcano. */
     public final PlumbingWorld plumbing;
     /** What eruptions throw, fall and flow, and the deposit ledger they book into ({@code lava.deposits}). */
@@ -427,11 +429,6 @@ public final class WorldRuntime implements AutoCloseable {
                         return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
                     }
                 }));
-        // the roofs' collapses (products P7) and the glass the density currents broke (P13c)
-        writes.receipt(BlockWriter.ALTER, (x, y, z, kind, mode, done) -> {
-            products.deposits().receipt(x, y, z, kind, mode, done);
-            products.pdc().receipt(x, y, z, kind, mode, done);
-        });
         // the collapse of erupting columns runs over the ground as dense density currents, off the tick (products P11)
         products.pdc(new me.alex4386.typhon.core.products.pdc.Pdc(products.solvers, products.ledger,
                 new me.alex4386.typhon.core.products.pdc.Pdc.World() {
@@ -628,6 +625,60 @@ public final class WorldRuntime implements AutoCloseable {
         engines.add(gas, 0.25);
         // after the fields it names its cells from
         engines.add(geo, 0.25);
+        // after what kills plants (lava, deposits, geothermal ground) and the fields that hold them back
+        this.succession = new me.alex4386.typhon.core.succession.SuccessionWorld(lava.deposits, writes,
+                new me.alex4386.typhon.core.succession.SuccessionWorld.World() {
+                    @Override
+                    public double speed() {
+                        return settings.get(Settings.SPEED_SUCCESSION);
+                    }
+
+                    @Override
+                    public double metresPerBlock(int x, int z) {
+                        ScaleDomain domain = domainAt(x, z);
+                        return domain != null ? domain.scale.metresPerBlock() : settings.get(Settings.SCALE_HORIZONTAL);
+                    }
+
+                    @Override
+                    public double elevationM(int x, int y, int z) {
+                        ScaleDomain domain = domainAt(x, z);
+                        return domain != null ? domain.scale.elevationM(y) : Double.NaN;
+                    }
+
+                    @Override
+                    public double climateC(int x, int z) {
+                        return surface.climateC(x, z);
+                    }
+
+                    @Override
+                    public double downfall(int x, int z) {
+                        return surface.downfall(x, z);
+                    }
+
+                    @Override
+                    public boolean tolerates(int x, int y, int z) {
+                        return me.alex4386.typhon.core.geo.EffectRules.plantsTolerate(heat.temperatureC(x, y, z),
+                                gas.ppm(me.alex4386.typhon.core.gas.GasSpecies.SO2, x, y + 1, z));
+                    }
+
+                    @Override
+                    public int minY() {
+                        return world.minY();
+                    }
+
+                    @Override
+                    public int maxY() {
+                        return world.maxY();
+                    }
+                });
+        engines.add(succession, me.alex4386.typhon.core.succession.SuccessionWorld.SHARE);
+        // the roofs' collapses (products P7), the glass the density currents broke (P13c) and the plants that grew back (P25)
+        me.alex4386.typhon.core.succession.SuccessionWorld plants = succession;
+        writes.receipt(BlockWriter.ALTER, (x, y, z, kind, mode, done) -> {
+            products.deposits().receipt(x, y, z, kind, mode, done);
+            products.pdc().receipt(x, y, z, kind, mode, done);
+            plants.receipt(x, y, z, kind, mode, done);
+        });
         // last: it draws what the tick made of the magma
         engines.add(express, 0.25);
         caves.ownLava(column -> lava.taken(Keys.columnX(column), Keys.columnZ(column))
@@ -1329,6 +1380,7 @@ public final class WorldRuntime implements AutoCloseable {
         lava.deposits.columnLoaded(cx, cz);
         plumbing.written.columnLoaded(cx, cz);
         products.deposits().chunkLoaded(cx, cz);
+        succession.chunkLoaded(cx, cz);
         service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
 
@@ -1344,6 +1396,7 @@ public final class WorldRuntime implements AutoCloseable {
         lava.deposits.columnLoaded(sx, sz);
         plumbing.written.columnLoaded(sx, sz);
         products.deposits().chunkLoaded(sx, sz);
+        succession.sectionLoaded(sx, sy, sz);
         service.chunkLoaded(sx, sz);
     }
 
@@ -1351,6 +1404,7 @@ public final class WorldRuntime implements AutoCloseable {
         reads.chunkUnloaded(cx, cz);
         radiant.sections.chunkUnloaded(cx, cz);
         products.deposits().chunkUnloaded(cx, cz);
+        succession.chunkUnloaded(cx, cz);
         windows.chunkUnloaded(cx, cz);
         cells.columnUnloaded(cx, cz);
         int min = world.minY(), max = world.maxY();

@@ -7974,6 +7974,39 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
   10 %, the heat gate, survivors, the tree line ±300 m, vanilla seasons, ×10 speed at a tenth of
   the time, the anchors).
 
+#### As built, P25c
+
+- `core/succession/SuccessionWorld`: an engine ("succession", share 0.05 of the world's slice, an
+  estimate) after the geothermal engine.
+  - A chunk that loads is queued. Every 1200 steps (a minute) the loaded chunks are queued again
+    (performance, flag). A chunk the ledger holds nothing of is dropped at once.
+  - A chunk is gone over in pieces within the budget: its regions, its columns, a distance grid in
+    rows, then its columns one by one. It resumes on the next step.
+  - Only the surface entry of a column counts (its highest in memory). Columns under water or with
+    blocks still owed are left.
+- Distance to survivors: a two-pass chamfer transform (steps of 1 and √2 blocks, within 8 % of the
+  straight distance) over the chunk and a margin of three tree e-foldings (195 m), at most 24
+  blocks. Beyond the margin there is no source. Ground the ledger never touched counts as standing
+  vegetation, water and bare rock included (flag). Regions on disk are asked for and the chunk waits.
+- A stage is written only where the model's stage passes the shown one. The stage with the clocks at
+  the deaths is an upper bound (heat only starts them later), so the bisection runs only where that
+  bound passes it.
+- Hot ground or acid gas (`EffectRules.plantsTolerate` on the heat field and the SO2 over the
+  column) holds the stage; when it clears, the stage the age gives comes at once.
+- Writes through `BlockWriter.ALTER`, new ops:
+  - `MOSS`: the mossy variant of cobblestone and stone bricks, else a moss carpet on top.
+  - `SOIL`: the palette's volcanic stand-ins to coarse dirt (`AlterationTable.weathers` by kind for
+    a host's own blocks). Written with the first vascular stage.
+  - `HERB`: coarse dirt and dirt to a grass block, short grass on top.
+  - `SHRUB`, `TREE`: host routines (P25d).
+  - The shown stage is booked on the write's receipt; a refused write is tried at the next sweep.
+- The microsite numbers use one fixed seed: the host gives the core no world seed (flag).
+- Inspect: a `plants` layer with the stage shown and due, cover by life form, effective age,
+  distance to surviving vascular plants, tree-line margin and what holds the stage back.
+- Tests: `SuccessionWorldTest` (a chunk loaded after 60 years against one kept loaded, writes only
+  where the stage moved, a refused write tried again, SO2 and hot ground hold, a 6×7-chunk flow
+  within a units budget and a 20 µs budget, inspect), `AlterationTableTest`.
+
 #### Owner decisions, P25 (owner: pending review)
 
 Taken from the P25 plan's recommended answers; they bind the later substeps.

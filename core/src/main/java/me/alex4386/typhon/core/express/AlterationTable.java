@@ -38,7 +38,8 @@ public final class AlterationTable {
         return switch (op) {
             case BAKE, KILL_TREE -> Plants.KILL;
             case CONTACT, CONTACT_AUREOLE, CONTACT_INNER, BURN_TREE -> Plants.REMOVE;
-            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK -> Plants.KEEP;
+            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK, MOSS, SOIL, HERB, SHRUB,
+                    TREE -> Plants.KEEP;
         };
     }
 
@@ -50,7 +51,7 @@ public final class AlterationTable {
     public static boolean herbs(Alteration op) {
         return switch (op) {
             case BAKE, CONTACT, CONTACT_AUREOLE, CONTACT_INNER, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
-            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK -> false;
+            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK, MOSS, SOIL, HERB, SHRUB, TREE -> false;
         };
     }
 
@@ -153,9 +154,61 @@ public final class AlterationTable {
             case SCORCH -> scorch(name);
             case MELT_SNOW -> melt(name);
             case EVAPORATE -> name.equals("water") ? "air" : null;
-            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK -> null;
+            case MOSS -> mossy(name);
+            case SOIL -> soil(name);
+            case HERB -> name.equals("coarse_dirt") || name.equals("dirt") ? "grass_block" : null;
+            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR, WRECK, SHRUB, TREE -> null;
         };
         return to == null ? null : NS + to;
+    }
+
+    /**
+     * The id of the block a succession op lays on top of {@code blockId}, in the air over it, or null: a moss carpet where
+     * the block has no mossy variant ({@link Alteration#MOSS}), short grass on a grass block ({@link Alteration#HERB}).
+     * Vanilla's mossy blocks are only cobblestone and stone bricks, so on the palette's rock moss is a carpet.
+     *
+     * @param blockId the block's id after {@link #target} applied, as "minecraft:grass_block"
+     */
+    public static String above(Alteration op, String blockId) {
+        if (blockId == null) return null;
+        return switch (op) {
+            case MOSS -> target(Alteration.MOSS, blockId) == null && !blockId.startsWith(NS + "mossy_") ? NS + "moss_carpet" : null;
+            case HERB -> (NS + "grass_block").equals(blockId) ? NS + "short_grass" : null;
+            default -> null;
+        };
+    }
+
+    /**
+     * Whether a palette kind weathers to soil under {@link Alteration#SOIL}: the volcanic rock and tephra deposits lie in
+     * (lava rock, scoria, pumice, ash, tuff, debris). For a host that places its own blocks for them, which have no
+     * vanilla id rule; the block becomes coarse dirt. Obsidian is left: glass this dense weathers slowest (flag).
+     */
+    public static boolean weathers(BlockKind kind) {
+        return switch (kind) {
+            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, RED_SCORIA, PUMICE, ASH, TUFF, HYALOCLASTITE, DEBRIS -> true;
+            default -> false;
+        };
+    }
+
+    /** Cobblestone and stone bricks grow their mossy variant, with their walls, slabs and stairs. */
+    private static String mossy(String name) {
+        if (name.equals("cobblestone") || name.equals("cobblestone_wall") || name.equals("cobblestone_slab")
+                || name.equals("cobblestone_stairs") || name.equals("stone_bricks") || name.equals("stone_brick_wall")
+                || name.equals("stone_brick_slab") || name.equals("stone_brick_stairs")) return "mossy_" + name;
+        return null;
+    }
+
+    /**
+     * The palette's vanilla stand-ins for volcanic rock and tephra ({@code platform.Palette}) weather to coarse dirt: basalt,
+     * smooth basalt and blackstone (lava rock, scoria), andesite, granite (rhyolite), tuff, gravel (debris) and the
+     * concrete powders of ash and pumice. The soil an old ground keeps is left as it is.
+     */
+    private static String soil(String name) {
+        return switch (name) {
+            case "basalt", "smooth_basalt", "blackstone", "andesite", "granite", "tuff", "gravel", "black_concrete_powder", "gray_concrete_powder",
+                    "light_gray_concrete_powder", "white_concrete_powder" -> "coarse_dirt";
+            default -> null;
+        };
     }
 
     /** For a host whose block names are upper-case enum constants. */

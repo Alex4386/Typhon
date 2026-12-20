@@ -55,6 +55,15 @@ public final class InspectSample {
      */
     public double ashM = Double.NaN, ashLoadPa = Double.NaN, ashWetShare = Double.NaN, ashFluorideKgPerM2 = Double.NaN, roofLoadPa = Double.NaN,
             airborneAshKgPerM3 = Double.NaN;
+    /**
+     * The plants of the column (vegetation succession, products P25): the stage shown and the one the model gives now
+     * (−1 bare, 0 moss, 1 herbs, 2 shrubs, 3 trees; NaN where nothing was killed), the cover of each life form (0..1),
+     * the effective age (years), the distance to surviving vascular plants (m, +∞ for none near), how far the growing
+     * season is above the tree line's (K), and what holds the stage ({@code SuccessionWorld.Hold} ordinal).
+     */
+    public double plantShown = Double.NaN, plantComputed = Double.NaN, plantCryptogam = Double.NaN, plantHerb = Double.NaN, plantShrub = Double.NaN,
+            plantTree = Double.NaN, plantAgeYears = Double.NaN, plantSourceM = Double.NaN, plantTreelineK = Double.NaN;
+    public int plantHold;
     /** Blocks the sample lies below the looked-at block, and the same in metres. */
     public int probeDepth;
     public double probeM;
@@ -68,7 +77,8 @@ public final class InspectSample {
             JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, ASH = 49,
             ASH_LOAD = 50, ASH_WET = 51, ASH_FLUORIDE = 52, ROOF_LOAD = 53, AIRBORNE_ASH = 54, FORECAST_PDC_LOW = 55,
             FORECAST_PDC_HIGH = 56, WRITTEN_UP = 57, WRITTEN_EAST = 58, WRITTEN_NORTH = 59, OWED_UP = 60, STEP_UP = 61, STEP_SIDE = 62,
-            CRACK_DEPTH = 63, RIDGE = 64, SLOTS = 65;
+            CRACK_DEPTH = 63, RIDGE = 64, PLANT_SHOWN = 65, PLANT_COMPUTED = 66, PLANT_CRYPTOGAM = 67, PLANT_HERB = 68, PLANT_SHRUB = 69,
+            PLANT_TREE = 70, PLANT_AGE = 71, PLANT_SOURCE = 72, PLANT_TREELINE = 73, PLANT_HOLD = 74, SLOTS = 75;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -78,7 +88,8 @@ public final class InspectSample {
             "stressDamage", "forecast", "forecastLowS", "forecastHighS", "windMPerS", "windFromRad", "jetMPerS", "tropopauseM", "heightM", "airC",
             "airPa", "humidity", "rainMPerS", "thunder", "ashM", "ashLoadPa", "ashWetShare", "ashFluorideKgPerM2", "roofLoadPa", "airborneAshKgPerM3",
             "forecastPdcLowM", "forecastPdcHighM", "writtenUp", "writtenEast", "writtenNorth", "owedUp", "stepUpM", "stepSideM", "crackDepth",
-            "ridge"};
+            "ridge", "plantShown", "plantComputed", "plantCryptogam", "plantHerb", "plantShrub", "plantTree", "plantAgeYears", "plantSourceM",
+            "plantTreelineK", "plantHold"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -148,6 +159,16 @@ public final class InspectSample {
         v[STEP_SIDE] = (float) f.stepSideM;
         v[CRACK_DEPTH] = f.crackDepth;
         v[RIDGE] = f.ridge;
+        v[PLANT_SHOWN] = (float) plantShown;
+        v[PLANT_COMPUTED] = (float) plantComputed;
+        v[PLANT_CRYPTOGAM] = (float) plantCryptogam;
+        v[PLANT_HERB] = (float) plantHerb;
+        v[PLANT_SHRUB] = (float) plantShrub;
+        v[PLANT_TREE] = (float) plantTree;
+        v[PLANT_AGE] = (float) plantAgeYears;
+        v[PLANT_SOURCE] = (float) plantSourceM;
+        v[PLANT_TREELINE] = (float) plantTreelineK;
+        v[PLANT_HOLD] = plantHold;
         return v;
     }
 
@@ -227,6 +248,16 @@ public final class InspectSample {
         f.stepSideM = at(v, STEP_SIDE);
         f.crackDepth = whole(v, CRACK_DEPTH);
         f.ridge = whole(v, RIDGE);
+        plantShown = at(v, PLANT_SHOWN);
+        plantComputed = at(v, PLANT_COMPUTED);
+        plantCryptogam = at(v, PLANT_CRYPTOGAM);
+        plantHerb = at(v, PLANT_HERB);
+        plantShrub = at(v, PLANT_SHRUB);
+        plantTree = at(v, PLANT_TREE);
+        plantAgeYears = at(v, PLANT_AGE);
+        plantSourceM = at(v, PLANT_SOURCE);
+        plantTreelineK = at(v, PLANT_TREELINE);
+        plantHold = whole(v, PLANT_HOLD);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

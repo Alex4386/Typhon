@@ -123,6 +123,16 @@ public final class DepositLedger {
 
     // ---- temperature ----
 
+    /** The thermal diffusivity the ledger cools its deposits with (m²/s). */
+    public double diffusivity() {
+        return context.diffusivity();
+    }
+
+    /** The air over a column (°C), as the ledger cools its deposits toward it. */
+    public double ambientC(int x, int z) {
+        return context.ambientC(x, z);
+    }
+
     /** The temperature of a column's top deposit now (°C), with the ledger's diffusivity. */
     public double temperatureC(Column g, double ambientC) {
         return temperatureC(g.frozenC, g.slabM, g.frozenAtS, context.diffusivity(), ambientC);

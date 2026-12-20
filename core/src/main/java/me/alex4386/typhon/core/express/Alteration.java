@@ -52,7 +52,24 @@ public enum Alteration {
      * what it carries ({@code products.pdc.Walls}). Only a block a player placed: the host leaves anything else. The core
      * books its glass or rubble into the deposit of its column.
      */
-    WRECK;
+    WRECK,
+    /**
+     * Mosses and lichens settled on the block (vegetation succession, products plan P25): cobblestone and stone bricks
+     * (with their walls, slabs and stairs) become their mossy variant; on any other block the host lays a moss carpet on
+     * top ({@link AlterationTable#above}). Nothing else.
+     */
+    MOSS,
+    /**
+     * The top of new ground weathered to the soil herbs and shrubs need (P25): the volcanic rock and loose tephra the
+     * palette stands on become coarse dirt ({@link AlterationTable#target}, {@link AlterationTable#weathers}). Nothing else.
+     */
+    SOIL,
+    /** Grasses and forbs settled (P25): coarse dirt and dirt become a grass block, short grass grows on top. Nothing else. */
+    HERB,
+    /** Shrubs settled (P25): the host grows its biome's own shrub on the block. A host routine. */
+    SHRUB,
+    /** Trees settled (P25): the host grows its biome's own tree on the block. A host routine. */
+    TREE;
 
     private static final Alteration[] VALUES = values();
 

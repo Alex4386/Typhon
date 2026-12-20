@@ -18,6 +18,8 @@ public enum InspectLayer {
     STRESS,
     /** The ground's displacement, what of it is written to blocks and owed, trace steps, cracks and ridges. */
     GROUND,
+    /** The plants of the column (vegetation succession): the stage shown and the model's, cover, age, survivors, tree line, what holds it. */
+    PLANTS,
     /** The air at the block: wind, the jet at the tropopause, temperature, pressure, rain. */
     WIND,
     /** Fallen tephra at the column: thickness, load, wet share, fluoride, and the load on a roof there. */
@@ -60,6 +62,7 @@ public enum InspectLayer {
             case ASH -> "m";
             case AIRBORNE_ASH -> "ug/m3";
             case GROUND -> "m";
+            case PLANTS -> "stage";
         };
     }
 
@@ -67,7 +70,7 @@ public enum InspectLayer {
      * The layer's primary value at a sample: temperature (°C) for the overview and heat; depth of
      * the water table (m); the worst gas as a share of its damage limit; lava thickness (m); the
      * magma fraction of the cell; the rock's load over its strength; the wind speed (m/s); the
-     * ground's displacement up (m).
+     * ground's displacement up (m); the plants' stage shown (0 bare, 1 moss to 4 trees; NaN where nothing was killed).
      */
     public double value(InspectSample s) {
         return switch (this) {
@@ -81,6 +84,7 @@ public enum InspectLayer {
             case ASH -> s.ashM;
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 * 1e9;
             case GROUND -> s.f.upM;
+            case PLANTS -> s.plantShown + 1;
         };
     }
 
@@ -101,6 +105,7 @@ public enum InspectLayer {
             case ASH -> (int) Math.clamp(Math.round(value * 1000), 0, 255); // a millimetre per step, 25.5 cm and more bright
             case AIRBORNE_ASH -> (int) Math.clamp(Math.round(Math.log10(1 + Math.max(0, value)) * 42), 0, 255); // log: 1e6 ug/m3 bright
             case GROUND -> (int) Math.clamp(Math.round(Math.log10(1 + Math.abs(value) * 100) * 85), 0, 255); // log of the size: 10 m bright
+            case PLANTS -> (int) Math.clamp(Math.round(value * 63), 0, 255); // bare 0, trees bright
         };
     }
 
@@ -116,6 +121,7 @@ public enum InspectLayer {
             case ASH -> Math.clamp(value / 0.5, 0, 1);
             case AIRBORNE_ASH -> Math.clamp(Math.log10(1 + Math.max(0, value)) / 6, 0, 1);
             case GROUND -> Math.clamp(Math.log10(1 + Math.abs(value) * 100) / 3, 0, 1);
+            case PLANTS -> Math.clamp(value / 4, 0, 1);
         };
     }
 }

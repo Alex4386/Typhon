@@ -116,4 +116,36 @@ class AlterationTableTest {
         assertNull(AlterationTable.target(Alteration.ARGILLIZE, "minecraft:stone"), "no id rule: the kind rule places it");
         assertSame(AlterationTable.Plants.KEEP, AlterationTable.plants(Alteration.ARGILLIZE));
     }
+
+    @Test
+    void successionGrowsMossSoilAndGrass() {
+        // mossy variants exist for cobblestone and stone bricks only; anywhere else moss is a carpet on top
+        assertEquals("minecraft:mossy_cobblestone", AlterationTable.target(Alteration.MOSS, "minecraft:cobblestone"));
+        assertEquals("minecraft:mossy_stone_brick_stairs", AlterationTable.target(Alteration.MOSS, "minecraft:stone_brick_stairs"));
+        assertNull(AlterationTable.target(Alteration.MOSS, "minecraft:basalt"));
+        assertEquals("minecraft:moss_carpet", AlterationTable.above(Alteration.MOSS, "minecraft:basalt"));
+        assertNull(AlterationTable.above(Alteration.MOSS, "minecraft:cobblestone"), "the block itself turns mossy");
+        assertNull(AlterationTable.above(Alteration.MOSS, "minecraft:mossy_cobblestone"));
+        // the palette's volcanic stand-ins weather to coarse dirt, ash and pumice powders included
+        for (String rock : new String[] {"basalt", "smooth_basalt", "blackstone", "andesite", "granite", "tuff", "gravel", "black_concrete_powder",
+                "gray_concrete_powder", "light_gray_concrete_powder", "white_concrete_powder"})
+            assertEquals("minecraft:coarse_dirt", AlterationTable.target(Alteration.SOIL, "minecraft:" + rock), rock);
+        assertNull(AlterationTable.target(Alteration.SOIL, "minecraft:dirt"), "old soil stays");
+        assertNull(AlterationTable.target(Alteration.SOIL, "minecraft:obsidian"));
+        assertTrue(AlterationTable.weathers(BlockKind.SCORIA));
+        assertTrue(AlterationTable.weathers(BlockKind.ASH));
+        assertTrue(!AlterationTable.weathers(BlockKind.OBSIDIAN) && !AlterationTable.weathers(BlockKind.ROCK));
+        // herbs: soil to a grass block, short grass on it
+        assertEquals("minecraft:grass_block", AlterationTable.target(Alteration.HERB, "minecraft:coarse_dirt"));
+        assertEquals("minecraft:grass_block", AlterationTable.target(Alteration.HERB, "minecraft:dirt"));
+        assertNull(AlterationTable.target(Alteration.HERB, "minecraft:basalt"), "herbs need soil first");
+        assertEquals("minecraft:short_grass", AlterationTable.above(Alteration.HERB, "minecraft:grass_block"));
+        // shrubs and trees are host routines; none of these touches what stands or burns
+        for (Alteration op : new Alteration[] {Alteration.MOSS, Alteration.SOIL, Alteration.HERB, Alteration.SHRUB, Alteration.TREE}) {
+            assertSame(AlterationTable.Plants.KEEP, AlterationTable.plants(op), op.name());
+            assertTrue(!AlterationTable.herbs(op) && !AlterationTable.burnables(op), op.name());
+        }
+        assertNull(AlterationTable.target(Alteration.TREE, "minecraft:grass_block"));
+        assertNull(AlterationTable.target(Alteration.SOIL, "typhon:scoria"), "a host's own blocks go by kind");
+    }
 }

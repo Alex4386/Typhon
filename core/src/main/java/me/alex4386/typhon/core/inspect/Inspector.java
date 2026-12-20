@@ -16,6 +16,7 @@ import me.alex4386.typhon.core.visual.InspectState;
 import me.alex4386.typhon.core.visual.Viewer;
 import me.alex4386.typhon.core.visual.VisualFeed;
 import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.succession.SuccessionWorld;
 import me.alex4386.typhon.core.world.WorldVolcano;
 
 import java.util.ArrayList;
@@ -277,6 +278,7 @@ public final class Inspector {
         stress(x, y, z, out);
         air(x, y, z, out);
         ash(x, z, out);
+        plants(x, z, out);
         forecast(p, out);
         out.probeDepth = 0;
         out.probeM = 0;
@@ -339,6 +341,28 @@ public final class Inspector {
         out.ashWetShare = mass > 0 ? ground.cell(me.alex4386.typhon.core.products.AshGround.WET, x, z) / mass : 0;
         out.ashFluorideKgPerM2 = ground.cell(me.alex4386.typhon.core.products.AshGround.FLUORIDE, x, z) / area;
     }
+
+    /** The plants layer of a sample (products P25): what the succession engine would compute for the column now. */
+    private void plants(int x, int z, InspectSample out) {
+        SuccessionWorld.Report r = runtime.succession.inspect(x, z, runtime.clockS(), plantReport);
+        out.plantHold = r.hold.ordinal();
+        if (!r.known) {
+            out.plantShown = out.plantComputed = out.plantCryptogam = out.plantHerb = out.plantShrub = out.plantTree = out.plantAgeYears = out.plantSourceM =
+                    out.plantTreelineK = Double.NaN;
+            return;
+        }
+        out.plantShown = r.shown;
+        out.plantComputed = r.computed;
+        out.plantCryptogam = r.cover[0];
+        out.plantHerb = r.cover[1];
+        out.plantShrub = r.cover[2];
+        out.plantTree = r.cover[3];
+        out.plantAgeYears = r.ageYears;
+        out.plantSourceM = r.sourceM;
+        out.plantTreelineK = r.treelineK;
+    }
+
+    private final SuccessionWorld.Report plantReport = new SuccessionWorld.Report();
 
     /** Thickness of the fallen tephra at a column (m): the raster cell's clast volume over the packing and the cell's area; NaN if not known now. */
     private double ashM(int x, int z) {
@@ -531,6 +555,7 @@ public final class Inspector {
                 case LAVA -> fields.lavaThicknessM(x, z);
                 case MAGMA -> fields.magmaFraction(x, y, z);
                 case GROUND -> fields.groundUpM(x, z);
+                case PLANTS -> runtime.succession.shownValue(x, z);
                 case WIND -> {
                     double height = heightM(x, y, z);
                     if (!(height == height)) yield Double.NaN;
@@ -646,6 +671,9 @@ public final class Inspector {
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0
                     ? new Bar(f("Airborne ash %.3g ug/m3", s.airborneAshKgPerM3 * 1e9), layer.fraction(s.airborneAshKgPerM3 * 1e9), InspectView.WHITE)
                     : new Bar("No ash in the air", 0, InspectView.WHITE);
+            case PLANTS -> s.plantShown == s.plantShown
+                    ? new Bar("Plants: " + SuccessionWorld.stageName((int) s.plantShown), layer.fraction(s.plantShown + 1), InspectView.GREEN)
+                    : new Bar("No plants killed here", 0, InspectView.GREEN);
             case GROUND -> new Bar(s.f.writtenUp != 0 || s.f.owedUp != 0
                     ? f("Ground %+.2f m up: %+d blocks written, %+d owed", s.f.upM, s.f.writtenUp, s.f.owedUp)
                     : f("Ground %+.2f m up", s.f.upM), layer.fraction(s.f.upM), InspectView.GREEN);
@@ -700,6 +728,7 @@ public final class Inspector {
             case ASH -> "Ash";
             case AIRBORNE_ASH -> "Airborne ash";
             case GROUND -> "Ground";
+            case PLANTS -> "Plants";
         };
     }
 
@@ -744,6 +773,7 @@ public final class Inspector {
                     : s.roofLoadPa == s.roofLoadPa ? f("No fresh ash | roof %.2f kPa", s.roofLoadPa / 1000) : "No ash here";
             case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0 ? f("Airborne ash %.3g ug/m3 near the ground", s.airborneAshKgPerM3 * 1e9) : "No ash in the air";
             case GROUND -> ground(s);
+            case PLANTS -> plants(s);
         };
     }
 
@@ -805,6 +835,37 @@ public final class Inspector {
         return b.toString();
     }
 
+    /** The plants layer's line: the stage shown and the model's, cover by life form, age, survivors, tree line and what holds it. */
+    private static String plants(InspectSample s) {
+        SuccessionWorld.Hold[] holds = SuccessionWorld.Hold.values();
+        SuccessionWorld.Hold hold = s.plantHold >= 0 && s.plantHold < holds.length ? holds[s.plantHold] : SuccessionWorld.Hold.NONE;
+        if (!(s.plantShown == s.plantShown))
+            return hold == SuccessionWorld.Hold.READING ? "Plants: the ledger is being read" : "No plants killed here: what grows is the world's own";
+        StringBuilder b = new StringBuilder(f("Plants: %s shown, %s now | moss %.0f %%, herbs %.0f %%, shrubs %.0f %%, trees %.0f %%",
+                SuccessionWorld.stageName((int) s.plantShown), SuccessionWorld.stageName((int) s.plantComputed), s.plantCryptogam * 100,
+                s.plantHerb * 100, s.plantShrub * 100, s.plantTree * 100));
+        if (s.plantAgeYears == s.plantAgeYears)
+            b.append(Double.isInfinite(s.plantAgeYears) ? " | no clock" : f(" | %.0f years effective", s.plantAgeYears));
+        if (s.plantSourceM == s.plantSourceM)
+            b.append(Double.isInfinite(s.plantSourceM) ? " | no survivors near" : f(" | survivors %.0f m away", s.plantSourceM));
+        if (s.plantTreelineK == s.plantTreelineK)
+            b.append(Double.isInfinite(s.plantTreelineK) ? " | season too short for trees" : f(" | tree line %+.1f K", s.plantTreelineK));
+        String why = switch (hold) {
+            case UNDER_WATER -> "under water";
+            case OWED -> "its blocks are still to be written";
+            case NOT_LOADED -> "its chunk is not loaded";
+            case READING -> "the ledger is being read";
+            case WRITING -> "a write is on its way";
+            case WARM_DEPOSIT -> "the deposit is still too warm";
+            case SEEDLING_LAG -> "no seedlings yet";
+            case HOT_OR_SOUR -> "hot ground or acid gas";
+            case CLIMATE -> "the season is too short or too cold";
+            case NONE, NOTHING_KILLED -> null;
+        };
+        if (why != null) b.append(" | held: ").append(why);
+        return b.toString();
+    }
+
     private static double worstPpm(InspectSample s) {
         return switch (worstSpecies(s)) {
             case "SO2" -> s.f.so2Ppm;
@@ -827,6 +888,7 @@ public final class Inspector {
             case ASH -> "ash " + length(v);
             case AIRBORNE_ASH -> f("airborne ash %.3g ug/m3", v);
             case GROUND -> f("ground %+.2f m up", v);
+            case PLANTS -> "plants " + SuccessionWorld.stageName((int) Math.round(v) - 1);
         };
     }
 
