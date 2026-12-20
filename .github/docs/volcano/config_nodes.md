@@ -57,7 +57,6 @@ These nodes belong to engines only the Paper plugin has. The Fabric mod does not
 |---|---|---|
 | `lava.acceptPoured` | volcano | Whether lava a player pours near a vent joins the volcano's lava field. |
 | `lava.allowPickUp` | volcano | Whether players may take the volcano's lava with a bucket. |
-| `explosion.size`, `explosion.damageSize` | vent | Power of the explosions at the vent, and of those that break blocks. |
 | `vent.radius` | vent | Crater radius (blocks). |
 | `slide.angle` | vent | Direction of a landslide (degrees), or `auto`: the steepest falling flank around the vent. |
 

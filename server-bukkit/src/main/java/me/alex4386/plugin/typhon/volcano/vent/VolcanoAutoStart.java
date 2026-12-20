@@ -52,8 +52,6 @@ public class VolcanoAutoStart {
     static final class Drive {
         /** The plumbing's vent name; the plugin vent has the same name (the main vent: its own). */
         final String conduit;
-        /** The bomb counts the user had set, kept while the physics throws the bombs itself. */
-        int[] userBombCount;
         /** True while the eruption is ours to drive; false once someone stopped it by hand. */
         boolean driving;
         /** Set when a save file with this eruption under way was loaded: the vent is started again on the next step. */
@@ -333,7 +331,6 @@ public class VolcanoAutoStart {
         }
 
         Drive d = new Drive(conduit);
-        d.userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
         drives.put(conduit, d);
         volcano.logger.log(VolcanoLogClass.AUTOSTART, "Magma reached the surface; erupting from vent " + vent.getName());
 
@@ -371,9 +368,7 @@ public class VolcanoAutoStart {
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
         vent.lavaFlow.setSupply(out.lavaM3PerS(), magma, out.porosity);
 
-        // Bombs: the engine's own per-style count is switched off; core lands the erupted bombs as deposits (products P3).
-        vent.explosion.settings.minBombCount = 0;
-        vent.explosion.settings.maxBombCount = 0;
+        // Bombs: core lands the erupted bombs as deposits (products P3); the plugin's own bomb engine is gone (P17d).
 
         // Density currents, the column and its ash are the core's (products P6, P11 to P13): nothing for the plugin's engines.
 
@@ -404,14 +399,8 @@ public class VolcanoAutoStart {
 
     /** Lets go of the vent and hands the knobs the physics was holding back to the user. */
     private void releaseKnobs(Drive d, VolcanoVent vent) {
-        if (d.driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
         d.driving = false;
         vent.lavaFlow.releaseSupply();
-        if (d.userBombCount != null) {
-            vent.explosion.settings.minBombCount = d.userBombCount[0];
-            vent.explosion.settings.maxBombCount = d.userBombCount[1];
-            d.userBombCount = null;
-        }
     }
 
     /**
@@ -426,11 +415,9 @@ public class VolcanoAutoStart {
         for (Object o : array) {
             JSONObject e = (JSONObject) o;
             String conduit = (String) TyphonUtils.need(e, "conduit");
-            if (e.size() != 4) throw new IllegalArgumentException("autoStart: drive " + conduit + " has keys " + e.keySet());
+            if (e.size() != 2) throw new IllegalArgumentException("autoStart: drive " + conduit + " has keys " + e.keySet());
             Drive d = new Drive(conduit);
             d.resume = (boolean) TyphonUtils.need(e, "driving"); // let go at the first step unless its conduit still erupts
-            long min = (long) TyphonUtils.need(e, "userBombCountMin"), max = (long) TyphonUtils.need(e, "userBombCountMax");
-            d.userBombCount = min < 0 ? null : new int[] { (int) min, (int) max };
             drives.put(conduit, d);
         }
     }
@@ -442,9 +429,6 @@ public class VolcanoAutoStart {
             JSONObject e = new JSONObject();
             e.put("conduit", d.conduit);
             e.put("driving", d.driving || d.resume);
-            // -1: the user's bomb counts are not held back
-            e.put("userBombCountMin", d.userBombCount == null ? -1L : (long) d.userBombCount[0]);
-            e.put("userBombCountMax", d.userBombCount == null ? -1L : (long) d.userBombCount[1]);
             list.add(e);
         }
         JSONObject configData = new JSONObject();

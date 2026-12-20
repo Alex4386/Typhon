@@ -42,8 +42,7 @@ class NoRandomTest {
         assertTrue(found.isEmpty(), "random generators below the ground: " + found);
     }
 
-    /** The v0 plugin's explosions, which the products stage deletes (P17); nothing else may add one. */
-    private static final List<String> LEGACY_EXPLOSIONS = List.of("VolcanoExplosion.java", "VolcanoVent.java");
+    /** The v0 plugin's explosions went in P17d: the game's explosions are nowhere in product code now. */
 
     @Test
     void noGameExplosionsInProductCode() throws IOException {
@@ -55,7 +54,6 @@ class NoRandomTest {
             try (Stream<Path> walk = Files.walk(dir)) {
                 for (Path file : (Iterable<Path>) walk.filter(p -> p.toString().endsWith(".java"))::iterator) {
                     files++;
-                    if (LEGACY_EXPLOSIONS.contains(file.getFileName().toString())) continue;
                     String text = Files.readString(file);
                     if (text.contains("createExplosion") || text.contains(".explode(")) found.add(module + ": " + file.getFileName());
                 }

@@ -5,7 +5,6 @@ import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.VolcanoComposition;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoAsh;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoErupt;
-import me.alex4386.plugin.typhon.volcano.explosion.VolcanoExplosion;
 import me.alex4386.plugin.typhon.volcano.landslide.VolcanoLandslide;
 import me.alex4386.plugin.typhon.volcano.lavaflow.VolcanoLavaFlow;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
@@ -66,7 +65,6 @@ public class VolcanoVent {
     public List<Block> coreBlocks = null;
     private List<Block> leeveBlocks = null;
 
-    public VolcanoExplosion explosion = new VolcanoExplosion(this);
     public VolcanoTremor tremor = new VolcanoTremor(this);
     public VolcanoLavaFlow lavaFlow = new VolcanoLavaFlow(this);
     public VolcanoVentRecord record = new VolcanoVentRecord(this);
@@ -206,7 +204,6 @@ public class VolcanoVent {
 
         // bombs don't need initialization
         ash.initialize();
-        explosion.initialize();
         lavaFlow.initialize();
         tremor.initialize();
         landslide.initialize();
@@ -223,7 +220,6 @@ public class VolcanoVent {
 
         // bombs don't need shutdown
         ash.shutdown();
-        explosion.shutdown();
         lavaFlow.shutdown();
         tremor.shutdown();
 
@@ -776,14 +772,6 @@ public class VolcanoVent {
         return Math.sqrt(Math.pow(coreBlock.getX() - loc.getX(), 2) + Math.pow(coreBlock.getZ() - loc.getZ(), 2) + Math.pow(coreBlock.getY() - loc.getY(), 2));
     }
 
-    public void explode() {
-        explosion.explode();
-    }
-
-    public void explode(int bombCount) {
-        explosion.explode(bombCount);
-    }
-
     public void teleport(Entity entity) {
         teleport(entity, true);
     }
@@ -802,8 +790,9 @@ public class VolcanoVent {
         return lavaFlow.settings.flowing;
     }
 
+    /** Whether the vent's eruption is explosive: its style, which the core's classifier sets while the physics drives it. */
     public boolean isExploding() {
-        return explosion.running;
+        return erupt.isErupting() && erupt.getStyle().isExplosive();
     }
 
     public void start() {
@@ -834,7 +823,6 @@ public class VolcanoVent {
         this.fissureAngle = (double) configData.get("fissureAngle");
         this.fissureLength = (int) (long) configData.get("fissureLength");
         this.maxFissureLength = (int) (long) configData.get("maxFissureLength");
-        this.explosion.importConfig((JSONObject) configData.get("explosion"));
         this.lavaFlow.importConfig((JSONObject) configData.get("lavaFlow"));
         this.record.importConfig((JSONObject) configData.get("record"));
         this.erupt.importConfig((JSONObject) configData.get("erupt"));
@@ -870,8 +858,6 @@ public class VolcanoVent {
         configData.put("fissureLength", this.fissureLength);
         configData.put("maxFissureLength", this.maxFissureLength);
 
-        JSONObject explosionConfig = this.explosion.exportConfig();
-        configData.put("explosion", explosionConfig);
 
         JSONObject eruptConfig = this.erupt.exportConfig();
         configData.put("erupt", eruptConfig);

@@ -209,8 +209,6 @@ public final class PaperActions implements CommandHost {
         return switch (node.key()) {
             case "lava.acceptPoured" -> onOff(volcano.mainVent.lavaFlow.settings.usePouredLava);
             case "lava.allowPickUp" -> onOff(volcano.mainVent.lavaFlow.settings.allowPickUp);
-            case "explosion.size" -> Integer.toString(vent.explosion.settings.explosionSize);
-            case "explosion.damageSize" -> Integer.toString(vent.explosion.settings.damagingExplosionSize);
             case "vent.radius" -> Integer.toString(vent.craterRadius);
             case "vent.shape" -> vent.getType() == VolcanoVentType.FISSURE ? "fissure" : "crater";
             case "vent.fissure.length" -> Integer.toString(vent.fissureLength);
@@ -238,8 +236,6 @@ public final class PaperActions implements CommandHost {
         switch (node.key()) {
             case "lava.acceptPoured" -> volcano.manager.getVents().forEach(w -> w.lavaFlow.settings.usePouredLava = on);
             case "lava.allowPickUp" -> volcano.manager.getVents().forEach(w -> w.lavaFlow.settings.allowPickUp = on);
-            case "explosion.size" -> vent.explosion.settings.explosionSize = Integer.parseInt(value);
-            case "explosion.damageSize" -> vent.explosion.settings.damagingExplosionSize = Integer.parseInt(value);
             case "vent.radius" -> {
                 vent.setRadius(Integer.parseInt(value));
                 vent.flushCache();
@@ -290,7 +286,6 @@ public final class PaperActions implements CommandHost {
         return switch (verb) {
             case TELEPORT -> teleport(sender, args);
             case COOL -> cool(args);
-            case DOME -> dome(args);
             case COLLAPSE -> collapse(args);
             case SLIDE -> slide(sender, args);
             case QUAKE -> quake(args);
@@ -328,22 +323,6 @@ public final class PaperActions implements CommandHost {
         }
         volcano.quickCool();
         return Reply.of().line("Froze all lava of %s.", volcano.name).build();
-    }
-
-    private Reply dome(Args args) throws CommandException {
-        VolcanoVent vent = vent(args);
-        switch (args.word("action")) {
-            case "start" -> {
-                vent.erupt.setStyle(VolcanoEruptStyle.LAVA_DOME);
-                vent.start();
-                return Reply.of().line("The lava dome eruption has started.").build();
-            }
-            case "stop" -> {
-                vent.stop();
-                return Reply.of().line("The lava dome eruption has stopped.").build();
-            }
-            default -> throw new CommandException("start or stop");
-        }
     }
 
     private Reply collapse(Args args) throws CommandException {

@@ -111,7 +111,6 @@ public class VolcanoErupt {
     public void startExploding() {
         this.vent.initialize();
         this.vent.setStatus(VolcanoVentStatus.ERUPTING);
-        this.vent.explosion.running = true;
 
         if (this.vent.erupt.getStyle().canFormCaldera) {
             if (!this.vent.caldera.isSettedUp()) this.vent.caldera.autoSetup();
@@ -120,7 +119,6 @@ public class VolcanoErupt {
     }
 
     public void stopExploding() {
-        this.vent.explosion.running = false;
         this.vent.setStatus((!this.vent.isFlowingLava()) ? VolcanoVentStatus.MAJOR_ACTIVITY : this.vent.getStatus());
 
         if (this.vent.getStatus() != VolcanoVentStatus.ERUPTING) {

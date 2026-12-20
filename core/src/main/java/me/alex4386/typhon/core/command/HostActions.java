@@ -17,8 +17,6 @@ public interface HostActions {
         TELEPORT,
         /** {@code cool}: freeze the lava of a vent (or of every vent with no vent given). */
         COOL,
-        /** {@code erupt dome start|stop}. */
-        DOME,
         /** {@code erupt collapse start|status|cancel}: a caldera. */
         COLLAPSE,
         /** {@code erupt slide start|status|cancel}: a landslide or lateral blast. */

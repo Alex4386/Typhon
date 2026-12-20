@@ -103,10 +103,6 @@ public final class ConfigNodes {
 
     // ---- a vent's host engines (Paper) ------------------------------------------------------------------
 
-    public static final ConfigNode EXPLOSION_SIZE = integer("explosion.size", Kind.VENT, Owner.HOST, 0, 100, "", "1",
-            "Power of the explosions at the vent");
-    public static final ConfigNode EXPLOSION_DAMAGE_SIZE = integer("explosion.damageSize", Kind.VENT, Owner.HOST, 0, 100, "", "0",
-            "Power of the explosions at the vent that break blocks");
     public static final ConfigNode VENT_RADIUS = integer("vent.radius", Kind.VENT, Owner.HOST, 1, 1000, "blocks", "20",
             "Crater radius of the vent");
     public static final ConfigNode VENT_SHAPE = add(new ConfigNode("vent.shape", Type.CHOICE, 0, 0, "", "Crater or fissure; never changes the angle",
