@@ -11,13 +11,14 @@ import java.io.IOException;
  *
  * <ul>
  *   <li>Melt: the heat over L_f + c_i (0 − T_ice) per kg (J/kg), T_ice the air's over the vent, at most 0 °C (flag).
- *   <li>The water stays in the vault: what the conduit draws comes back, but for the steam that leaves. Drainage along
- *       the bed (Shreve's potential) is products P26e; until then the vault keeps its water.
+ *   <li>The water stays in the vault: what the conduit draws comes back, but for the steam that leaves and what drains
+ *       away under the ice along Shreve's potential (products P26e, {@code products.lahar.Jokulhlaups}: {@link #drainedKg},
+ *       the flood through the seal {@link #floodM3PerS}).
  *   <li>The ice over the vault sinks by the volume of ice that melted, over the vault's footprint {@link #areaM2}: blocks
  *       are taken from the top of the ice, the vent's column first, then ring by ring around it ({@link #cursor}).
  * </ul>
  *
- * Books, which close to rounding: {@code meltKg − steamKg = waterKg} and {@code sunkM3 + owedM3 + widenedM3 = meltM3}.
+ * Books, which close to rounding: {@code meltKg − steamKg − drainedKg = waterKg} and {@code sunkM3 + owedM3 + widenedM3 = meltM3}.
  */
 public final class SubglacialVault {
     /** The footprint of the vault, over which the ice sinks (m²). */
@@ -33,6 +34,8 @@ public final class SubglacialVault {
     public double sunkM3, owedM3, widenedM3;
     /** Where the cauldron sinks next: an index into the rings around the vent ({@link #ring}). */
     public int cursor;
+    /** Water that drained away under the ice (kg), and the discharge of the flood draining it now (m³/s; 0 while sealed). */
+    public double drainedKg, floodM3PerS;
 
     /** Latent heat of melting ice (J/kg) and the specific heat of ice (J/kg/K): standard values. */
     public static final double LATENT_FUSION = 3.34e5, ICE_HEAT = 2100;
@@ -112,11 +115,14 @@ public final class SubglacialVault {
         o.addProperty("owedM3", owedM3);
         o.addProperty("widenedM3", widenedM3);
         o.addProperty("cursor", cursor);
+        o.addProperty("drainedKg", drainedKg);
+        o.addProperty("floodM3PerS", floodM3PerS);
         return o;
     }
 
     static SubglacialVault fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "vault", "areaM2", "waterKg", "heatJ", "meltKg", "meltM3", "steamKg", "sunkM3", "owedM3", "widenedM3", "cursor");
+        Json.keys(o, "vault", "areaM2", "waterKg", "heatJ", "meltKg", "meltM3", "steamKg", "sunkM3", "owedM3", "widenedM3", "cursor", "drainedKg",
+                "floodM3PerS");
         double area = Json.number(o, "areaM2");
         if (!(area > 0)) throw new IOException("vault: area " + area);
         SubglacialVault v = new SubglacialVault(area);
@@ -129,7 +135,9 @@ public final class SubglacialVault {
         v.owedM3 = Json.number(o, "owedM3");
         v.widenedM3 = Json.number(o, "widenedM3");
         v.cursor = Json.int32(o, "cursor");
-        for (double d : new double[] {v.waterKg, v.heatJ, v.meltKg, v.meltM3, v.steamKg, v.sunkM3, v.owedM3, v.widenedM3})
+        v.drainedKg = Json.number(o, "drainedKg");
+        v.floodM3PerS = Json.number(o, "floodM3PerS");
+        for (double d : new double[] {v.waterKg, v.heatJ, v.meltKg, v.meltM3, v.steamKg, v.sunkM3, v.owedM3, v.widenedM3, v.drainedKg, v.floodM3PerS})
             if (!(d >= 0) || Double.isInfinite(d)) throw new IOException("vault: a book is " + d);
         if (v.cursor < 0) throw new IOException("vault: cursor " + v.cursor);
         return v;

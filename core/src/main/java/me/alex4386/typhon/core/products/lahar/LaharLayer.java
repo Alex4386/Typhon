@@ -47,7 +47,8 @@ import java.util.List;
  * keeps more energy than its friction allows ({@link #PUMPED_SHARE}). The loops run in a fixed order with no
  * parallel sums: two runs are equal bit for bit.
  *
- * <p>The ground's slope is taken from the ground at the start and does not follow the erosion within one solve (flag).
+ * <p>The ground is lowered by the bed taken up as it is taken, so a breach in a dam of loose ground deepens as it is cut
+ * (products P26e). Deposits are laid only when the flow comes to rest, after the solve.
  *
  * <p>Books (m³): water in + solids in + solids eroded = solids and pore water deposited + water ponded + water and solids
  * into standing water + water and solids out of the domain + water and solids still flowing + water infiltrated.
@@ -346,7 +347,9 @@ public final class LaharLayer {
         double t = 0;
         long steps = 0, cellSteps = 0;
         final double dtMax = CFL * Math.sqrt(dx / G);
-        final Faces faces = new Faces(dx, in.ground, h, s, rest, dh, ds);
+        // the ground follows the erosion within the solve: a breach deepens as it is cut (products P26e)
+        final float[] gnd = in.ground.clone();
+        final Faces faces = new Faces(dx, gnd, h, s, rest, dh, ds);
         final double[] xL = new double[(nx + 1) * nz], xR = new double[(nx + 1) * nz], zL = new double[nx * (nz + 1)], zR = new double[nx * (nz + 1)];
         final double[] theta = new double[n];
         final Box feed = new Box(nx, nz);
@@ -537,6 +540,7 @@ public final class LaharLayer {
                                     double add = e * in.bedSolids;
                                     bed[c] -= e;
                                     eroded[c] += e;
+                                    gnd[c] -= (float) e;
                                     h[c] += add;
                                     s[c] += add;
                                     erodedM3 += area * add;
@@ -560,7 +564,7 @@ public final class LaharLayer {
                             }
                         }
                     }
-                    if (hc > 0) energy += area * (0.5 * (qx[c] * qx[c] + qz[c] * qz[c]) / hc + G * hc * (in.ground[c] + 0.5 * hc));
+                    if (hc > 0) energy += area * (0.5 * (qx[c] * qx[c] + qz[c] * qz[c]) / hc + G * hc * (gnd[c] + 0.5 * hc));
                     boolean mv = qx[c] != 0 || qz[c] != 0;
                     if (mv) {
                         moving = true;

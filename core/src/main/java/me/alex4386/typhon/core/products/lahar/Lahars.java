@@ -50,7 +50,8 @@ import java.util.function.Consumer;
  * ({@link DepositLedger#erode}); a deposit is booked as {@link DepositGround.Source#LAHAR}, its fine share as ash and the
  * rest as {@link BlockKind#DEBRIS} by the share of fine tephra in the square's bed (flag), at the bed's mean silica, at the
  * air's temperature. What enters standing water is booked under it at packing; water reaching the sea is counted (D28).
- * Ponded water stays counted until P26e's lakes take it.
+ * Water left ponded at rest stays as a lake ({@link Lakes}, products plan P26e) and stands on its cells at the start of the
+ * next flow solved over them, less what went into the ground meanwhile at the cells' capacity.
  *
  * <p>Order: one solve at a time per world, groups in the order of their squares, spells in the order they closed. A
  * group's snapshot starts only once every cell of the solve before it is booked, so each flow runs over what the last one
@@ -218,7 +219,7 @@ public final class Lahars implements DepositLedger.Bookings {
      * rain (m/s); the bed's fine share and silica (wt%), weighed by thickness.
      */
     record Snapshot(Spell spell, Square square, TerrainView view, float[] ground, boolean[] water, float[] bed, float[] runoff, float[] spare,
-                    double fineShare, double silicaWt) {}
+                    float[] lake, double fineShare, double silicaWt) {}
 
     /** A solve's result, its cells in booking order. */
     static final class Result implements ApplyQueue.Result {
@@ -302,6 +303,8 @@ public final class Lahars implements DepositLedger.Bookings {
     public double meltInM3, meltOutsideM3;
     /** The last solve's result (tests). */
     LaharLayer.Result last;
+    /** Water left standing by the flows: crater and dammed lakes (products plan P26e). */
+    public final Lakes lakes = new Lakes();
 
     public Lahars(Solvers solvers, DepositLedger ledger, World world) {
         this.solvers = solvers;
@@ -527,12 +530,11 @@ public final class Lahars implements DepositLedger.Bookings {
         solving = false;
         solves++;
         meltOutsideM3 += outside(r.snapshot);
-        if (r.failed) {
-            failures++;
-            return;
-        }
-        if (r.flow == null) {
-            dry++;
+        if (r.failed || r.flow == null) {
+            if (r.failed) failures++;
+            else dry++;
+            // the lakes' water was not solved: it stands as it stood
+            giveBack(r.snapshot);
             return;
         }
         last = r.flow;
@@ -549,6 +551,13 @@ public final class Lahars implements DepositLedger.Bookings {
         solidsIntoWaterM3 += b.solidsIntoWaterM3();
         solidsLeftM3 += b.solidsLeftM3();
         solidsFlowingM3 += b.solidsFlowingM3();
+        // what came to rest as water stays as lakes (P26e)
+        Snapshot sn = r.snapshot;
+        float[] ponded = r.flow.pondedM();
+        double cellArea = sn.square.cellArea(), endS = sn.spell.startS + r.flow.endS();
+        for (int c = 0; c < ponded.length; c++)
+            if (ponded[c] > 0) lakes.put(sn.square.originX + (c % sn.square.nx) * LaharLayer.BLOCKS_PER_CELL,
+                    sn.square.originZ + (c / sn.square.nx) * LaharLayer.BLOCKS_PER_CELL, ponded[c] * cellArea, endS);
         LaharLayer.Event ev = r.flow.event();
         if (ev.areaM2() > 0) {
             started++;
@@ -561,6 +570,15 @@ public final class Lahars implements DepositLedger.Bookings {
             booking = r;
             bookNext = 0;
         }
+    }
+
+    /** Gives the lakes' water taken into a snapshot back to the lakes. */
+    private void giveBack(Snapshot s) {
+        if (s.lake == null) return;
+        double area = s.square.cellArea(), now = world.clockS();
+        for (int c = 0; c < s.lake.length; c++)
+            if (s.lake[c] > 0) lakes.back(s.square.originX + (c % s.square.nx) * LaharLayer.BLOCKS_PER_CELL,
+                    s.square.originZ + (c / s.square.nx) * LaharLayer.BLOCKS_PER_CELL, s.lake[c] * area, now);
     }
 
     /** Books the cells whose time has come, in time order, within the budget; a column whose region is being read or whose write is on its way waits. */
@@ -675,7 +693,7 @@ public final class Lahars implements DepositLedger.Bookings {
     private ResumableJob<Snapshot> snapshot(Spell spell, Square s) {
         TerrainView view = world.terrain();
         int n = s.nx * s.nz, b = LaharLayer.BLOCKS_PER_CELL;
-        float[] ground = new float[n], bed = new float[n], runoff = new float[n], spare = new float[n];
+        float[] ground = new float[n], bed = new float[n], runoff = new float[n], spare = new float[n], lake = new float[n];
         boolean[] water = new boolean[n];
         int seaY = world.seaLevelY();
         double seaM = seaY == HostWorld.UNKNOWN ? Double.NEGATIVE_INFINITY : s.scale.elevationM(seaY);
@@ -693,8 +711,8 @@ public final class Lahars implements DepositLedger.Bookings {
                         budget.work(1);
                         return false;
                     }
-                    double sum = 0, bedSum = 0, runSum = 0, spareSum = 0;
-                    int wet = 0;
+                    double sum = 0, bedSum = 0, runSum = 0, spareSum = 0, capSum = 0;
+                    int wet = 0, capKnown = 0;
                     for (int dz = 0; dz < b; dz++) {
                         for (int dx = 0; dx < b; dx++) {
                             int x = x0 + dx, z = z0 + dz;
@@ -743,6 +761,8 @@ public final class Lahars implements DepositLedger.Bookings {
                             if (cap == cap) {
                                 runSum += Math.max(0, rain - cap);
                                 spareSum += Math.max(0, cap - rain);
+                                capSum += cap;
+                                capKnown++;
                             }
                         }
                     }
@@ -757,6 +777,9 @@ public final class Lahars implements DepositLedger.Bookings {
                         spare[next] = (float) (spareSum / cols);
                     }
                     ground[next] = (float) h;
+                    // a lake standing on the cell, less what went into the ground since (none where the capacity is not known)
+                    double area = s.cellArea();
+                    lake[next] = (float) (lakes.take(x0, z0, now, capKnown > 0 ? capSum / capKnown : 0, area) / area);
                     next++;
                     budget.work(2 * cols);
                 }
@@ -766,7 +789,7 @@ public final class Lahars implements DepositLedger.Bookings {
             @Override
             public Snapshot result() {
                 double fine = allM > 0 ? fineM / allM : 1, silica = allM > 0 ? silicaM / allM : 60;
-                return new Snapshot(spell, s, view, ground, water, bed, runoff, spare, fine, silica);
+                return new Snapshot(spell, s, view, ground, water, bed, runoff, spare, lake, fine, silica);
             }
         };
     }
@@ -838,7 +861,7 @@ public final class Lahars implements DepositLedger.Bookings {
             int ref = reference(s);
             double refX = (ref % q.nx + 0.5) * cellM, refZ = (ref / q.nx + 0.5) * cellM;
             LaharLayer.Input in = new LaharLayer.Input(q.nx, q.nz, cellM, q.originX, q.originZ, s.ground, s.water, s.bed, LaharLayer.PACKING, s.spare,
-                    s.runoff, wetS, null, 0, inflows, Magma.anhydrousDensity(s.silicaWt), LaharLayer.Rheology.DEFAULT, LaharLayer.Erosion.DEFAULT,
+                    s.runoff, wetS, s.lake, 0, inflows, Magma.anhydrousDensity(s.silicaWt), LaharLayer.Rheology.DEFAULT, LaharLayer.Erosion.DEFAULT,
                     refX, refZ, Math.max(wetS, inflowEnd) + MAX_FLOW_S);
             LaharLayer.Result flow = LaharLayer.solve(in);
             float[] dep = flow.depositM(), ero = flow.erodedM(), into = flow.intoWaterM();

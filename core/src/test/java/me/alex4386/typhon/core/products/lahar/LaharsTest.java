@@ -273,6 +273,25 @@ class LaharsTest {
     }
 
     @Test
+    void waterLeftStandingStaysAsALakeForTheNextFlow() {
+        // products P26e: the first storm's ponded water stands at the start of the next an hour later, less what went into the ground
+        Rig rig = new Rig(Runnable::run);
+        rig.ash(0.5, 0);
+        rig.storm(STORM, 3600, 60);
+        Lakes lakes = rig.lahars.lakes;
+        double held = lakes.heldM3();
+        assertEquals(rig.lahars.pondedM3, lakes.inM3, 1e-6 * Math.max(1, lakes.inM3), "what ponded is in the lakes");
+        rig.clock += 3600;
+        rig.storm(STORM, 3600, 60);
+        System.out.printf("lakes: %.3g m3 after the first storm, %.3g taken into the second, %.3g into the ground, %.3g held, %d cells%n",
+                held, lakes.takenM3, lakes.infiltratedM3, lakes.heldM3(), lakes.cells());
+        assertTrue(held > 0, "the first storm left water standing");
+        assertTrue(lakes.takenM3 > 0, "the second flow started with it");
+        assertEquals(lakes.inM3 - lakes.takenM3 - lakes.infiltratedM3, lakes.heldM3(), 1e-9 * Math.max(1, lakes.inM3), "the lakes' books");
+        rig.assertBooksClose();
+    }
+
+    @Test
     void noLaharWithoutRain() {
         Rig rig = new Rig(Runnable::run);
         rig.ash(0.5, 0);

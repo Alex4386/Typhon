@@ -694,6 +694,29 @@ public final class WorldRuntime implements AutoCloseable {
                         flankInputs(uid, groundM, reliefM, out);
                     }
                 }));
+        // the vaults' meltwater drains under the ice along Shreve's potential and floods out as lahars (products P26e)
+        me.alex4386.typhon.core.products.lahar.Jokulhlaups jokulhlaups = new me.alex4386.typhon.core.products.lahar.Jokulhlaups(products.solvers,
+                new me.alex4386.typhon.core.products.lahar.Jokulhlaups.World() {
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public int floorY(int x, int z) {
+                        if (reads.cached(x, z)) return reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+                        reads.request(x, z, HostWorld.UNKNOWN);
+                        return HostWorld.UNKNOWN;
+                    }
+
+                    @Override
+                    public int frozen(int x, int z) {
+                        return glacier.frozen(x, z);
+                    }
+                });
+        jokulhlaups.lahars(products.lahars()::melt);
+        glacier.drainage(jokulhlaups);
+        products.jokulhlaups(jokulhlaups);
         // recharge takes no more than the surface's capacity, the rain beyond which runs off (products P26b)
         water.surfaceCapacity((x, z) -> {
             int floor = reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;

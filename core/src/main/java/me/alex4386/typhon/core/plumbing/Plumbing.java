@@ -3254,8 +3254,9 @@ public final class Plumbing {
      *       water at 0 °C, saturated at the air's pressure (flag).
      *   <li>What is left melts ice at the air's temperature, at most 0 °C ({@link SubglacialVault#melt}).
      * </ul>
-     * Then the cauldron sinks by the volume melted ({@link #sinkCauldron}). Once no ice stands over the vent (breakthrough) the
-     * vault melts no more and keeps its water (drainage is P26e). Flag: the erupted products are laid as on any vent, so the
+     * Then the cauldron sinks by the volume melted ({@link #sinkCauldron}), and the vault is told to the ice cover, whose
+     * water drains under the ice (products P26e, {@link IceCover#vault}). Once no ice stands over the vent (breakthrough) the
+     * vault melts no more. Flag: the erupted products are laid as on any vent, so the
      * heat that melts the ice is also in them.
      */
     private void subglacial(ConduitState c, VentOutput out, double dtS, VentEnvironment env, ScaleDomain domain) {
@@ -3281,6 +3282,8 @@ public final class Plumbing {
             v.melt(heat, steam, steamJPerKg(air), world.ice.iceC(c.ventX, c.ventZ), density);
         }
         sinkCauldron(c, v, domain);
+        // its water drains under the ice (products P26e)
+        world.ice.vault(c.ventX, c.ventZ, v, domain.scale);
     }
 
     /** Water at 0 °C (the triple point), as IAPWS-IF97 region 1 has it. */

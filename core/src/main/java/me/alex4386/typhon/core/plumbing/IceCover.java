@@ -24,6 +24,12 @@ public interface IceCover {
     /** The ice's temperature at a column (°C): the air's over it, at most 0. */
     double iceC(int x, int z);
 
+    /**
+     * A vent's vault, told at each step of its conduit (products P26e): its water drains under the ice along Shreve's
+     * potential, in floods when the seal floats, also after the eruption ends. None by default: the vault keeps its water.
+     */
+    default void vault(int ventX, int ventZ, SubglacialVault vault, me.alex4386.typhon.core.settings.GeoScale scale) {}
+
     /** Density of an ICE block (kg/m³): glacier ice (owner decision 11 of P26). */
     double ICE = 917;
     /** Density of a SNOW block (kg/m³): firn (owner decision 11 of P26, flag). */

@@ -16,8 +16,11 @@ import java.util.Map;
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    /** 11: a conduit keeps the meltwater vault of a vent under ice (products P26d). */
-    public static final int FORMAT = 11;
+    /**
+     * 11: a conduit keeps the meltwater vault of a vent under ice (products P26d). 12: the vault books the water that
+     * drained away under the ice and the flood draining it (products P26e).
+     */
+    public static final int FORMAT = 12;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;

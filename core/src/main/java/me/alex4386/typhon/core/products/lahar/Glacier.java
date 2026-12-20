@@ -59,6 +59,18 @@ public final class Glacier implements IceCover {
         this.world = world;
     }
 
+    private Jokulhlaups drainage;
+
+    /** Where vaults' water drains (products P26e); none until one is set (the vaults keep their water). */
+    public void drainage(Jokulhlaups drainage) {
+        this.drainage = drainage;
+    }
+
+    @Override
+    public void vault(int ventX, int ventZ, me.alex4386.typhon.core.plumbing.SubglacialVault vault, me.alex4386.typhon.core.settings.GeoScale scale) {
+        if (drainage != null) drainage.vault(ventX, ventZ, vault, scale);
+    }
+
     /** Where sunk blocks are written; none until one is set (they are counted and dropped). */
     public void writer(BlockWriter writer) {
         this.writer = writer;

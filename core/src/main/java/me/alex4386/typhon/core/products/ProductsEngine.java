@@ -216,6 +216,18 @@ public final class ProductsEngine implements Engine {
         return flank;
     }
 
+    /** Where the vaults' meltwater drains and floods (P26e); null until the world sets it. */
+    private me.alex4386.typhon.core.products.lahar.Jokulhlaups jokulhlaups;
+
+    /** Sets the floods from under the ice: their lakes are drained in the apply phase, after the cauldrons sink. */
+    public void jokulhlaups(me.alex4386.typhon.core.products.lahar.Jokulhlaups jokulhlaups) {
+        this.jokulhlaups = jokulhlaups;
+    }
+
+    public me.alex4386.typhon.core.products.lahar.Jokulhlaups jokulhlaups() {
+        return jokulhlaups;
+    }
+
     /** The domes' collapses (P17c); null until the world sets them. */
     private DomeCollapse dome;
 
@@ -280,6 +292,8 @@ public final class ProductsEngine implements Engine {
                 if (lahars != null) lahars.step(clockS, part);
                 // the ice cauldrons over subglacial vents sink (P26d)
                 if (glacier != null) glacier.step(part);
+                // the vaults' meltwater drains under the ice and floods when the seal floats (P26e)
+                if (jokulhlaups != null) jokulhlaups.step(clockS, part);
                 ledger.drain(part);
             } else {
                 phases[p].step(clockS, part);
