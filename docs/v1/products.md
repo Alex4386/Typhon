@@ -7939,6 +7939,40 @@ P16a as built (2026-12-20): Costa et al. 2009 in `Magma.viscosity`.
   - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: 3.1e7 of 1.6e8 kg is
     still in the air at the end (under 5 % asked).
 
+P16b as built (2026-12-20): vent crystals and vesicles carried into `LavaField`.
+
+- `LavaField.source(x, z, m³/s, magma, porosity)` takes the magma's crystals and the vent's
+  porosity (`VentOutput.porosity`). The four-argument form is lava without vesicles.
+- A cell mixes crystals and vesicles by volume, as it mixes silica. A splash (`add`) comes
+  without vesicles (flagged).
+- Crystals for the rheology: the larger of those carried and 1 − melt fraction (instant
+  equilibrium, flagged). The 0.55 cap (`LavaRheology.MAX_CRYSTALS`) is gone.
+- The melt viscosity stays at the bulk silica (flagged). Vesicles are carried only (flagged).
+- Saved: cells already stored both fractions; sources now save them too (lava field format 2).
+  `stateHash` includes both.
+- `Forecast` lava length and `Edifice` pass the magma's crystals. `AgedEruption` records the
+  crystal fraction (18 values; older saves do not load).
+- Hosts: Fabric passes the vent's porosity. Paper takes the core magma's temperature and
+  crystals and the vent's porosity (`VolcanoLavaFlow.setSupply(m³/s, magma, porosity)`,
+  `releaseSupply()`); it is set through one volatile record, so a region thread reads it whole.
+- Tests: `LavaFieldTest` (mixing and conservation in a pit, crystal-rich lava stands thicker,
+  tick period and replay), `LavaStoreTest` (crystals and vesicles of cells and sources saved).
+- `LavaFieldTest.rheologySeparatesBasaltFromRhyoliteAndStiffensOnCooling` passes again.
+- Owner question 6, recommended answer taken (owner: pending review): instant equilibrium.
+- What changes: basalt (liquidus 1223 °C, solidus 975 °C here) has 28 % crystals at 1150 °C
+  and 72 % at 1040 °C, so 1.5e9 Pa·s there (with the cap: 40 %, Einstein–Roscoe). Cooling
+  lava stops sooner and stands thicker: about 0.7–0.8 m on the 1-in-3 slope, under a crust of
+  0.6–0.7 m, and the melt under it freezes more slowly.
+- Failures this step adds (each passes on P16a; none changed, each waits on the owner):
+  - `LavaFieldTest.aFlowStopsAndFreezesOnceItsSupplyEnds`: 6 cells (0.7–0.8 m, melt at
+    1030–1042 °C) are still molten after 48 h.
+  - `LavaFieldTest.aSleepingFieldDoesWhatOneThatNeverSleepsDoes`: after 104 400 s the sleeping
+    field holds 356 m³ molten against 381 m³ (2 % of 1080 m³ erupted allowed, 2.3 % off).
+  - `LavaFieldTest.waterQuenchesTheFlowShortAndChangesItsRock`: 270 m into the sea against
+    280 m on land (under 0.9 asked). Cooling stops the flow on land too now.
+  - The likely cause of all three is the instant-equilibrium crystals. Microlite kinetics
+    (owner question 6, the other answer) would keep lava that cools fast less crystalline.
+
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 
 - Goal: one plug-failure explosion model for domes and summit explosions.
