@@ -88,10 +88,10 @@ class LavaFieldTest {
 
     @Test
     void rheologySeparatesBasaltFromRhyoliteAndStiffensOnCooling() {
-        assertTrue(LavaRheology.viscosityPaS(1150, 50) < 1e4);
-        assertTrue(LavaRheology.viscosityPaS(850, 74) > 1e8);
-        assertTrue(LavaRheology.yieldStrengthPa(1000, 50) > 100 * LavaRheology.yieldStrengthPa(1150, 50));
-        assertTrue(LavaRheology.viscosityPaS(1020, 50) > 100 * LavaRheology.viscosityPaS(1150, 50));
+        assertTrue(LavaRheology.viscosityPaS(1150, 50, 0) < 1e4);
+        assertTrue(LavaRheology.viscosityPaS(850, 74, 0) > 1e8);
+        assertTrue(LavaRheology.yieldStrengthPa(1000, 50, 0) > 100 * LavaRheology.yieldStrengthPa(1150, 50, 0));
+        assertTrue(LavaRheology.viscosityPaS(1020, 50, 0) > 100 * LavaRheology.viscosityPaS(1150, 50, 0));
         assertEquals(BlockKind.BASALT, LavaRheology.rock(50, false, 0, 0));
         assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(74, false, 0, 0));
         assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(50, true, 0.9, 0));
@@ -194,6 +194,63 @@ class LavaFieldTest {
         assertTrue(basalt.thicknessM(0, 0) < 2, "basalt at the vent is " + basalt.thicknessM(0, 0) + " m thick");
         assertTrue(rhyolite.thicknessM(0, 0) > 15, "the dome is " + rhyolite.thicknessM(0, 0) + " m high");
         assertTrue(rhyolite.stats().areaM2() < basalt.stats().areaM2() / 10);
+    }
+
+    /** The basalt of {@link #BASALT} with 45 % crystals brought from the vent (a crystal-rich dome lava's share). */
+    static final Magma CRYSTAL_BASALT = new Magma(50, 1150, 0.1, 0.45);
+
+    @Test
+    void crystalsAndVesiclesMixByVolumeAndAreConserved() {
+        // a pit one column wide and ten blocks deep: what erupts into it stays in that one column
+        TerrainWorld world = new TerrainWorld((x, z) -> x == 0 && z == 0 ? 90 : 100);
+        LavaField field = field(world, unbounded());
+        Magma few = new Magma(50, 1150, 0.1, 0.1), many = new Magma(50, 1150, 0.1, 0.5);
+        field.source(0, 0, 5, few, 0.4);
+        run(field, world, 30);
+        field.source(0, 0, 0, few, 0.4);
+        run(field, world, MINUTE);
+        assertEquals(0, field.stats().pendingM3(), 1e-9, "all of the first lava is out before the second comes");
+        assertEquals(0.1, field.carriedCrystals(0, 0), 1e-6);
+        assertEquals(0.4, field.porosity(0, 0), 1e-6);
+        field.source(0, 0, 5, many, 0);
+        run(field, world, 30);
+        field.source(0, 0, 0, many, 0);
+        run(field, world, MINUTE);
+        LavaField.Stats stats = field.stats();
+        assertEquals(1, stats.cells(), "the pit holds it all");
+        assertEquals(0, stats.solidifiedM3());
+        double volume = field.thicknessM(0, 0) * SCALE.columnAreaM2();
+        assertEquals(stats.eruptedM3(), volume, 1e-9 * volume);
+        assertEquals(0.5 * 0.1 + 0.5 * 0.5, field.carriedCrystals(0, 0), 1e-6, "equal volumes of 10 % and 50 % crystals");
+        assertEquals(0.5 * 0.4, field.porosity(0, 0), 1e-6);
+    }
+
+    @Test
+    void lavaBringingCrystalsStandsThickerAtTheVent() {
+        LavaField free = erupt(unbounded(), slope(), BASALT, 5, 30 * MINUTE, 30 * MINUTE);
+        LavaField rich = erupt(unbounded(), slope(), CRYSTAL_BASALT, 5, 30 * MINUTE, 30 * MINUTE);
+        assertEquals(0.45, rich.carriedCrystals(0, 0), 1e-6);
+        assertTrue(rich.thicknessM(0, 0) > free.thicknessM(0, 0),
+                rich.thicknessM(0, 0) + " m with 45 % crystals, " + free.thicknessM(0, 0) + " m without");
+        assertTrue(rich.stats().lengthM() < free.stats().lengthM(),
+                rich.stats().lengthM() + " m with 45 % crystals, " + free.stats().lengthM() + " m without");
+    }
+
+    @Test
+    void crystalLavaDoesNotDependOnTheHostTickPeriodAndReplaysBitForBit() {
+        TerrainWorld a = slope(), b = slope(), c = slope();
+        LavaField tens = field(a, unbounded()), again = field(b, unbounded()), singly = field(c, unbounded());
+        for (LavaField field : new LavaField[] {tens, again, singly}) field.source(0, 0, 3, CRYSTAL_BASALT, 0.3);
+        for (int i = 0; i < 2 * MINUTE; i++) {
+            tens.step(a, 10);
+            again.step(b, 10);
+        }
+        for (int i = 0; i < 20 * MINUTE; i++) singly.step(c, 1);
+        assertEquals(tens.stateHash(), again.stateHash(), "the same run gives the same state");
+        assertEquals(tens.stats().lengthM(), singly.stats().lengthM(), 0.02 * tens.stats().lengthM());
+        assertEquals(tens.stats().cells(), singly.stats().cells(), 0.02 * tens.stats().cells());
+        assertEquals(tens.stats().fieldM3(), singly.stats().fieldM3(), 0.02 * tens.stats().fieldM3());
+        assertEquals(tens.thicknessM(0, 0), singly.thicknessM(0, 0), 0.02 * tens.thicknessM(0, 0));
     }
 
     @Test

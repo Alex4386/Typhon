@@ -158,6 +158,33 @@ class LavaStoreTest {
     }
 
     @Test
+    void crystalsAndVesiclesOfCellsAndSourcesAreSavedWithThem() throws IOException {
+        TestWorld world = slope();
+        JsonObject saved;
+        double crystals, porosity;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, LavaFieldTest.CRYSTAL_BASALT, 0.3);
+            s.run(20 * MINUTE);
+            crystals = s.field.carriedCrystals(3, 0);
+            porosity = s.field.porosity(3, 0);
+            assertEquals(0.45, crystals, 1e-6);
+            assertEquals(0.3, porosity, 1e-6);
+            saved = s.save();
+        }
+        try (Session s = new Session(world)) {
+            s.field.restore(saved);
+            s.field.step(world, 0); // the cells are only taken up
+            assertEquals(crystals, s.field.carriedCrystals(3, 0));
+            assertEquals(porosity, s.field.porosity(3, 0));
+            // the source erupts on with what it brought
+            s.run(10 * MINUTE);
+            assertEquals(0.45, s.field.carriedCrystals(0, 0), 1e-6);
+            assertEquals(0.3, s.field.porosity(0, 0), 1e-6);
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
     void aSavedFieldRefusesWhatIsNotItsOwn() throws IOException {
         try (Session s = new Session(slope())) {
             s.field.source(0, 0, 2, BASALT);

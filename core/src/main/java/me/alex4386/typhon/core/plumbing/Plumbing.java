@@ -57,14 +57,14 @@ public final class Plumbing {
 
     /**
      * The record of an eruption (products plan P8): when it ended in the volcano's age (s), the dense volume
-     * it erupted (m³), its style from its product shares, its vent's name and block, its silica (wt%), what it
+     * it erupted (m³), its style from its product shares, its vent's name and block, its silica (wt%) and crystals (volume fraction), what it
      * erupted by product (kg: lava and dome, bombs, the solids of the column ash and of the density currents), of that what external water
      * fragmented (kg), the water over its vent (m), its highest column (m over the vent), how long it erupted
      * (s), and whether it ran inside a sprint (its products are built from this record, {@link AgedProducts})
      * or live (its products were placed as it ran).
      */
     public record AgedEruption(double atS, double volumeM3, EruptionClassifier.Style style, String vent, int x, int y, int z, double silicaWt,
-                               double lavaKg, double bombKg, double ashKg, double pdcKg, double wetKg, double waterDepthM, double columnTopM,
+                               double crystalFraction, double lavaKg, double bombKg, double ashKg, double pdcKg, double wetKg, double waterDepthM, double columnTopM,
                                double durationS, boolean sprint) {
         /** All it erupted (kg). */
         public double massKg() {
@@ -83,22 +83,22 @@ public final class Plumbing {
         a.add(e.x);
         a.add(e.y);
         a.add(e.z);
-        for (double v : new double[] {e.atS, e.volumeM3, e.silicaWt, e.lavaKg, e.bombKg, e.ashKg, e.pdcKg, e.wetKg, e.waterDepthM, e.columnTopM,
+        for (double v : new double[] {e.atS, e.volumeM3, e.silicaWt, e.crystalFraction, e.lavaKg, e.bombKg, e.ashKg, e.pdcKg, e.wetKg, e.waterDepthM, e.columnTopM,
                 e.durationS}) a.add(v);
         a.add(e.sprint);
         return a;
     }
 
     static AgedEruption agedOf(JsonElement el) throws IOException {
-        if (!el.isJsonArray() || el.getAsJsonArray().size() != 17) throw new IOException("an aged eruption that is not a record of 17 values");
+        if (!el.isJsonArray() || el.getAsJsonArray().size() != 18) throw new IOException("an aged eruption that is not a record of 18 values");
         JsonArray a = el.getAsJsonArray();
         try {
             String style = a.get(0).getAsString();
             EruptionClassifier.Style st = style.isEmpty() ? null : EruptionClassifier.Style.valueOf(style);
-            double[] v = new double[11];
-            for (int i = 0; i < 11; i++) v[i] = a.get(5 + i).getAsDouble();
+            double[] v = new double[12];
+            for (int i = 0; i < 12; i++) v[i] = a.get(5 + i).getAsDouble();
             return new AgedEruption(v[0], v[1], st, a.get(1).getAsString(), a.get(2).getAsInt(), a.get(3).getAsInt(), a.get(4).getAsInt(), v[2], v[3],
-                    v[4], v[5], v[6], v[7], v[8], v[9], v[10], a.get(16).getAsBoolean());
+                    v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], a.get(17).getAsBoolean());
         } catch (IllegalArgumentException | UnsupportedOperationException | IllegalStateException x) {
             throw new IOException("an aged eruption this version cannot read: " + x.getMessage());
         }
@@ -3286,8 +3286,8 @@ public final class Plumbing {
         if (campaign != null) campaign.eruptionEnded(c);
         // the record: live eruptions placed their products as they ran; those of a sprint are built from it
         Magma m = c.magma();
-        double silica = m != null ? m.silicaWt() : Double.NaN;
-        AgedEruption e = new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style(), c.vent, c.ventX, c.ventY, c.ventZ, silica,
+        double silica = m != null ? m.silicaWt() : Double.NaN, crystals = m != null ? m.crystalFraction() : 0;
+        AgedEruption e = new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style(), c.vent, c.ventX, c.ventY, c.ventZ, silica, crystals,
                 c.recLavaKg, c.recBombKg, c.recAshKg, c.recPdcKg, c.recWetKg, env != null ? env.waterDepthM() : 0, c.recTopM, c.recS, silent);
         VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput;
         double[] collapsed = e.pdcKg() > 0 ? c.recCollapsed : null;

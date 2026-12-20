@@ -97,14 +97,17 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     private HostWorld world;
     private volatile LavaField.Stats stats;
 
-    /** What the magma system supplies while it drives the eruption (m³/s, °C); negative while it does not. */
-    private volatile double drivenM3PerS = -1, drivenTemperatureC;
+    /** What the magma system supplies while it drives the eruption; null while it does not. */
+    private volatile Driven driven;
     /** What the field's sources were last set to, or null while there are none. */
     private Supply supply;
     private long[] sourceColumns = {};
     private double suppliedM3 = 0;
 
-    private record Supply(double m3PerS, double silicaWt, double temperatureC, Block first, int coreBlocks, List<ConduitState.Source> segments) {}
+    private record Supply(double m3PerS, Magma magma, double porosity, Block first, int coreBlocks, List<ConduitState.Source> segments) {}
+
+    /** The magma system's supply: m³/s of its magma (temperature and crystals), with the vent's vesicles. */
+    private record Driven(double m3PerS, Magma magma, double porosity) {}
 
     /** Columns that lately showed molten lava, for the geothermal effects along a flow. */
     private final Block[] recent = new Block[256];
@@ -150,18 +153,24 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     // --- supply ---
 
     /**
-     * The magma system takes over the supply: {@code m3PerS} of lava at {@code temperatureC}, with the
-     * vent's silicateLevel. Negative hands the supply back to the manual settings.
+     * The magma system takes over the supply: {@code m3PerS} of lava at the temperature and with the
+     * crystals of {@code magma}, the vent's silicateLevel and {@code porosity} as its vesicles (the
+     * vent's {@code VentOutput.porosity}).
      */
-    public void setSupply(double m3PerS, double temperatureC) {
-        this.drivenTemperatureC = temperatureC;
-        this.drivenM3PerS = m3PerS;
+    public void setSupply(double m3PerS, Magma magma, double porosity) {
+        this.driven = new Driven(Math.max(0, m3PerS), magma, porosity);
+    }
+
+    /** Hands the supply back to the manual settings. */
+    public void releaseSupply() {
+        this.driven = null;
     }
 
     /** What the vent supplies now (m³/s): the magma system's output, else the vent's lava.supply node, else the style's typical rate. */
     public double getSupplyM3PerS() {
         if (!settings.flowing) return 0;
-        if (drivenM3PerS >= 0) return drivenM3PerS;
+        Driven d = driven;
+        if (d != null) return d.m3PerS();
         if (settings.supplyM3PerS > 0) return settings.supplyM3PerS;
         return switch (vent.erupt.getStyle()) {
             case HAWAIIAN -> HAWAIIAN_M3_PER_S;
@@ -172,12 +181,21 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         };
     }
 
-    /** The lava the vent erupts: its silicateLevel, at the magma system's temperature or a typical one for that composition. */
+    /**
+     * The lava the vent erupts: its silicateLevel, at the magma system's temperature and with its
+     * crystals; by hand, at a typical temperature for that composition and without crystals.
+     */
     private Magma magma() {
         double silicaWt = settings.silicateLevel * 100;
-        double temperatureC = drivenM3PerS >= 0 ? drivenTemperatureC
-                : LavaRheology.liquidusC(silicaWt) - ERUPTION_UNDERCOOLING_K;
-        return new Magma(silicaWt, temperatureC, 0, 0);
+        Driven d = driven;
+        if (d != null) return new Magma(silicaWt, d.magma().temperatureC(), 0, d.magma().crystalFraction());
+        return new Magma(silicaWt, LavaRheology.liquidusC(silicaWt) - ERUPTION_UNDERCOOLING_K, 0, 0);
+    }
+
+    /** Vesicles of the lava the vent erupts: the magma system's, none by hand. */
+    private double porosity() {
+        Driven d = driven;
+        return d != null ? d.porosity() : 0;
     }
 
     private GeoScale scale() {
@@ -225,16 +243,17 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         }
 
         Magma magma = magma();
+        double porosity = porosity();
         // the vent's columns, without loading their chunks: while they are closed the field keeps what
         // erupts at the vent and lets it out at the rate it came once they open
         List<Block> core = vent.getCoreBlocksUnloaded();
         List<ConduitState.Source> segments = segments();
-        Supply now = new Supply(rate, magma.silicaWt(), magma.temperatureC(), core.get(0), core.size(), segments);
+        Supply now = new Supply(rate, magma, porosity, core.get(0), core.size(), segments);
         if (now.equals(supply)) return rate;
 
         LavaField field = field();
         synchronized (runtime()) {
-            setSources(field, rate, magma, core, segments);
+            setSources(field, rate, magma, porosity, core, segments);
         }
         supply = rate > 0 ? now : null;
         return rate;
@@ -258,16 +277,17 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         }
     }
 
-    private void setSources(LavaField field, double rate, Magma magma, List<Block> core, List<ConduitState.Source> segments) {
+    private void setSources(LavaField field, double rate, Magma magma, double porosity, List<Block> core,
+            List<ConduitState.Source> segments) {
         // the fissure may have grown or narrowed, or the supply ended: the old sources stop first
-        for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma);
+        for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma, porosity);
         if (rate > 0 && !segments.isEmpty()) {
             // each segment of the fissure feeds its own columns with its share of the flow
             sourceColumns = new long[segments.size()];
             for (int i = 0; i < sourceColumns.length; i++) {
                 ConduitState.Source s = segments.get(i);
                 sourceColumns[i] = (long) s.x() << 32 | s.z() & 0xffffffffL;
-                field.source(s.x(), s.z(), rate * s.share(), magma);
+                field.source(s.x(), s.z(), rate * s.share(), magma, porosity);
             }
             return;
         }
@@ -281,7 +301,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         }
         sourceColumns = columns.stream().mapToLong(Long::longValue).toArray();
         for (long column : sourceColumns) {
-            field.source((int) (column >> 32), (int) column, rate / sourceColumns.length, magma);
+            field.source((int) (column >> 32), (int) column, rate / sourceColumns.length, magma, porosity);
         }
     }
 
@@ -361,8 +381,9 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     public synchronized void release() {
         if (field != null) {
             Magma magma = magma();
+            double porosity = porosity();
             synchronized (runtime()) {
-                for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma);
+                for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma, porosity);
             }
         }
         field = null;

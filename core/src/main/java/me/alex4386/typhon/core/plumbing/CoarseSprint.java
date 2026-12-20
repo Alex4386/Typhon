@@ -1616,6 +1616,7 @@ final class CoarseSprint {
                 rep.exitViscosityPaS, top);
         if (style == null) style = EruptionClassifier.style(rep);
         Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
+                magma.crystalFraction(),
                 (lava + dome) * f, bomb * f, ashSolids * f, pdcSolids * f, wet * f, env.waterDepthM(), top, durationS, true);
         eruptions.add(e);
         double umbrellaM = rep.column != null && rep.column.buoyant() ? rep.column.umbrellaRadiusM(durationS / 2, p.config.umbrellaShape) : 0;

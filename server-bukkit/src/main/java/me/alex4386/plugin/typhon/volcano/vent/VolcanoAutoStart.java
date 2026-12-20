@@ -365,10 +365,11 @@ public class VolcanoAutoStart {
             vent.setStatus(VolcanoVentStatus.ERUPTING);
         }
 
-        // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature, whether
-        // the vent's chunk is loaded or not; the field keeps what a closed vent column cannot take yet.
+        // Lava and dome: the erupted volume goes into the lava field as it is, with the magma's temperature and crystals
+        // and the vent's vesicles, whether the vent's chunk is loaded or not; the field keeps what a closed vent column
+        // cannot take yet.
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
-        vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), magma.temperatureC());
+        vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), magma, out.porosity);
 
         // Bombs: the engine's own per-style count is switched off; core lands the erupted bombs as deposits (products P3).
         vent.explosion.settings.minBombCount = 0;
@@ -405,7 +406,7 @@ public class VolcanoAutoStart {
     private void releaseKnobs(Drive d, VolcanoVent vent) {
         if (d.driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
         d.driving = false;
-        vent.lavaFlow.setSupply(-1, 0);
+        vent.lavaFlow.releaseSupply();
         if (d.userBombCount != null) {
             vent.explosion.settings.minBombCount = d.userBombCount[0];
             vent.explosion.settings.maxBombCount = d.userBombCount[1];

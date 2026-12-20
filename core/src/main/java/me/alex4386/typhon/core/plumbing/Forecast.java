@@ -449,7 +449,7 @@ public final class Forecast {
     private static Range lava(Plumbing p, Magma magma, double fluxM3PerS, double ventWidthM, int x, int z, ScaleDomain domain) {
         if (magma == null || !(fluxM3PerS > 0)) return Range.NONE;
         double slope = slope(p, x, z), factor = Plumbing.COARSE_VOLUME_FACTOR;
-        double eta = LavaRheology.viscosityPaS(magma.temperatureC(), magma.silicaWt()), rho = magma.density();
+        double eta = LavaRheology.viscosityPaS(magma.temperatureC(), magma.silicaWt(), magma.crystalFraction()), rho = magma.density();
         return new Range(lavaLengthM(fluxM3PerS / factor, eta, rho, slope, ventWidthM), lavaLengthM(fluxM3PerS, eta, rho, slope, ventWidthM),
                 lavaLengthM(fluxM3PerS * factor, eta, rho, slope, ventWidthM));
     }

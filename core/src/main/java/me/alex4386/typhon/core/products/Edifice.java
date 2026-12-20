@@ -135,7 +135,7 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
             }
         }
         double density = p.magmaDensityKgPerM3 > 0 ? p.magmaDensityKgPerM3 : p.launch.magmaDensityKgPerM3;
-        Lava lava = new Lava(e.x(), e.z(), scale.metresPerBlock(), density, LavaRheology.viscosityPaS(p.magmaC, e.silicaWt()), duration,
+        Lava lava = new Lava(e.x(), e.z(), scale.metresPerBlock(), density, LavaRheology.viscosityPaS(p.magmaC, e.silicaWt(), e.crystalFraction()), duration,
                 world.sinSlope(e.x(), e.z()), 2 * Math.max(p.radiusM, 0.01), e.silicaWt());
         last.put(uid, lava);
         if (e.lavaKg() > 0) {

@@ -9,8 +9,6 @@ import me.alex4386.typhon.core.platform.BlockKind;
 public final class LavaRheology {
     private LavaRheology() {}
 
-    /** Crystal fraction reached at the solidus; below {@link Magma#MAX_PACKING} so lava flows until it freezes. */
-    static final double MAX_CRYSTALS = 0.55;
     /** H2O still dissolved at one atmosphere (wt%). */
     static final double SURFACE_WATER_WT = Magma.waterSolubilityWt(101325);
 
@@ -29,21 +27,34 @@ public final class LavaRheology {
         return PhaseModel.meltFraction(temperatureC, silicaWt, SURFACE_WATER_WT);
     }
 
-    public static double crystalFraction(double temperatureC, double silicaWt) {
-        return MAX_CRYSTALS * (1 - meltFraction(temperatureC, silicaWt));
+    /**
+     * Crystals in the lava (volume fraction): those it brought from the vent, or those it has grown by
+     * cooling, 1 − {@link #meltFraction}, whichever is more. Growth is taken as instant (equilibrium at
+     * the lava's temperature, flagged); its kinetics (microlites) are not modelled. Nothing caps it below
+     * 1: the relative viscosity of Costa et al. 2009 ({@link Magma#relativeViscosity}) is finite there.
+     *
+     * @param carried crystals the lava brought from the vent (phenocrysts), 0..1
+     */
+    public static double crystalFraction(double temperatureC, double silicaWt, double carried) {
+        return Math.max(carried, 1 - meltFraction(temperatureC, silicaWt));
     }
 
-    /** Bulk viscosity (Pa·s) from core's {@link Magma} model, with the crystals grown by cooling. */
-    public static double viscosityPaS(double temperatureC, double silicaWt) {
-        return Magma.viscosity(silicaWt, temperatureC, crystalFraction(temperatureC, silicaWt), SURFACE_WATER_WT);
+    /**
+     * Bulk viscosity (Pa·s) from core's {@link Magma} model with the crystals of {@link #crystalFraction}.
+     * The melt is taken at the lava's bulk silica, not that of the melt left between the crystals
+     * (flagged: richer in silica, and stiffer, the more crystals there are).
+     */
+    public static double viscosityPaS(double temperatureC, double silicaWt, double carried) {
+        return Magma.viscosity(silicaWt, temperatureC, crystalFraction(temperatureC, silicaWt, carried), SURFACE_WATER_WT);
     }
 
     /**
      * Bingham yield strength (Pa): crystal network 6500 φ^2.85 (Ryerson et al. 1988) plus undercooling
-     * 0.01 (e^(0.08 (T_liquidus − T)) − 1) (Dragoni 1989), the sum FLOWGO uses (Harris & Rowland 2001).
+     * 0.01 (e^(0.08 (T_liquidus − T)) − 1) (Dragoni 1989), the sum FLOWGO uses (Harris & Rowland 2001);
+     * φ by {@link #crystalFraction}.
      */
-    public static double yieldStrengthPa(double temperatureC, double silicaWt) {
-        double crystals = 6500 * Math.pow(crystalFraction(temperatureC, silicaWt), 2.85);
+    public static double yieldStrengthPa(double temperatureC, double silicaWt, double carried) {
+        double crystals = 6500 * Math.pow(crystalFraction(temperatureC, silicaWt, carried), 2.85);
         double undercooling = 0.01 * Math.expm1(0.08 * Math.max(0, liquidusC(silicaWt) - temperatureC));
         return Math.min(1e8, crystals + undercooling);
     }

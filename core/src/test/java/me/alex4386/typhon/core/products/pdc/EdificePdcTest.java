@@ -74,7 +74,7 @@ class EdificePdcTest {
             perKg[Pdc.W_HEAT] = 1200;
             perKg[Pdc.W_SILICA] = 62;
             perKg[Pdc.W_LAPILLI] = 0.3;
-            Plumbing.AgedEruption e = new Plumbing.AgedEruption(1e9, PDC_KG / 2400, EruptionClassifier.Style.PELEAN, "main", 0, 100, 0, 62, 0, 0, 0,
+            Plumbing.AgedEruption e = new Plumbing.AgedEruption(1e9, PDC_KG / 2400, EruptionClassifier.Style.PELEAN, "main", 0, 100, 0, 62, 0, 0, 0, 0,
                     PDC_KG, 0, 0, 300, DURATION_S, true);
             assertTrue(edifice.ready(UID));
             edifice.build(UID, new AgedProducts(e, 10, 900, 2400, new VentOutput(), Double.NaN, Double.NaN, null, perKg), PdcApplyTest.SCALE, null);

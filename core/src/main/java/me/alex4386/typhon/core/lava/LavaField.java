@@ -115,7 +115,7 @@ public final class LavaField {
     /** Heat that turns a kilogram of sea water into steam, apart from warming it to the boil (J/kg). */
     private static final double WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
     private static final int OPEN = 0, WALL = 1, UNREAD = 2;
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
 
     static final class Cell {
         final int x, z;
@@ -132,8 +132,10 @@ public final class LavaField {
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
         /**
-         * Volume fractions of crystals in the melt and of vesicles in the lava. Stored with the cell
-         * ({@code lava.cells}) and 0 until the dome step (P16) grows them.
+         * Volume fractions of the crystals the lava brought from its vent and of its vesicles, mixed by
+         * volume as the silica is. The crystals it grows by cooling are not in here: {@link
+         * LavaRheology#crystalFraction} takes the larger of the two. The porosity is only carried (for
+         * the dome plug, P17): it changes neither density nor viscosity here (flagged).
          */
         float crystals, porosity;
         /** Air temperature over the column (°C); NaN until first asked of the world's lava. */
@@ -187,7 +189,7 @@ public final class LavaField {
 
     private static final class Source {
         int x, z;
-        double m3PerS, temperatureC, silica, pendingM3;
+        double m3PerS, temperatureC, silica, crystals, porosity, pendingM3;
         /** Time over which the pending volume was supplied (s): it is let out at that rate, however long it waited. */
         double owedS;
         /** Set by {@link #source}: a vent, whose lava counts for the flow length. */
@@ -307,13 +309,33 @@ public final class LavaField {
 
     // --- supply ---
 
-    /** Sets what erupts from the column (x, z) from now on; 0 m³/s ends it. One call per vent block. */
-    public void source(int x, int z, double m3PerS, Magma magma) {
+    /**
+     * Sets what erupts from the column (x, z) from now on; 0 m³/s ends it. One call per vent block. The
+     * lava has the magma's temperature, silica and crystals, and {@code porosity} as its vesicles (the
+     * vent's, {@code VentOutput.porosity}).
+     */
+    public void source(int x, int z, double m3PerS, Magma magma, double porosity) {
         Source source = sourceAt(x, z);
         source.m3PerS = Math.max(0, m3PerS);
+        set(source, magma, porosity);
+        source.vent = true;
+    }
+
+    /** {@link #source(int, int, double, Magma, double)} of lava without vesicles: degassed lava, a poured bucket. */
+    public void source(int x, int z, double m3PerS, Magma magma) {
+        source(x, z, m3PerS, magma, 0);
+    }
+
+    private static void set(Source source, Magma magma, double porosity) {
         source.temperatureC = magma.temperatureC();
         source.silica = magma.silicaWt();
-        source.vent = true;
+        source.crystals = fraction(magma.crystalFraction());
+        source.porosity = fraction(porosity);
+    }
+
+    /** A volume fraction as a cell stores it: NaN and below 0 are 0, and it stays under 1 as a float. */
+    private static double fraction(double f) {
+        return f > 0 ? Math.min(f, Math.nextDown(1f)) : 0;
     }
 
     /** Ends every supply; volume still waiting at a vent comes out yet. For a host that lost track of its sources (a restart). */
@@ -321,13 +343,13 @@ public final class LavaField {
         for (Source source : sources) source.m3PerS = 0;
     }
 
-    /** Drops a volume of lava on the column (x, z) at once: a bomb's splash, a poured bucket. */
+    /**
+     * Drops a volume of lava on the column (x, z) at once: a bomb's splash, a poured bucket. It comes
+     * without vesicles: a splash's clots coalesce as they land (porosity 0, flagged).
+     */
     public void add(int x, int z, double volumeM3, Magma magma) {
         Source source = sourceAt(x, z);
-        if (source.m3PerS == 0) {
-            source.temperatureC = magma.temperatureC();
-            source.silica = magma.silicaWt();
-        }
+        if (source.m3PerS == 0) set(source, magma, 0);
         source.pendingM3 += volumeM3;
         eruptedM3 += volumeM3;
     }
@@ -501,7 +523,7 @@ public final class LavaField {
             // at the rate it was supplied: a backlog (the field lagged, the column was closed) is not dumped at once
             double volume = source.pendingM3 * Math.min(1, dt / source.owedS);
             standingM += volume / area;
-            receive(cell, volume / area, source.temperatureC, source.silica, source.vent);
+            receive(cell, volume / area, source.temperatureC, source.silica, source.crystals, source.porosity, source.vent);
             source.pendingM3 -= volume;
             source.owedS = Math.max(0, source.owedS - dt);
         }
@@ -622,8 +644,8 @@ public final class LavaField {
         double melt = cell.h - cell.crust;
         double density = config.densityKgPerM3;
         double gravity = Magma.GRAVITY * (underWater(cell) ? 1 - WATER_DENSITY / density : 1);
-        double viscosity = LavaRheology.viscosityPaS(cell.t, cell.silica);
-        double yield = LavaRheology.yieldStrengthPa(cell.t, cell.silica);
+        double viscosity = LavaRheology.viscosityPaS(cell.t, cell.silica, cell.crystals);
+        double yield = LavaRheology.yieldStrengthPa(cell.t, cell.silica, cell.crystals);
         double head = cell.base * block + cell.above();
         double sum = 0;
         int walls = 0; // cardinal neighbours lava cannot pass: a diagonal move does not squeeze between two of them
@@ -669,7 +691,7 @@ public final class LavaField {
                     lava.reads.request(cell.x + a * DX[k], cell.z + a * DZ[k], hint(cell));
                 continue;
             }
-            receive(to, out[k] * share, cell.t, cell.silica, cell.vent);
+            receive(to, out[k] * share, cell.t, cell.silica, cell.crystals, cell.porosity, cell.vent);
             moved += out[k] * share;
         }
         if (moved <= 0) return false;
@@ -684,14 +706,18 @@ public final class LavaField {
         return true;
     }
 
-    private void receive(Cell cell, double thickness, double temperatureC, double silica, boolean vent) {
+    private void receive(Cell cell, double thickness, double temperatureC, double silica, double crystals, double porosity,
+            boolean vent) {
         if (vent && !cell.vent) {
             cell.vent = true;
             lengthM = Math.max(lengthM, Math.hypot(cell.x - originX, cell.z - originZ) * block);
         }
         double melt = Math.max(0, cell.h - cell.crust);
         cell.t = (cell.t * melt + temperatureC * thickness) / (melt + thickness);
-        cell.silica = (cell.silica * cell.h + silica * thickness) / (cell.h + thickness);
+        double total = cell.h + thickness;
+        cell.silica = (cell.silica * cell.h + silica * thickness) / total;
+        cell.crystals = (float) ((cell.crystals * cell.h + crystals * thickness) / total);
+        cell.porosity = (float) ((cell.porosity * cell.h + porosity * thickness) / total);
         cell.h += thickness;
         cell.fed = true;
         if (cell.asleep) wake(cell);
@@ -1374,6 +1400,18 @@ public final class LavaField {
         return cell == null || cell.field != this || cell.rock >= 0 ? 0 : Math.max(0, cell.h - cell.crust);
     }
 
+    /** Crystals the lava of a molten column brought from its vent (volume fraction), NaN where none stands; reading changes nothing. */
+    double carriedCrystals(int x, int z) {
+        Cell cell = lava.columns.get(Keys.column(x, z));
+        return cell == null || cell.field != this || cell.rock >= 0 ? Double.NaN : cell.crystals;
+    }
+
+    /** Vesicles in the lava of a molten column (volume fraction), NaN where none stands; reading changes nothing. */
+    double porosity(int x, int z) {
+        Cell cell = lava.columns.get(Keys.column(x, z));
+        return cell == null || cell.field != this || cell.rock >= 0 ? Double.NaN : cell.porosity;
+    }
+
     /**
      * Takes the melt under the crust of a column back into the vent under it (m³ taken): a pond draining back into its
      * vent. The crust left behind freezes there as rock (Swanson et al. 1979: "leaving a glaze on the ramparts"); the
@@ -1510,7 +1548,7 @@ public final class LavaField {
 
     /**
      * A hash of the field's simulated state: its clock and totals and every molten cell's lava, heat,
-     * crust and cooling schedule. Two runs that did the same give the same hash; for tests that a reader
+     * crust, crystals, vesicles and cooling schedule. Two runs that did the same give the same hash; for tests that a reader
      * changed nothing.
      */
     public long stateHash() {
@@ -1520,7 +1558,7 @@ public final class LavaField {
         for (int i = 0; i < liveCells; i++) {
             Cell c = molten(i);
             hash = mix(hash, c.x, c.z, c.asleep ? 1 : 0, c.due);
-            hash = mix(hash, c.h, c.t, c.crust, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ);
+            hash = mix(hash, c.h, c.t, c.crust, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ, c.crystals, c.porosity);
         }
         return hash;
     }
@@ -1636,6 +1674,8 @@ public final class LavaField {
             s.addProperty("m3PerS", source.m3PerS);
             s.addProperty("temperatureC", source.temperatureC);
             s.addProperty("silicaWt", source.silica);
+            s.addProperty("crystals", source.crystals);
+            s.addProperty("porosity", source.porosity);
             s.addProperty("pendingM3", source.pendingM3);
             s.addProperty("owedS", source.owedS);
             s.addProperty("vent", source.vent);
@@ -1671,13 +1711,18 @@ public final class LavaField {
         for (JsonElement e : Json.array(o, "sources")) {
             if (!e.isJsonObject()) throw new IOException("lava field: a source is not an object");
             JsonObject s = e.getAsJsonObject();
-            Json.keys(s, "source", "x", "z", "m3PerS", "temperatureC", "silicaWt", "pendingM3", "owedS", "vent");
+            Json.keys(s, "source", "x", "z", "m3PerS", "temperatureC", "silicaWt", "crystals", "porosity", "pendingM3",
+                    "owedS", "vent");
             Source source = new Source();
             source.x = Json.int32(s, "x");
             source.z = Json.int32(s, "z");
             source.m3PerS = Json.number(s, "m3PerS");
             source.temperatureC = Json.number(s, "temperatureC");
             source.silica = Json.number(s, "silicaWt");
+            source.crystals = Json.number(s, "crystals");
+            source.porosity = Json.number(s, "porosity");
+            if (!(source.crystals >= 0 && source.crystals < 1 && source.porosity >= 0 && source.porosity < 1))
+                throw new IOException("lava field: a source's crystals or porosity is not a fraction");
             source.pendingM3 = Json.number(s, "pendingM3");
             source.owedS = Json.number(s, "owedS");
             source.vent = Json.bool(s, "vent");

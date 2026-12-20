@@ -159,7 +159,7 @@ public final class FabricVolcano {
 
     /**
      * Feeds each vent's lava field what the vent erupts (lava and dome alike, at the magma's
-     * temperature): a fissure a dike opened at each segment's columns by its share of the flow, a
+     * temperature, with its crystals and the vent's vesicles): a fissure a dike opened at each segment's columns by its share of the flow, a
      * vent a user drew along its line. The fields themselves are stepped by the lava engine of
      * the dimension's runtime, on the world's clock: lava already out goes on flowing and cooling
      * while the magma system is paused, and a vent column that is not loaded keeps what erupts at it
@@ -173,7 +173,7 @@ public final class FabricVolcano {
             if (vent == null) {
                 // removed by a user with its lava field, or retired: a retired vent's field stays, and erupts no more
                 LavaField left = core.lava(e.getKey());
-                if (left != null && v.magma != null) for (long c : v.columns) left.source((int) (c >> 32), (int) c, 0, v.magma);
+                if (left != null && v.magma != null) for (long c : v.columns) left.source((int) (c >> 32), (int) c, 0, v.magma, v.out.porosity);
                 it.remove();
                 continue;
             }
@@ -202,8 +202,8 @@ public final class FabricVolcano {
             }
             Magma magma = v.magma != null ? v.magma : magma(vent.name());
             // the columns it no longer erupts at stop first; this is also the one call that ends a supply
-            for (long c : v.columns) if (!contains(columns, c)) lava.source((int) (c >> 32), (int) c, 0, magma);
-            for (int i = 0; i < columns.length; i++) lava.source((int) (columns[i] >> 32), (int) columns[i], supply * shares[i], magma);
+            for (long c : v.columns) if (!contains(columns, c)) lava.source((int) (c >> 32), (int) c, 0, magma, v.out.porosity);
+            for (int i = 0; i < columns.length; i++) lava.source((int) (columns[i] >> 32), (int) columns[i], supply * shares[i], magma, v.out.porosity);
             v.columns = columns;
             if (supply <= 0 && !v.erupting) it.remove();
         }
