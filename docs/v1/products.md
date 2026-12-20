@@ -7630,6 +7630,112 @@ Tests (targeted, `:core:test`):
   - `PlumbingTephraTest`'s window.
 - The tick guard, the long tests and the game tests were not run.
 
+Step 5g-maar-fill (2026-12-20): the crater's fill is loose debris, the floor sinks, the hold keeps its state.
+
+- Owner decision (5f item 2): the crater's fill is loose, permeable debris, not lithified tuff; the
+  crater sinks by what the explosions remove at depth; the pressure hold keeps the state the conduit
+  is in.
+- Papers (D39), read in full again for this step: Valentine et al. 2017 (the diatreme fill is
+  unconsolidated and an aquifer; jets fall back into it). White & Ross 2011, the sections on the
+  crater's filling, its size and subsidence in diatremes. Sonder et al. 2022, sections 2.2 and 5
+  (a blast's ejecta come from its crater; contained blasts make subsidence pits).
+
+The fill:
+
+- What a blast throws lands as `DEBRIS` within the crater's radius, as `TUFF` outside it
+  (`ExplosionCrater.FILL`, `BombField.Vent.fillRadiusM`, saved with the vent).
+- The hole's fill is taken as `DEBRIS` too (`Plumbing.hole`): 2000 kg/m³ dry, porosity 0.25.
+- While a crater is still being dug, its floor is the top of the fill. Before, the blocks the
+  explosion had already thrown out were weighed on the magma for the ticks the dig took.
+
+The floor's sinking (`Plumbing.subside`):
+
+- Each explosion that is not contained, and did not widen the crater, empties its single-blast
+  crater's room from under the top of the fill (`ExplosionCrater.emptiedM3`).
+- What lies over it sinks into that room: a cone of the crater's radius, deepest at the middle.
+- The floor sinks no deeper than the explosion, nor than the walls' repose from the rim.
+- The room is dug (`CraterListener.subsided`, `WorldRuntime.craterSank`) and thrown out through
+  the bomb field at the fill's dry bulk density. What falls back into the crater fills it again.
+- None while the vent's crater is being dug (`Geothermal.digging`).
+
+The pressure hold (`ManualHold`):
+
+- It keeps the state it holds (`reachesVent`): a conduit flowing to the vent stays there where that
+  carries the flux; one under the water takes the wet level. Only where its own state cannot carry
+  the flux does it take the other.
+- Before its first solve the state comes from the conduit's last output (`VentOutput.wetFill`).
+  After that the hold keeps its own. A step at the old pressure, in surroundings that just changed,
+  could pass to the vent for that step alone, and the last output would then have kept it there.
+- A wet level is one where the column is in the wet-fill state. Before, a level so shallow that the
+  column flowed to the vent counted as wet. With debris piled over the vent, the hold then took a
+  level at the vent, and the conduit erupted dry.
+
+Tests:
+
+- New: `ExplosionCraterTest.anExplosionEmptiesItsSingleBlastCratersRoomUnderTheFill`,
+  `PhreatomagmaticTest.theFloorSinksIntoTheRoomTheExplosionsEmptyUnderIt`, and a third case in
+  `ManualHoldWetFillTest` (a conduit flowing to the vent stays there).
+- Targeted `:core:test` on v1 (`75ffc56b`) with this step: 63 tests, only
+  `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` fails (known, step jet-speed).
+  `PlumbingBombsTest`'s two known failures are unchanged.
+- The same on track-a: 58 tests, 4 fail, all listed by step 5g-tail (`ConduitAquiferTest` two,
+  `ManualHoldWetFillTest`'s first case at 52 m against 9.5 m, `PlumbingControlTest`'s supply
+  hold). The new cases pass.
+
+`MaarLandformTest` (long), run on v1 (`75ffc56b`) with this step. Expectations unchanged.
+
+- Groundwater run: 7 explosions make a crater (78 m radius, dug 40 m). The floor ends 20 m under
+  the old ground (assertion 2 passes; before, 1 m). The wet state holds until the table at the
+  vent falls under the aquifer's last gravel row (35 m down, 1e-4 m/s over 1e-8 m/s rock). Then no
+  level's water breaks up 0.05 m³/s (at most 0.044) and the hold takes the vent. The fountain
+  builds a spire 46 m high 10 m from the vent. Liquid water 0.026 kg per kg.
+- Standing-water run: wet for the whole run; 285 explosions, a crater 59 m in radius. Liquid water
+  0.003 kg per kg: its ratio falls to 0.35, where the mix is all steam.
+- Assertion 3 fails: the vent under water carries less liquid water than the groundwater vent.
+  The standing water over the vent takes no part in the wet-fill state (flag of step wet-fill):
+  both vents take only the ground's water.
+- Run to run the counts vary (4 to 7 explosions in the groundwater run).
+
+`MaarLandformTest` on track-a, over step 5g-tail (the gassy branch): passes, all three assertions.
+
+- Groundwater run: 7 explosions, a crater 124 m in radius dug 80 m; the floor 26 m under the old
+  ground; liquid water 0.017 kg per kg.
+- Standing-water run: 17 explosions, a crater 131 m in radius; the floor 29 m under the old
+  ground; liquid water 0.046 kg per kg.
+- Without this step, track-a made no explosion at all: the column took the gassy branch to the
+  vent (step 5g-tail). A wet level must now be in the wet-fill state, so the hold no longer takes
+  that branch for one.
+
+Tick guard `maar` (run alone, ceilings unchanged):
+
+- On track-a with this step: its own check fails, "the explosions did not repeat": 0 make a
+  crater, 0 contained (the table at the vent 30 m). Not traced further.
+
+On v1 (`75ffc56b`) with this step:
+
+- Its own check passes in both runs: 5 and 3 explosions make a crater (on v1 without this step:
+  0, with 256 contained, in the first run).
+- It fails on timing:
+  - "open vent" 9.4 ms: the hold's whole solve in `Plumbing.open`, in `Conduit.wetFill`. Each wet
+    level tried is a wet-fill solve now, where before the shallow ones were dry solves.
+  - Plain ticks of 5.1–9.0 ms (`Plumbing.bodies` in the seismic step, `GroundStructure.breaks`),
+    the plumbing engine 7.9 ms and the water engine 4.0 ms, both with no stack, and "close"
+    5.2 ms (`LayerStore.saveIndex`, a known stall).
+
+Owner decisions:
+
+- Assertion 3 of `MaarLandformTest` on the v1 base (it passes over step 5g-tail): whether the standing water over a vent takes part in the
+  wet-fill state (it runs in over the rim into the flooded hole), or the assertion's premise
+  changes. Recommended: let it take part, as the hole is open to the lake. Owner: pending review.
+- The tick guard's `maar` on track-a (0 explosions), which waits on step 5g-tail's pending
+  decision on a column at rest. Owner: pending review.
+- The hold's solve on opening (9.4 ms): whether `open` begins the solve and the step finishes it
+  within the budget, as a solve after a change already does. The command's reply reads the solved
+  pressure at once, so it would have to wait or say it is solving. Owner: pending review.
+
+Thresholds: the rows "wet-fill, the pressure hold", "maar-fill, the crater's fill" and "maar-fill,
+the floor's sinking" in `docs/ai/subsurface-design.md` 2.12.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
