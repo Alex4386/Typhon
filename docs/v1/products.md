@@ -7736,6 +7736,85 @@ Owner decisions:
 Thresholds: the rows "wet-fill, the pressure hold", "maar-fill, the crater's fill" and "maar-fill,
 the floor's sinking" in `docs/ai/subsurface-design.md` 2.12.
 
+Step 5g-strombolian (2026-12-20): gas leaves slow magma as slugs; bursts throw at sourced speeds.
+
+- Owner decision (5f item 3): gas separates from slow magma as slugs at the slug's rise speed,
+  u_s / (u_s + u), not at one bubble's Stokes speed. Then find why the clots left at 135–170 m/s
+  and fix the physics.
+- Paper (D39): Vergniolle et al. 2004, read in full for P28, read again for this step. Strombolian
+  gas velocities are under 100 m/s (Chouet et al. 1974, McGetchin et al. 1974, Blackburn et al.
+  1976). Shishaldin: 30–60 m/s, burst overpressures 0.08–0.15 MPa. Stromboli: about 0.1 MPa.
+
+The slugs' share (`Conduit.through`):
+
+- The share u_s / (u_s + u) of the coalesced gas leaves as slugs, u_s the drift flux's slug speed.
+- It is a share of every parcel's gas. The magma keeps the rest, and that rest sets its
+  fragmentation and drives its jet. Before, that share of the magma sank back with its gas gone,
+  and the rest kept all of its gas: a Strombolian case's jet had a Hawaiian vent's gas.
+- A bursting slug throws the magma over it (`conduit.slugEjectaRatio`), taken from what rises.
+  All that rises erupts; nothing sinks back.
+
+The burst's speed (`Conduit.burstWork`):
+
+- The slug's gas expands to the air's pressure. Of its work, p0 ΔV only pushes the air aside, so
+  the clots and the gas share R T [ln(p/p0) − 1 + p0/p] a kilogram. Before, they shared all of
+  R T ln(p/p0), a flowing gas's work.
+- Cerro Negro's bursts: 136 to 74 m/s.
+
+Cerro Negro 1995 (`looseBombs…`, the solver's case: 1 wt% water, a 1 m radius pipe):
+
+- The jet leaves at 107 m/s at the start, falling to 61 m/s as the rate wanes (169–156 before).
+  Its magma keeps 0.43 wt% of gas (0.86 before); fragmentation 124 m down (317 before).
+- Bursts are 22 % of the mass, so the case is Strombolian.
+- Reach 343 m (676 before).
+- The test still fails, on its first check now: 1.2 % of the mass flowed (1 % allowed). The cone
+  is 4.2 m high at the vent's column, steepest 12° (30.3° needed; 16.9° on track-a before this
+  step). 1.55e7 kg was deposited in the hour: the guided decline falls from 8.7e3 to 2e3 kg/s.
+  - With 10 m blocks a 30° slope needs 5.8 m between neighbouring columns. The ring 50 m out
+    holds 0.36 m.
+  - Clots at 60–110 m/s in a 30° cone land over a few hundred metres, which thins the pile. The
+    cone's half-angle (`bombs.spreadAngle`, 30°) is an estimate with no source read.
+
+Other results:
+
+- `MagmaSystemTest.shallowWaterRaisesExplosivityAndDeepWaterSuppressesIt` passes (the earlier
+  trial broke it). All that rises erupts again, so the Surtseyan vent's water ratio is as before.
+- `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun` still fails, as on track-a
+  since step 5g-tail: 3.4e7 of 1.9e8 kg still in the air (8.0e7 of 1.8e8 before this step).
+- New failure: `PlumbingBombsTest.aDenseFountainSendsMoreOfItselfToTheLavaThanASparseOne`, dense
+  0.628 against sparse 0.693.
+  - The sparse Hawaiian (3e3 kg/s) rises at 0.34 m/s, under Wilson & Head's 0.5–1 m/s. Most of its
+    gas leaves as slugs. Its jet falls to 26 m/s (35 m fountain), its clots land close and hot and
+    coalesce.
+  - The dense one (3e5 kg/s) jets at 56 m/s.
+  - The same inversion as the fissure test of 5f item 4. Not changed.
+- Mauna Ulu (`GuidedFissureTest`, long): 18.0 along against 1.5 across, 12 to 1 (about 10 to 1
+  before; 30 needed). Coalescing reach 50 m (80 before; 10–20 needed). Rampart reach 90 m.
+  Baugur passes.
+- `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` (long): dense 0.740 against sparse
+  0.766, still failing (5f item 4).
+- Targeted `:core:test` (conduit, plumbing bombs, guided mode, solver, fissure, water, hold,
+  campaign, forecast classes): the failures besides the two above are the ones steps jet-speed,
+  5g-tail and maar-fill list (`ConduitTest`'s dry vent, `ConduitAquiferTest` two,
+  `ManualHoldWetFillTest`'s first case, `PlumbingBombsTest`'s pond and crusting tail,
+  `GuidedModeTest.theTimeAskedCountsWhileTheVentShowsTheStyle`).
+- The tick guard, the other long tests and the game tests were not run.
+
+Owner decisions:
+
+- The gas share: a share of every parcel's gas, with nothing sinking back (built), or the old
+  split of the magma at the slug's speed (the trial, which kept the 169 m/s jet). Recommended:
+  as built. Owner: pending review.
+- The cone test: the clots now leave at sourced speeds, and the cone still fails. Next physics to
+  look at: the launch cone's half-angle (no source read; Chouet et al. 1974's photoballistics would
+  give one) and the guided decline that erupts half the asked mass in the hour. Owner: pending
+  review.
+- `aDenseFountainSendsMoreOfItselfToTheLavaThanASparseOne`: kept, its cause to be looked for with
+  5f item 4. Owner: pending review.
+
+Thresholds: the rows "5g-strombolian, the slugs' share" and "5g-strombolian, the burst's work" in
+`docs/ai/subsurface-design.md` 2.12.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
