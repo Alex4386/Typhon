@@ -85,10 +85,12 @@ Every setting is looked up through four layers:
 | `plumbing.crystalSilicaDeficit` | 6 | wt% | live | volcano | How much poorer in silica the settling crystals are than the melt they leave: this is what makes a reservoir evolve towards silicic magma. |
 | `rock.shearModulus` | 3000000000 | Pa | live | volcano | Shear modulus of the crust. With the Poisson ratio it sets how wide a dike opens and how much the ground moves for a given intrusion. |
 | `rock.poissonRatio` | 0.25 | ratio | live | volcano | Poisson ratio of the crust. |
-| `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
 | `stress.friction` | 0.6 | ratio | live | volcano | Friction coefficient of the crust in the test for where rock breaks (Byerlee 1978). Rock slips on a plane when the shear stress exceeds the cohesion plus this times the normal stress less the pore pressure. |
 | `stress.residualFriction` | 0.5 | ratio | live | volcano | Friction of a plane while it slips. An earthquake drops the shear stress on the plane to this times the normal stress less the pore pressure, so it sets the size of the quakes. It also sets how much of `stress.regionalDifferential` the ground holds near the surface: at 0 it holds none. Above `stress.friction` the friction is used instead. |
 | `stress.regionalDifferential` | 1000000 | Pa | live | volcano | How much more compressive the horizontal stress along the site's stress azimuth is than the other directions. On flat ground dikes strike along that azimuth. A boundary condition: regional tectonics are not modelled. Near the surface the ground holds only as much of it as friction on its planes allows, at `stress.residualFriction`. |
+| `caldera.rateStateA` | 0.008 | ratio | live | volcano | How much the friction on a caldera's ring fault rises at once when it slips faster (the direct effect a of rate-and-state friction). |
+| `caldera.rateStateBMinusA` | 0.0025 | ratio | live | volcano | How much weaker the ring fault gets while it keeps slipping fast (b − a). Above 0 the caldera floor drops in sudden steps with a quake each, as at Kīlauea in 2018; at 0 or below it sinks smoothly. |
+| `caldera.slipWeakeningM` | 0.001 | m | live | volcano | Slip over which the ring fault's friction changes (dc). Larger values let the floor sink smoothly instead of in steps. |
 | `unrest.seismicEfficiency` | 0.001 | fraction | live | volcano | The share of the conduit flow's mechanical power that is radiated as volcanic tremor. |
 | `conduit.friction` | 0.02 | ratio | live | volcano | Darcy friction factor of turbulent magma flow in the conduit (Wilson & Head 1981). |
 | `conduit.fragmentationPorosity` | 0.75 | fraction | live | volcano | Gas volume fraction at which rising magma foam breaks into fragments: where an eruption turns explosive. |
@@ -229,10 +231,12 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `plumbing.crystalSilicaDeficit` | 0 to 30 |
 | `rock.shearModulus` | 1000000 to 1e12 |
 | `rock.poissonRatio` | 0 to 0.49 |
-| `rock.roofStrength` | 1000 to 1e10 |
 | `stress.friction` | 0 to 2 |
 | `stress.residualFriction` | 0 to 2 |
 | `stress.regionalDifferential` | 0 to 1e9 |
+| `caldera.rateStateA` | 0.0001 to 0.1 |
+| `caldera.rateStateBMinusA` | -0.05 to 0.05 |
+| `caldera.slipWeakeningM` | 0.000001 to 1 |
 | `unrest.seismicEfficiency` | 0 to 1 |
 | `conduit.*`, `clast.*` | the ranges listed by `/volcano <v> set <key>` |
 | `column.windEntrainment` | 0 to 2 |

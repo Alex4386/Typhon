@@ -331,10 +331,6 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 0, 0.49, 0.25, "ratio",
             "Poisson ratio of the crust"));
 
-    public static final Setting ROCK_ROOF_STRENGTH = register(Setting.number("rock.roofStrength",
-            Apply.LIVE, Scope.VOLCANO, 1e3, 1e10, 2e7, "Pa",
-            "Underpressure at which the roof of a drained reservoir founders"));
-
     /** Friction coefficient of the Mohr–Coulomb test (Byerlee 1978: 0.6 for most rocks above 200 MPa normal stress). */
     public static final Setting STRESS_FRICTION = register(Setting.number("stress.friction",
             Apply.LIVE, Scope.VOLCANO, 0, 2, 0.6, "ratio",
@@ -354,6 +350,32 @@ public final class Settings {
     public static final Setting STRESS_RESIDUAL_FRICTION = register(Setting.number("stress.residualFriction",
             Apply.LIVE, Scope.VOLCANO, 0, 2, 0.5, "ratio",
             "Friction of a plane while it slips: a quake drops the shear stress on it to this times the normal stress"));
+
+    /**
+     * Rate-and-state friction of a caldera's ring fault (Segall &amp; Anderson 2021): the direct effect a.
+     * A calibration, flagged: their inversion leaves it unresolved; 0.008 is Beeler et al. (1994) on
+     * granite as Marone (1998, fig. 3) gives it.
+     */
+    public static final Setting CALDERA_RATE_STATE_A = register(Setting.number("caldera.rateStateA",
+            Apply.LIVE, Scope.VOLCANO, 1e-4, 0.1, 0.008, "ratio",
+            "Direct effect a of the ring fault's rate-and-state friction"));
+
+    /**
+     * b − a of the ring fault: above 0 it weakens as it speeds up and can stick and slip. A calibration,
+     * flagged: inside Segall &amp; Anderson's (2021) Kīlauea posterior, 0.9e-3 to 6e-3; 2.5e-3 gives their
+     * 3 MPa pressure steps in the Kīlauea rig ({@code CalderaPistonTest}), 3e-3 gives 3.8 MPa.
+     */
+    public static final Setting CALDERA_RATE_STATE_B_MINUS_A = register(Setting.number("caldera.rateStateBMinusA",
+            Apply.LIVE, Scope.VOLCANO, -0.05, 0.05, 2.5e-3, "ratio",
+            "b minus a of the ring fault's rate-and-state friction: above 0 the caldera floor drops in steps"));
+
+    /**
+     * State evolution distance dc of the ring fault. A calibration, flagged: Segall &amp; Anderson (2021)
+     * bound it at 10 mm or less at Kīlauea.
+     */
+    public static final Setting CALDERA_SLIP_WEAKENING = register(Setting.number("caldera.slipWeakeningM",
+            Apply.LIVE, Scope.VOLCANO, 1e-6, 1, 1e-3, "m",
+            "Slip over which the ring fault's friction evolves (dc)"));
 
     public static final Setting UNREST_SEISMIC_EFFICIENCY = register(Setting.number("unrest.seismicEfficiency",
             Apply.LIVE, Scope.VOLCANO, 0, 1, 1e-3, "fraction",

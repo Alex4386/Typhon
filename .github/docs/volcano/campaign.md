@@ -28,7 +28,7 @@ Permission: `typhon.volcano.campaign`.
 | `height:<y>` | the ground near the vent reaches block Y `<y>` |
 | `island` | the ground near the vent is above sea level |
 | `radius:<m>` | the vent's lava has run that many metres |
-| `caldera[:<m3>]` | a roof over the volcano's magma collapses (at least that volume) |
+| `caldera[:<m3>]` | the floor of a caldera over the volcano's magma drops in a collapse event (with a volume: the events add up to at least that) |
 | `volume:<m3>` | the volcano erupted that dense-rock volume since the start |
 | `vei:<n>` | an eruption of the campaign reaches that VEI |
 | `duration:<d>` | the campaign's eruptions ran that long |

@@ -73,7 +73,7 @@ public final class Campaign {
                 case HEIGHT -> "summit at Y " + (int) value;
                 case ISLAND -> "summit above sea level";
                 case SHIELD -> String.format(Locale.ROOT, "lava %.0f m from the vent", value);
-                case CALDERA -> value > 0 ? String.format(Locale.ROOT, "a roof collapse of %.3g m3", value) : "a roof collapse";
+                case CALDERA -> value > 0 ? String.format(Locale.ROOT, "caldera collapse of %.3g m3", value) : "a caldera collapse";
                 case VOLUME -> String.format(Locale.ROOT, "%.3g m3 erupted", value);
                 case VEI -> "an eruption of VEI " + (int) value;
                 case DURATION -> Durations.text(value) + " of eruption";
@@ -230,7 +230,7 @@ public final class Campaign {
     double startS;
     /** The volcano's erupted volume when the campaign started (m³). */
     double eruptedAtStartM3;
-    /** Eruption time of the phases that ended (s), highest VEI of the campaign's eruptions, largest roof collapse (m³). */
+    /** Eruption time of the phases that ended (s), highest VEI of the campaign's eruptions, summed caldera collapse (m³; −1 before the first). */
     double eruptedS;
     int vei = -1;
     double collapseM3 = -1;
@@ -299,9 +299,9 @@ public final class Campaign {
         check = true;
     }
 
-    /** A roof over one of the volcano's bodies collapsed. */
+    /** A caldera block over one of the volcano's bodies dropped in an event ({@link PlumbingEvent.CalderaSlip}): the volumes add up. */
     void collapsed(double volumeM3) {
-        collapseM3 = Math.max(collapseM3, volumeM3);
+        collapseM3 = Math.max(0, collapseM3) + Math.max(0, volumeM3);
         check = true;
     }
 

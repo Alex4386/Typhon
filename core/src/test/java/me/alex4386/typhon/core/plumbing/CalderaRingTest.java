@@ -178,8 +178,8 @@ class CalderaRingTest {
     /**
      * In the plumbing: a body of 1e8 m³ 300 m down, held at 0.9 of its lithostatic pressure under it.
      * The cascade breaks its roof, and the failures in its reach have the plumbing trace the ring
-     * (an arc of it here: where the sill's intrusion lifted the inside first, no path links). The ring is saved with the plumbing and read back as it was; nothing fires a roof
-     * collapse event (the piston's balance is P21.2's).
+     * (an arc of it here: where the sill's intrusion lifted the inside first, no path links). The ring is saved with the plumbing and read back as it was. Its block does
+     * not drop: the hold fixes the pressure a drop would raise.
      */
     @Test
     void thePlumbingTracesTheRingItsCascadeBroke() throws Exception {
@@ -204,6 +204,6 @@ class CalderaRingTest {
         assertEquals(ring, p.caldera(r.id).toJson().toString(), "read back as it was");
         List<PlumbingEvent> drained = new ArrayList<>();
         p.drainEvents(drained::add);
-        assertTrue(drained.stream().noneMatch(PlumbingEvent.RoofCollapse.class::isInstance), "no roof collapse fires");
+        assertTrue(drained.stream().noneMatch(PlumbingEvent.CalderaSlip.class::isInstance), "no collapse fires: a held body keeps its block");
     }
 }

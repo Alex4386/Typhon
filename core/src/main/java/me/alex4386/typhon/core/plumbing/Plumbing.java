@@ -29,6 +29,7 @@ import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
 import me.alex4386.typhon.core.stress.DikePlane;
 import me.alex4386.typhon.core.stress.PorePressure;
+import me.alex4386.typhon.core.physics.RateStateFriction;
 import me.alex4386.typhon.core.stress.Seismicity;
 import me.alex4386.typhon.core.stress.StressField;
 import me.alex4386.typhon.core.water.WaterBudget;
@@ -2455,7 +2456,7 @@ public final class Plumbing {
             deliveredMeanM3PerS += (delivered / slow - deliveredMeanM3PerS) * Math.min(1, slow / window);
         }
         seismic(work, domain);
-        calderas(work, domain);
+        calderas(work, domain, fast);
         unrest(slow);
         if (sprinting) {
             sprintDoneS += slow;
@@ -2595,11 +2596,13 @@ public final class Plumbing {
     }
 
     /**
-     * Traces again, within the budget, the rings of the bodies the cascade broke rock around. A trace
-     * under way is finished first; failures that came during it start another. A body that is gone
-     * takes its ring with it. Runs whether or not a conduit erupts: the cascade decides, not the vent.
+     * The calderas over this volcano's bodies, within the budget: first each linked ring's block moves
+     * on by the friction on its ring ({@link Caldera#advance}) over the step's {@code spanS}, then the
+     * rings the cascade broke rock around are traced again (a trace under way is finished first;
+     * failures that came during it start another). A body that is gone takes its ring with it. Runs
+     * whether or not a conduit erupts: the cascade and the force balance decide, not the vent.
      */
-    private void calderas(StepBudget work, ScaleDomain domain) {
+    private void calderas(StepBudget work, ScaleDomain domain, double spanS) {
         if (calderas.isEmpty()) return;
         for (java.util.Iterator<Caldera> it = calderas.values().iterator(); it.hasNext(); ) {
             Caldera c = it.next();
@@ -2608,6 +2611,10 @@ public final class Plumbing {
                 it.remove();
                 continue;
             }
+            piston(c, r, domain, spanS, work);
+        }
+        for (Caldera c : calderas.values()) {
+            Reservoir r = world.finder.byId(c.reservoirId);
             if (c.trace == null) {
                 if (!c.due) continue;
                 c.due = false;
@@ -2617,7 +2624,145 @@ public final class Plumbing {
             if (!c.trace.step(work)) return;
             c.take(c.trace);
             c.trace = null;
+            c.sigmaPa = ringSigmaPa(c, r, domain);
         }
+    }
+
+    /** The slips of the caldera being stepped: reused. */
+    private final ArrayList<Caldera.Slip> slips = new ArrayList<>(1);
+    private RateStateFriction ringFriction;
+
+    /** Friction of the ring faults by the settings: made again only when they change. */
+    private RateStateFriction ringFriction() {
+        double a = settings.get(Settings.CALDERA_RATE_STATE_A), b = Math.max(0, a + settings.get(Settings.CALDERA_RATE_STATE_B_MINUS_A));
+        double f0 = settings.get(Settings.STRESS_FRICTION), dc = settings.get(Settings.CALDERA_SLIP_WEAKENING);
+        RateStateFriction f = ringFriction;
+        if (f == null || f.a != a || f.b != b || f.f0 != f0 || f.dcM != dc) ringFriction = f = new RateStateFriction(a, b, f0, dc);
+        return f;
+    }
+
+    /** Overpressure of a body at the height its ring leaves it (Pa): its own, less the magma and plus the rock between there and its centre. */
+    private static double roofPa(Reservoir r, double roofM) {
+        return r.overpressurePa() + (r.crustDensityKgPerM3 - r.magma.density()) * Magma.GRAVITY * (roofM - r.centreM);
+    }
+
+    /**
+     * Moves a caldera's block on over a step, presses what it dropped into the body, and tells what
+     * dropped in an event. A body whose pressure a user holds keeps its block where it is: the hold
+     * fixes the pressure that the drop would raise, and that is what stops a falling block.
+     */
+    private void piston(Caldera c, Reservoir r, ScaleDomain domain, double spanS, StepBudget work) {
+        if (c.shape() == Caldera.Shape.NONE || r.holdPressurePa == r.holdPressurePa || !(c.sigmaPa == c.sigmaPa)) {
+            c.stopPiston();
+            return;
+        }
+        double roofM = c.roofM(), radius = c.roofRadiusM(), height = surfaceM(r.centreX, r.centreZ, domain) - roofM;
+        double share = (double) c.linkedSectors() / c.sectors();
+        Caldera.Block block = new Caldera.Block(radius, height, share, r.crustDensityKgPerM3, c.sigmaPa, r.capacityM3PerPa(), ringFriction());
+        ArrayList<Caldera.Slip> slips = this.slips;
+        slips.clear();
+        double drop = c.advance(spanS, roofPa(r, roofM), block, work, slips::add);
+        if (drop != 0) {
+            double left = press(r, block.areaM2() * drop, domain);
+            if (left != 0) c.pressedShort(left / block.areaM2(), left / block.capacityM3PerPa());
+        }
+        for (Caldera.Slip s : slips) {
+            double volume = block.areaM2() * s.slipM();
+            event(new PlumbingEvent.CalderaSlip(r.id, (int) Math.floor(r.centreX), (int) Math.floor(r.centreZ), radius, height, share, s.slipM(),
+                    s.pressurePa(), volume, s.durationS()));
+            // the ring's quake: its moment is the rock's shear modulus times the slipping ring's area times the slip
+            double moment = mu * 2 * Math.PI * radius * height * share * Math.max(0, s.slipM());
+            int qx = (int) Math.floor(r.centreX + radius / domain.scale.horizontalMetresPerBlock());
+            int qy = (int) Math.floor(domain.scale.yAtElevation(roofM + height / 2));
+            event(new PlumbingEvent.Quake(SeismicEvent.of(qx, qy, (int) Math.floor(r.centreZ), moment, 0, Math.PI / 2, -Math.PI / 2)));
+            if (!silent) failures++;
+            stepFailures++;
+            if (campaign != null) campaign.collapsed(volume);
+        }
+    }
+
+    /**
+     * Effective normal stress on a ring fault (Pa), averaged over its height and its linked sectors:
+     * lithostatic by the crust over the body less the pore pressure (Terzaghi), as Segall &amp; Anderson
+     * (2021) take it a priori (lithostatic less hydrostatic). Flagged: on a vertical fault the normal
+     * stress is the horizontal one, taken here as lithostatic; the stress field's own is not read.
+     */
+    private double ringSigmaPa(Caldera c, Reservoir r, ScaleDomain domain) {
+        int n = c.sectors();
+        if (c.shape() == Caldera.Shape.NONE) return Double.NaN;
+        double block = domain.scale.horizontalMetresPerBlock(), sum = 0;
+        int count = 0;
+        for (int s = 0; s < n; s++) {
+            if (!c.linked(s)) continue;
+            double az = (s + 0.5) / n * 2 * Math.PI, rad = c.surfaceRadiusM[s];
+            int bx = (int) Math.floor(r.centreX + rad * Math.cos(az) / block), bz = (int) Math.floor(r.centreZ + rad * Math.sin(az) / block);
+            double ground = surfaceM(bx + 0.5, bz + 0.5, domain), bottom = c.roofM[s];
+            if (!Double.isFinite(ground) || !(ground > bottom)) continue;
+            double table = world.water != null ? world.water.headM(bx, bz) : Double.NaN;
+            for (int k = 0; k < RING_SAMPLES; k++) {
+                double el = bottom + (ground - bottom) * (k + 0.5) / RING_SAMPLES;
+                double lith = r.crustDensityKgPerM3 * Magma.GRAVITY * (ground - el), pore = 0;
+                if (el < table) {
+                    int y = (int) Math.floor(domain.scale.yAtElevation(el));
+                    pore = PorePressure.pressurePa(el, table, ground, world.heat.temperatureC(bx, y, bz));
+                }
+                sum += lith - pore;
+                count++;
+            }
+        }
+        return count == 0 ? Double.NaN : sum / count;
+    }
+
+    /** Depths at which the ring's effective normal stress is sampled per linked sector. */
+    private static final int RING_SAMPLES = 16;
+
+    /**
+     * Magma a caldera block pressed out of the body's cells (m³; negative: room it made when it rose):
+     * the cells at the top of the body give it, and it is stored elastically, so what the body holds
+     * stays the same. Returns what no cell could give.
+     */
+    private double press(Reservoir r, double m3, ScaleDomain domain) {
+        if (m3 < 0) {
+            double left = world.cells.intrude(r.roofX, r.roofY, r.roofZ, -m3, r.magma, world.topY(domain, r.roofX, r.roofZ));
+            budget.energy(MagmaBudget.DISPLACED, world.cells.lastDisplacedJ);
+            r.excessM3 -= -m3 - left;
+            r.changed();
+            return -left;
+        }
+        double left = m3 - fromRoof(r, r.roofX, r.roofY, r.roofZ, m3);
+        if (left <= 0) return 0;
+        // more than the roof cell holds: the cells of the body from the top down
+        long[] order = new long[r.cells()];
+        int[] at = new int[3];
+        for (int i = 0; i < order.length; i++) {
+            ReservoirFinder.position(r, i, at);
+            order[i] = ((long) -at[1] << 32) | i; // highest first; ties in member order
+        }
+        java.util.Arrays.sort(order);
+        for (int i = 0; i < order.length && left > 0; i++) {
+            ReservoirFinder.position(r, (int) order[i], at);
+            left -= fromRoof(r, at[0], at[1], at[2], left);
+        }
+        return Math.max(0, left);
+    }
+
+    /**
+     * Takes magma out of a cell at the top of a body into its elastic store: rock at its background
+     * closes in where it was ({@code refilled}), and the pool takes the difference of the heat. Returns what it took.
+     */
+    private double fromRoof(Reservoir r, int x, int y, int z, double m3) {
+        double take = world.cells.remove(x, y, z, m3);
+        r.excessM3 += take;
+        budget.energy(MagmaBudget.REFILLED, world.cells.lastRefilledJ);
+        // the roof's magma joins the store, which is held at the pool's enthalpy: the pool's cells take the difference
+        r.pendingJ += world.cells.lastTakenJ + world.cells.lastRefilledJ - take * world.cells.enthalpyJPerM3(r.magma);
+        r.changed();
+        return take;
+    }
+
+    /** The calderas' part of a step alone, over a span of the body's time: for tests. */
+    void stepCalderas(double spanS, StepBudget work) {
+        calderas(work, domainOf.get(), spanS);
     }
 
     /** The ring fault the cascade broke over a reservoir, or null where it broke none near it yet. */
@@ -3847,13 +3992,8 @@ public final class Plumbing {
                 r.changed();
             } else if (r.excessM3 < 0 && !erupting) {
                 // what an eruption took beyond the elastic store came out of the top of the body: the roof stopes or sags into it.
-                // Whether a ring fault instead lets a piston drop is not tested here: the cascade breaks the ring ({@link Caldera})
-                double take = world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
-                r.excessM3 += take;
-                budget.energy(MagmaBudget.REFILLED, world.cells.lastRefilledJ);
-                // the roof's magma fills the deficit, which is held at the pool's enthalpy: the pool's cells take the difference
-                r.pendingJ += world.cells.lastTakenJ + world.cells.lastRefilledJ - take * world.cells.enthalpyJPerM3(r.magma);
-                r.changed();
+                // A block inside a ring fault drops by the friction on its ring instead ({@link Caldera})
+                fromRoof(r, r.roofX, r.roofY, r.roofZ, -r.excessM3);
             }
         }
         if (r.overpressurePa() >= r.ruptureLimitPa) nucleate(r, domain);

@@ -14,14 +14,14 @@ class PlumbingEventsTest {
     @Test
     void quakesDoNotPushOutWhatMattersMore() {
         Plumbing p = new PlumbingRig().plumbing;
-        p.event(new PlumbingEvent.RoofCollapse(3, 1e8));
+        p.event(new PlumbingEvent.CalderaSlip(3, 0, 0, 1000, 1000, 1, 3, 3e6, 1e7, 6));
         for (int i = 0; i < 400; i++) p.event(new PlumbingEvent.Quake(new SeismicEvent(i, 0, 0, 1)));
         p.event(new PlumbingEvent.SprintEnded(10, false));
         for (int i = 0; i < 400; i++) p.event(new PlumbingEvent.Quake(new SeismicEvent(1000 + i, 0, 0, 1)));
         List<PlumbingEvent> drained = new ArrayList<>();
         p.drainEvents(drained::add);
         assertEquals(256, drained.size());
-        assertTrue(drained.get(0) instanceof PlumbingEvent.RoofCollapse);
+        assertTrue(drained.get(0) instanceof PlumbingEvent.CalderaSlip);
         assertTrue(drained.get(1) instanceof PlumbingEvent.SprintEnded);
         // the newest quakes are kept
         PlumbingEvent last = drained.get(drained.size() - 1);

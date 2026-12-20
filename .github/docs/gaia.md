@@ -56,7 +56,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
 - **Flank vents.** A dike that comes up away from the main vent opens a vent there, as a fissure
   along the dike. Narrow parts of the fissure freeze first, until one crater is left. When the vent
   freezes shut and no reservoir lies under it, the vent is removed; its lava stays.
-- **Caldera.** When an eruption drains a reservoir below the strength of its roof, the roof founders.
+- **Caldera.** When magma leaves a reservoir, the rock over it can break along a ring fault. The
+  block inside the ring then sinks into the reservoir as friction on the ring lets it: in sudden
+  drops with a quake each, or slowly.
 
 Time at real pace is slow: a new site may take years of simulated time before its first eruption.
 `/volcano <v> sprint <years>` runs a volcano's history ahead and stops when a dike reaches the

@@ -307,6 +307,27 @@ class CampaignTest {
         assertEquals(runs[0], runs[1]);
     }
 
+    /**
+     * A caldera goal counts the volume of the collapse events ({@link PlumbingEvent.CalderaSlip}) added
+     * up, as Kīlauea's 2018 caldera came of 62 of them; without a volume, the first event reaches it.
+     */
+    @Test
+    void aCalderaGoalAddsUpTheCollapseEvents() {
+        Plumbing p = new PlumbingRig().plumbing;
+        List<Campaign.Phase> phases = List.of(new Campaign.Phase(Campaign.PhaseKind.GUIDED, Style.HAWAIIAN, Double.NaN, Double.NaN, 2 * HOUR));
+        Campaign volume = new Campaign("main", new Campaign.Goal(Campaign.GoalKind.CALDERA, 2.5e7, 0, 0), phases);
+        Campaign any = new Campaign("main", Campaign.Goal.parse("caldera", 3.6), phases);
+        assertTrue(!any.reached(p, null), "no event yet");
+        for (int i = 0; i < 2; i++) {
+            volume.collapsed(1e7);
+            any.collapsed(1e7);
+        }
+        assertTrue(any.reached(p, null), "an event reaches a caldera goal without a volume");
+        assertTrue(!volume.reached(p, null), "two events of 1e7 m3 are not 2.5e7 m3");
+        volume.collapsed(1e7);
+        assertTrue(volume.reached(p, null), "three are");
+    }
+
     @Test
     void goalsAndPhasesParseAndPrint() {
         double tick = 3.6;

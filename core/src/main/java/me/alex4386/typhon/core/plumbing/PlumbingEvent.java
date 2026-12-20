@@ -18,8 +18,14 @@ public sealed interface PlumbingEvent {
 
     record EruptionEnded(String vent) implements PlumbingEvent {}
 
-    /** The roof of a drained reservoir foundered: the caldera hook. */
-    record RoofCollapse(int reservoirId, double volumeM3) implements PlumbingEvent {}
+    /**
+     * The block inside a caldera's ring fault dropped in one event (Segall &amp; Anderson 2021): its ring
+     * (axis at block x, z; radius and height in m; the share of the ring linked, 1 for a closed one), the
+     * drop since the last event (m, the block's mean), the pressure the drop gave back to the body (Pa),
+     * the volume it pressed into the body (m³), and how long it slipped faster than 0.1 m/s (s).
+     */
+    record CalderaSlip(int reservoirId, int x, int z, double radiusM, double heightM, double arcShare, double slipM, double pressurePa,
+                       double volumeM3, double durationS) implements PlumbingEvent {}
 
     record Quake(SeismicEvent event) implements PlumbingEvent {}
 
