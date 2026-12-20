@@ -8692,6 +8692,39 @@ Taken from the P27 plan's recommended answers; they bind the later substeps.
   shell block inside the flow under its cover; thin and felsic flows none, andesite some; deterministic;
   unloaded chunks catch up to the same blocks; pending geodes outlive a save and reload).
 
+#### As built, P27e (part: the shared tilt; wiring waits for P17c and P23)
+
+P17c (dome-collapse sectors) and P22/P23 (flank surfaces) are not built yet, so nothing yields
+several candidates at one re-test. Only the shared part is built.
+
+- `reward/Tilt`:
+  - `natural(key, weights, n)`: the natural draw by the caller's weights p (null: equal), one
+    `StateHash` number of the key.
+  - `pick(key, weights, leans, n, k)`: exact rejection with w = 1 + k·T. A candidate comes out with
+    probability p·w/E[w], at most (1 + k)/(1 + k·P) of its natural chance. A candidate with p = 0
+    is never chosen.
+  - With one candidate, k = 0, or every or no candidate leaning, it returns the natural draw:
+    bit-identical. After 64 tries it takes the natural draw (flagged).
+  - No allocation.
+- `BombTargets.eligibleWithin(x, z, reach)` gives T: an eligible player within the reach. It does not
+  read `sheltered`, since a roof stops a bomb but not a flow or an avalanche.
+- Plan correction: the plan's rule walked the candidates in order and fell back to candidate 0. That
+  is not rejection sampling, and with one deterministic natural pick it cannot tilt without moving the
+  support. So the caller gives natural weights, and the untilted run takes `Tilt.natural`.
+- Left for the stages that build the candidates:
+  - P17c: the sweep calls `Tilt.pick` over the sectors with F_s ≤ 1 in one sweep, with their natural
+    weights. T uses the energy-line reach H/μ of each sector's collapse. The untilted sweep must take
+    `Tilt.natural`, so a gate-off run is bit-identical.
+  - P23: the same over the flank surfaces with F ≤ 1 in one quantum, T within the avalanche runout.
+    The tilt leans toward players, not builds (owner decision 3).
+  - Each adds its setting with its wiring: `punishing.pdc.playerOdds` and
+    `punishing.collapse.playerOdds` (volcano, 0-3, 0.1), 0 while `punishing.enabled` is off. They are
+    not added now: a setting nothing reads would only mislead.
+- Tests: `TiltTest` (k = 0, one candidate, all or none leaning: the natural draw; the natural draw
+  follows the weights; the choice frequency is p·w/E[w] for k 0.1, 1 and 3; two failing sectors with a
+  player in one stay within (1 + k)/(1 + k·P); p = 0 never chosen; deterministic per key; only
+  eligible players within reach lean).
+
 ### P28: eruption sounds and BlueMap markers
 
 - Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust

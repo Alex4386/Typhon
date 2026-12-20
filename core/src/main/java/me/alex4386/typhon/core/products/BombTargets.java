@@ -143,6 +143,21 @@ public final class BombTargets {
         this.players = n;
     }
 
+    /**
+     * Whether a player the punishing layer may lean toward stands within {@code reachBlocks} (horizontal) of a
+     * point: T of the choice tilt ({@code reward.Tilt}, products P27e). A roof is no shelter from a flow or an
+     * avalanche, so {@code sheltered} is not read. No allocation.
+     */
+    public synchronized boolean eligibleWithin(double x, double z, double reachBlocks) {
+        double r2 = reachBlocks * reachBlocks;
+        for (int i = 0; i < players; i++) {
+            if (!eligible[i]) continue;
+            double dx = px[i] - x, dz = pz[i] - z;
+            if (dx * dx + dz * dz <= r2) return true;
+        }
+        return false;
+    }
+
     /** A copy for the event tier, taken for one pass. */
     static final class View {
         int roofs;
