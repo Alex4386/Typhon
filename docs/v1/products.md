@@ -8143,6 +8143,11 @@ As built, P16 (2026-12-20): the step as a whole.
       `VentPondTest.aFissuresSlotsEachMeetTheLavaOverTheirOwnColumns` (P16d).
     - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore`, four `LavaStoreTest` cases, two
       `PlumbingBombsTest` cases and one `PlumbingPdcTest` case, listed in P16e.
+    - `ConduitTest.aStiffEffusiveExitIsAllLavaLessItsCollapseAndIsNamedADome`, since P16 was
+      rebased onto v1 (2026-12-20): v1's slug bursts (step 5g-strombolian) throw about 0.004 kg/s
+      of the solver's basalt dome as bombs, so its mass is no longer lava plus collapse. Owner to
+      decide: count the bursts in a dome's books, or let no slug burst through a dome.
+    - `FountainPondTest.aConduitsFountainIsLowerUnderAPond` passes again after the same rebase.
 - Found, not changed:
   - One τ* cannot fit both domes and basalt. FLOWGO's Mauna Loa data fit τ* about 1e2 Pa;
     Fink & Griffiths' domes fit 1.25e4 Pa. Crystal size (Heymann) or Castruccio et al. 2010
