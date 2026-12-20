@@ -8770,6 +8770,64 @@ P18d as built (2026-12-20): downcutting where a tube has headspace; inflation wh
 - Papers (D39): Keszthelyi 1994 thesis section 5.3.8 read again (eq. 5.11). Not available: Kerr 2001 and
   Kauahikaua et al. 1998 (owner: no access), Rossi & Gudmundsson 1996.
 
+P18e as built (2026-12-20): roofs of voids the ledger keeps, under later loads.
+
+- What loads a roof:
+  - every booking on the column (tephra, density currents, bombs, avalanches, rafts) and lava rock
+    frozen on it: the weight of what was laid on the roof since the void formed, each kind at its
+    density (`voidOverM`, the top of the layers);
+  - the tephra and water on a player's roof over the column (P7): the building stands on it;
+  - molten lava standing on it, ρ g h.
+- The check is the P18a beam with that load as q. The span is the run of neighbouring columns with a
+  roofed void across the narrower axis, times the block; a lone column holds the 4 m tube. A
+  neighbour in a region not in memory ends the run (the disk is never read on the world's thread).
+- A roof that fails falls in whole (a skylight):
+  - Its rock becomes `DEBRIS` where it lay in the layers, so every layer keeps its thickness: the
+    rubble is the roof.
+  - The rubble fills the void from its floor, and the column comes down by the void's height, with
+    what lay on the roof. What the rubble does not fill is open sky over the column: the column keeps
+    no void. The void under the next columns stays.
+  - In blocks: the void's blocks are filled from the lowest by as many as the roof had, and as many
+    as the void had are taken off the top. The residual keeps the metres.
+  - The ledger writes those blocks in the `DEPOSIT` class before any deposit block, within its
+    allowance: rubble only into air, the top taken away only where it is natural ground or air. The
+    column's top comes down a block at a time, as each block above it is taken away. A refused
+    write waits for its chunk; a restart picks the column up again.
+- Molten lava over a roof that fails takes the room of the void in its own column: its floor drops by
+  the void's height, its volume the same, and its neighbours flow in. The roof's block stays under
+  the lava, now ahead of the rock, and the rubble fills a passage. That needs the drop to stay within
+  the floor block (always at 10 m a block). Otherwise the roof falls when the lava's rock is booked on
+  it. Lava pouring on into the voids under the columns around is P19's.
+- The load a molten cell may reach is taken when its lava first comes (`voidRoofPa`); past it the
+  ledger is asked again.
+- Formats: `deposit.ground` format 6 (`voidOverM`, the fall's blocks still to write), `lava.cells`
+  format 7 (`voidRoofPa`).
+- Results:
+  - A 0.5 m roof over a lone 4 m tube carries 18.5 kPa: 1.9 m of ash, 0.7 m of lava. A 1.5 m roof
+    carries 243 kPa.
+  - 3 m of lava poured into the drained P18c pit (a 2.5 m void under a 0.5 m roof, at 10 m a block)
+    breaks the roof. The lava's floor drops 2.5 m, the rubble is 0.5 m of `DEBRIS`, and the passage
+    block is rubble.
+  - A 12 m void under a 1 m roof at 5 m a block takes 6 m of lava: the roof holds the molten lava, which
+    may not take the room. It falls in when the rock is booked, and the column comes down by 12 m.
+- Plan deviations:
+  - The plan said the void bounds shrink to what is left. In one column all that is left over the
+    rubble is open to the sky, so the column keeps no void; the rest of the tube stays in the columns
+    around.
+  - The plan checked lava once, when it first reaches the column. With no lava on it yet that load is
+    0, so the check follows the lava's weight instead, at one comparison per cell update.
+- Found, not changed: `DepositLedger.book` sets a residual below 0 to 0 when it raises no block. That
+  drops the up to 7 m a P18c roof block stands ahead of its rock as soon as ash lands on it.
+- Tests: `DepositLedgerTest` (ash breaks a roof only above the beam's load and the rubble is the roof,
+  a thick roof carries it; the fallen roof's blocks one a tick, rubble first, the top coming down, the
+  tube beyond untouched; the blocks written after a restart; the new fields round-trip).
+  `LavaTubeTest` (lava breaks a thin roof and takes the room, a thick roof carries it, volume kept; a
+  tall void's roof falls when the lava's rock is booked).
+- Failures: none new. The 18 lava failures from P16 fail with the same messages. The tick guard was not
+  run here.
+- Papers (D39): none new. The beam is P18a's closure (Williams 2021 read; Peterson et al. 1994 and Blair
+  et al. 2017 not available).
+
 ### P19: lava underfill, laze, rootless and littoral cones
 
 - Goal: lava into caves; lava meeting the sea.
