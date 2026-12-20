@@ -67,6 +67,24 @@ public sealed interface PlumbingEvent {
                               double durationS, double emptiedM) implements PlumbingEvent {}
 
     /**
+     * A sector of the lava dome over a vent slid off its basal plane (products plan P17c; Voight &amp; Elsworth 2000): its
+     * factor of safety fell to 1 under its weight, the gas in it and the plug's shaking. What broke off its hot core runs
+     * as a dense density current; its cooled carapace piles up as talus at its toe.
+     *
+     * @param x the toe of the sector's plane, where the block left the dome
+     * @param y the block of the ground at the toe
+     * @param volumeM3 lava the block took off the dome
+     * @param hotKg of it, the hot core handed to the density currents (kg)
+     * @param talusM3 of it, the carapace booked as talus
+     * @param factorOfSafety the block's factor of safety when it failed (at most 1)
+     * @param planeDeg the inclination of its basal plane (°)
+     * @param gasPa the gas pressure in the conduit's cavity under the dome then (Pa)
+     * @param shakeG the pseudo-static shaking taken at the toe (in g), 0 for none
+     */
+    record DomeCollapse(String vent, int x, int y, int z, double volumeM3, double hotKg, double talusM3, double factorOfSafety, double planeDeg,
+                        double gasPa, double shakeG) implements PlumbingEvent {}
+
+    /**
      * A release phase of a vent's collapse began to flow as a dense pyroclastic density current (products P11): once per
      * phase whose flow covered ground.
      *

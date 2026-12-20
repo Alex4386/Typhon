@@ -544,6 +544,27 @@ public final class WorldRuntime implements AutoCloseable {
                         return settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
                     }
                 }));
+        // the domes over the vents collapse by their sectors' stability; hot cores run as density currents (products P17c)
+        products.dome(new me.alex4386.typhon.core.products.DomeCollapse(products.ledger, new me.alex4386.typhon.core.products.DomeCollapse.World() {
+            @Override
+            public me.alex4386.typhon.core.lava.LavaField field(long uid, String vent) {
+                return lava.find(uid, vent);
+            }
+
+            @Override
+            public int floorY(int x, int z) {
+                if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                double y = terrain.knownY(x, z);
+                return y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+            }
+
+            @Override
+            public double clockS() {
+                return lava.clockS();
+            }
+        }));
+        products.dome().pdc(products.pdc());
+        plumbing.dome(products.dome());
         // each booked cell's passage is published for the effects (products P13a)
         products.pdc().view(view);
         // what floats drifts as pumice rafts, sinks or strands, over the terrain and the sea level where no chunk is loaded (products P15c)

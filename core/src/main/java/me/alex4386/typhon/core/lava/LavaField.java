@@ -1665,6 +1665,11 @@ public final class LavaField {
         return cell == null || cell.field != this || cell.rock >= 0 ? 0 : cell.roof;
     }
 
+    /** The field's block length (m): a column's side. */
+    public double blockM() {
+        return block;
+    }
+
     /** Crust over the lava in a column (m). */
     public double crustM(int x, int z) {
         Cell cell = molten(x, z);
@@ -1728,6 +1733,8 @@ public final class LavaField {
         public double h, coreC, crustM, airC;
         /** The column stands under water. */
         public boolean wet;
+        /** The lava's silica (wt%) and vesicles (volume fraction): products P17c. */
+        public double silicaWt, porosity;
     }
 
     /**
@@ -1770,6 +1777,8 @@ public final class LavaField {
         out.crustM = cell.crust;
         out.airC = cell.airC == cell.airC ? cell.airC : lava.ambientC(cell.x, cell.z);
         out.wet = underWater(cell);
+        out.silicaWt = cell.silica;
+        out.porosity = cell.porosity;
         return true;
     }
 

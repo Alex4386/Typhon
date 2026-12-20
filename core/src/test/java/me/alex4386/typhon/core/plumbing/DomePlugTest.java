@@ -204,4 +204,35 @@ class DomePlugTest {
                 .getAsJsonObject());
         assertNull(none.plug);
     }
+
+    /**
+     * The lava standing over the vent weighs on the plug's top (products P17c): it raises the static and failure limits by
+     * its weight per area and leaves the cycle as it was; a dome's collapse that unloads a plug held near its failure
+     * limit lets the gas break it.
+     */
+    @Test
+    void aDomeOnThePlugRaisesItsLimitsAndItsCollapseLetsTheGasBreakIt() {
+        DomePlug free = baseline(), loaded = baseline();
+        double load = 2e6, limit = free.staticLimitPa();
+        loaded.loadPa = load;
+        loaded.pressurePa = loaded.staticLimitPa();
+        assertEquals(limit + load, loaded.staticLimitPa(), 1e-9 * limit);
+        double[] a = slipTimes(free, 5, 1), b = slipTimes(loaded, 5, 1);
+        for (int i = 0; i < a.length; i++) assertEquals(a[i], b[i], 1e-6 * a[i], "the same drumbeats under a dome");
+        assertEquals(free.lastSlipM, loaded.lastSlipM, 1e-9 * free.lastSlipM);
+        assertTrue(free.lastPeakAccelMPerS2 > 0, "a slip shakes");
+        assertEquals(free.lastPeakAccelMPerS2, loaded.lastPeakAccelMPerS2, 1e-6 * free.lastPeakAccelMPerS2);
+
+        // a weak plug, held by its dome just under where its gas breaks it, fails once the dome goes
+        DomePlug weak = baseline();
+        weak.tensileStrengthPa = 1e5;
+        weak.loadPa = load;
+        weak.pressurePa = weak.failureLimitPa() - 1e3;
+        assertTrue(weak.pressurePa < weak.staticLimitPa(), "stuck");
+        weak.step(1, 0, 0);
+        assertFalse(weak.failed, "held by the dome");
+        weak.loadPa = 0;
+        weak.step(1, 0, 0);
+        assertTrue(weak.failed, "the collapse unloads it and the gas breaks it");
+    }
 }

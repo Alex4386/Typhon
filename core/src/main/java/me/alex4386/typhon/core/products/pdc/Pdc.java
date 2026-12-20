@@ -84,7 +84,9 @@ import java.util.TreeMap;
  *
  * <p>Sources (products plan P12b): the column's collapse enters the surge ({@link DiluteLayer}) on the ring at √(2 g H),
  * as the collapsing core's mixture; the dense layer forms from it by sedimentation (Doyle et al. 2010). The dome-collapse
- * shortcut enters the dense layer at rest (Kelfoun et al. 2017). The air over each cell is the vent's ({@link World#air}).
+ * shortcut enters the dense layer at rest (Kelfoun et al. 2017), until the classifier sees the domes' own collapses. A
+ * failing sector of a dome ({@link me.alex4386.typhon.core.products.DomeCollapse}, products plan P17c) enters through
+ * {@link #collapse} as a phase of its own, at its toe, with the speed of what is left of its fall. The air over each cell is the vent's ({@link World#air}).
  * What settled from the surge, traced through the dense layer, is booked as {@code ASH} by silica, on land and under
  * water; the rest by the kinds below.
  *
@@ -849,6 +851,42 @@ public final class Pdc implements PdcListener {
         w[W_VESICULAR] = 1;
         add(uid, vent, x, y, z, scale, dtS, rateKgPerS, w, null);
     }
+
+    /**
+     * One collapse of a sector of a dome (products plan P17c, {@code DomeCollapse}): {@code massKg} of its hot core, broken
+     * up, entering the dense layer at the sector's toe (x, z; y the ground's block there) from now over {@code durationS}.
+     * A closed phase of its own: it is not merged into the vent's open phase. It enters with the speed of a fall from
+     * {@code fallM} ({@link DenseLayer#entrySpeed}), 0 at rest (Kelfoun et al. 2017). No sizes are known: all of it
+     * lapilli (flag, as {@link #lapilliShare}).
+     *
+     * @param tempC the core's temperature
+     * @param clastDensity the dome rock's density with its vesicles (kg/m³)
+     * @param vesicular whether its clasts have pores
+     */
+    public void collapse(long uid, String vent, int x, int y, int z, GeoScale scale, double massKg, double durationS, double fallM, double tempC,
+                         double clastDensity, double heatCapacity, double silicaWt, boolean vesicular) {
+        if (!(massKg > 0) || !(durationS > 0)) return;
+        double[] w = new double[WEIGHTS];
+        w[W_HEIGHT] = Math.max(0, fallM) * massKg;
+        w[W_TEMP] = tempC * massKg;
+        w[W_DENSITY] = clastDensity * massKg;
+        w[W_HEAT] = heatCapacity * massKg;
+        w[W_SILICA] = silicaWt * massKg;
+        w[W_LAPILLI] = massKg;
+        w[W_BETA] = DEFAULTS.columnWindEntrainment * massKg;
+        w[W_DRAG] = DEFAULTS.clastDragCoefficient * massKg;
+        w[W_LAMBDA] = DEFAULTS.umbrellaShape * massKg;
+        w[W_T0] = DEFAULTS.pdcRetardingStressPa * massKg;
+        w[W_VESICULAR] = vesicular ? massKg : 0;
+        double now = world.clockS();
+        collapsedKg += massKg;
+        phaseKg += massKg;
+        domeKg += massKg;
+        queue(new Input(nextSeq++, new VentKey(uid, vent), x, y, z, scale, now, now + durationS, massKg, w, null));
+    }
+
+    /** Solids handed over by dome collapses ({@link #collapse}), kg: part of {@link #collapsedKg}. */
+    public double domeKg;
 
     /**
      * Adds a step's collapse to its vent's open phase, closing the phase first where the rate or the height moved too far.

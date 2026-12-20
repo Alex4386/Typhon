@@ -81,6 +81,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     TephraListener tephra = TephraListener.NONE;
     /** Who takes the collapse of erupting vents (the density-current phases, P11); none until one is set. */
     PdcListener pdc = PdcListener.NONE;
+    /** Who looks after the stability of the domes over the vents (products P17c); none until one is set. */
+    DomeListener dome = DomeListener.NONE;
     /** Who builds the products of eruptions that ran inside sprints (the edifice, P8); none until one is set. */
     AgedListener aged = AgedListener.NONE;
     /** Who digs a vent's crater that a phreatomagmatic explosion widened, and throws what it held (P14b); none until one is set. */
@@ -131,6 +133,15 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     public void pdc(PdcListener pdc) {
         this.pdc = pdc == null ? PdcListener.NONE : pdc;
         this.pdc.events((uid, e) -> {
+            Plumbing p = owner(uid);
+            if (p != null) p.event(e);
+        });
+    }
+
+    /** Who looks after the domes over the vents; its events go to the volcano they name. */
+    public void dome(DomeListener dome) {
+        this.dome = dome == null ? DomeListener.NONE : dome;
+        this.dome.events((uid, e) -> {
             Plumbing p = owner(uid);
             if (p != null) p.event(e);
         });

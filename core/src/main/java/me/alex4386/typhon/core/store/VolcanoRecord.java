@@ -16,8 +16,8 @@ import java.util.Map;
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    /** 9: a dome plug keeps its strength, gas and failure, and a conduit the magma a Vulcanian explosion took (products P17b). */
-    public static final int FORMAT = 9;
+    /** 10: a dome plug keeps the lava's load on it and its slips' acceleration, and a conduit the gas it put into its dome (products P17c). */
+    public static final int FORMAT = 10;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;

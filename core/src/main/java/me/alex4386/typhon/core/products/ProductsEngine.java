@@ -177,6 +177,18 @@ public final class ProductsEngine implements Engine {
         return pdc;
     }
 
+    /** The domes' collapses (P17c); null until the world sets them. */
+    private DomeCollapse dome;
+
+    /** Sets the domes' collapses: their looks run in the apply phase, before the density currents they feed. */
+    public void dome(DomeCollapse dome) {
+        this.dome = dome;
+    }
+
+    public DomeCollapse dome() {
+        return dome;
+    }
+
     /** The tephra phases, or null. */
     public Tephra tephra() {
         return tephra;
@@ -214,6 +226,8 @@ public final class ProductsEngine implements Engine {
                 }
                 solvers.step(part, applies);
                 applies.drain(part);
+                // a dome's failing sector feeds the density currents (P17c)
+                if (dome != null) dome.step(clockS, part);
                 // the density currents' phases go to their solvers, and their cells are booked as they arrive (P11)
                 if (pdc != null) pdc.step(clockS, part);
                 ledger.drain(part);

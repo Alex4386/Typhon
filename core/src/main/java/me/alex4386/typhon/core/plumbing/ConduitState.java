@@ -161,8 +161,15 @@ public final class ConduitState implements MagmaFeed {
      * P17b): until it has, nothing reaches the vent and no plug forms.
      */
     public double refillKg;
+    /**
+     * The gas the conduit's top puts into the dome over it (products plan P17c): the pressure under its plug, or the air's
+     * where it has none, diffusing into the lava standing over the vent. Kept when the plug goes.
+     */
+    public final CarapaceGas carapace = new CarapaceGas();
     /** How long a Vulcanian explosion of this step lasted (s), for its products; 0 in a step without one. Not saved. */
     double blastS;
+    /** The largest acceleration of the plug's slips in this step (m/s², products P17c); 0 in a step without one. Not saved. */
+    double shakeMPerS2;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
     /** The surroundings over which the configuration last solved for a requested style keeps it; null for none known. Not saved. */
@@ -801,12 +808,13 @@ public final class ConduitState implements MagmaFeed {
         o.add("collapsed", collapsed); // empty where nothing collapsed
         o.add("plug", plug != null ? plug.toJson() : new JsonObject()); // empty where it has none
         o.addProperty("refillKg", refillKg);
+        o.add("carapace", carapace.toJson());
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "crustAgeS", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
-            "collapsed", "plug", "refillKg"};
+            "collapsed", "plug", "refillKg", "carapace"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -847,6 +855,7 @@ public final class ConduitState implements MagmaFeed {
         plug = plugged.size() > 0 ? DomePlug.fromJson(plugged) : null;
         refillKg = Json.number(o, "refillKg");
         if (!(refillKg >= 0)) throw new IOException("a conduit's refill out of range");
+        carapace.read(Json.object(o, "carapace"));
         segments.clear();
         for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
             if (!e.isJsonObject()) throw new IOException("a segment is not an object");

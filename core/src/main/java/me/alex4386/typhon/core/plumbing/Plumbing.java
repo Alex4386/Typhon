@@ -3214,6 +3214,7 @@ public final class Plumbing {
                     c.lastOutput = r.vent();
                     // first: an explosion leads the step's output, and a conduit that refills shows nothing
                     plug(c, r.vent(), dtS, erupting, env, domain);
+                    dome(c, domain);
                     if (r.started()) event(new PlumbingEvent.EruptionStarted(c.vent));
                     if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
                         // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
@@ -3284,6 +3285,7 @@ public final class Plumbing {
     private void plug(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
         Magma m = c.magma();
         c.blastS = 0;
+        c.shakeMPerS2 = 0;
         boolean flowing = eruptingS > 0 && out.massRateKgPerS > 0;
         if (c.refillKg > 0) {
             // what the conduit lacks takes the flow first; only the rest reaches the vent
@@ -3298,13 +3300,21 @@ public final class Plumbing {
         else if (c.plug == null && flowing && c.segments.isEmpty()) {
             c.plug = DomePlug.form(m, out, c.radiusM, c.lengthM, c.crustDensityKgPerM3, mu, settings.get(Settings.PLUMBING_MELT_COMPRESSIBILITY),
                     RockTable.tensileStrengthPa(MagmaCells.law(m.silicaWt())));
+            // it forms at its static limit with the lava standing over the vent on it (products P17c)
+            if (c.plug != null) {
+                c.plug.loadPa = env != null ? env.pondLoadPa(env.pondDepthM(), m.density()) : 0;
+                c.plug.pressurePa = c.plug.staticLimitPa();
+            }
         }
         DomePlug p = c.plug;
         if (p == null) return;
+        // the lava standing over the vent weighs on its top (products P17c): a dome's collapse unloads it
+        p.loadPa = env != null ? env.pondLoadPa(env.pondDepthM(), m.density()) : 0;
         // the step's mean flow, as magma at the base's density
         double q = flowing ? out.massRateKgPerS / p.magmaDensityKgPerM3 : 0;
         p.step(dtS, q, q);
         long slips = p.takeQuakes();
+        if (slips > 0) c.shakeMPerS2 = p.lastPeakAccelMPerS2;
         if (p.failed) explode(c, p, out, dtS, env, domain);
         if (silent) return; // a sprint is silent
         double moment = p.lastMomentNm();
@@ -3342,6 +3352,18 @@ public final class Plumbing {
         ExplosionCrater.Blast b = w.crater.blast(v.baseDepthM(), v.energyJ());
         if (!b.contained() && b.grew())
             world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, b, air[1] + v.pressurePa(), m.temperatureK(), domain.scale, settings);
+    }
+
+    /**
+     * The gas a conduit's top puts into the dome over it, and the dome's stability (products plan P17c): the pressure under
+     * its plug, or the air's where it has none, is recorded on its carapace history, and the dome's listener is told. A sprint
+     * tells nobody (flag: no dome collapses within a sprint).
+     */
+    private void dome(ConduitState c, ScaleDomain domain) {
+        if (!c.segments.isEmpty()) return; // a fissure forms no plug and no dome cavity
+        c.carapace.record(ageS, c.plug != null && c.refillKg <= 0 ? Math.max(0, c.plug.pressurePa) : 0);
+        if (silent || domain == null) return;
+        world.dome.step(uid, c, ageS, c.shakeMPerS2, config, domain.scale);
     }
 
     /** Vulcanian explosions since this was made; for tests. Not saved. */

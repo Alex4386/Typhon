@@ -115,6 +115,13 @@ public final class DomePlug {
     // what feeds it, set each step
     /** Inflow Q and basal solidification B (m³/s of magma at {@link #magmaDensityKgPerM3}). */
     double inflowM3PerS, accretionM3PerS;
+    /**
+     * The weight of the lava standing over the vent on the plug's top (Pa; products plan P17c), set by the plumbing each
+     * step: the plug lifts it to move, and it confines the plug against the gas. A dome that collapses unloads it, which
+     * lowers both the static limit and the failure limit: the collapse-then-explosion of Soufrière Hills 1997 (Voight et
+     * al. 1999; Voight &amp; Elsworth 2000).
+     */
+    public double loadPa;
 
     // books
     /** Slips since it formed, magma mass that came in, rock mass that rose past the vent (kg). */
@@ -122,6 +129,13 @@ public final class DomePlug {
     public double inflowKg, extrudedKg;
     /** The last slip's force drop (N) and slip (m), and the slips not yet told as quakes. */
     public double lastDropN, lastSlipM;
+    /**
+     * The largest acceleration of the plug in its last slip (m/s²; products plan P17c): what the slip shakes the dome over it
+     * with at the plug's margin.
+     */
+    public double lastPeakAccelMPerS2;
+    /** The largest acceleration of the slip under way (m/s²); saved, since a step can end within a slip. */
+    private double peakAccel;
     long quakesOwed;
     /**
      * Whether the plug has failed (products plan P17b): the pressure under it reached {@link #failureLimitPa} before its
@@ -139,7 +153,7 @@ public final class DomePlug {
 
     /** The pressure at which a stuck plug moves: the static limit p₀ = m g (1 + λ μ₀)/A (Pa; eq. 19). */
     public double staticLimitPa() {
-        return massKg * Magma.GRAVITY * (1 + lambda * STATIC_FRICTION) / areaM2;
+        return massKg * Magma.GRAVITY * (1 + lambda * STATIC_FRICTION) / areaM2 + loadPa;
     }
 
     /** Height of the plug (m): its mass over ρ_r A. */
@@ -154,7 +168,7 @@ public final class DomePlug {
      * rock's strength, λ μ₀ m g / A &gt; σ_t, explodes; one that holds less slides as Iverson's does.
      */
     public double failureLimitPa() {
-        return tensileStrengthPa + massKg * Magma.GRAVITY / areaM2;
+        return tensileStrengthPa + massKg * Magma.GRAVITY / areaM2 + loadPa;
     }
 
     /**
@@ -351,8 +365,8 @@ public final class DomePlug {
         double r = 1 - magmaDensityKgPerM3 / rockDensityKgPerM3, q = inflowM3PerS, b = accretionM3PerS, a = alpha1PerPa + alpha2PerPa;
         double w = alpha1PerPa / a * (r * b - q) + q - b, k = (q - r * b) / a, grow = magmaDensityKgPerM3 * b;
         double p0 = pressurePa, v0 = volumeM3, m0 = massKg, limit = Magma.GRAVITY * (1 + lambda * STATIC_FRICTION) / areaM2;
-        double tHit = firstReach(left, p0, v0, m0, w, k, grow, limit, 0);
-        double tFail = Double.isFinite(tensileStrengthPa) ? firstReach(left, p0, v0, m0, w, k, grow, Magma.GRAVITY / areaM2, tensileStrengthPa)
+        double tHit = firstReach(left, p0, v0, m0, w, k, grow, limit, loadPa);
+        double tFail = Double.isFinite(tensileStrengthPa) ? firstReach(left, p0, v0, m0, w, k, grow, Magma.GRAVITY / areaM2, tensileStrengthPa + loadPa)
                 : Double.POSITIVE_INFINITY;
         if (tFail <= tHit && tFail <= left) {
             advanceStick(tFail, w, k, grow);
@@ -366,7 +380,7 @@ public final class DomePlug {
         }
         advanceStick(tHit, w, k, grow);
         // nudge: from rest, the net force has to be above the static limit for the slip to move it
-        double limitNow = limit * massKg;
+        double limitNow = limit * massKg + loadPa;
         if (pressurePa < limitNow) pressurePa = limitNow;
         return tHit;
     }
@@ -429,7 +443,7 @@ public final class DomePlug {
      * @return the time taken (s)
      */
     private double slip(double left) {
-        double net = pressurePa * areaM2 - massKg * Magma.GRAVITY, hold = lambda * STATIC_FRICTION * massKg * Magma.GRAVITY;
+        double net = (pressurePa - loadPa) * areaM2 - massKg * Magma.GRAVITY, hold = lambda * STATIC_FRICTION * massKg * Magma.GRAVITY;
         boolean fromRest = speedMPerS == 0;
         double t0 = naturalTimeS();
         double h = t0 / SLIP_STEPS_PER_T0;
@@ -438,7 +452,10 @@ public final class DomePlug {
             stick(left); // within its static limit: it sticks
             return left;
         }
-        if (fromRest) slipFromM = displacementM;
+        if (fromRest) {
+            slipFromM = displacementM;
+            peakAccel = 0;
+        }
         double taken = 0, steadyFor = 0;
         double r = 1 - magmaDensityKgPerM3 / rockDensityKgPerM3, steady = (inflowM3PerS - r * accretionM3PerS) / areaM2;
         direction = speedMPerS != 0 ? Math.signum(speedMPerS) : Math.signum(net);
@@ -446,6 +463,7 @@ public final class DomePlug {
         while (taken < left) {
             double step = Math.min(h, left - taken);
             rk4(y, step, out);
+            peakAccel = Math.max(peakAccel, Math.abs(k1[U]));
             if (out[U] * direction <= 0) {
                 // the speed returns to 0 within the step: its end, by bisection of the step
                 double lo = 0, hi = step;
@@ -465,11 +483,12 @@ public final class DomePlug {
                 System.arraycopy(out, 0, y, 0, 5);
                 taken += hi;
                 store();
-                double after = pressurePa * areaM2 - massKg * Magma.GRAVITY, holdNow = lambda * STATIC_FRICTION * massKg * Magma.GRAVITY;
+                double after = (pressurePa - loadPa) * areaM2 - massKg * Magma.GRAVITY, holdNow = lambda * STATIC_FRICTION * massKg * Magma.GRAVITY;
                 if (Math.abs(after) <= holdNow) {
                     // it sticks: the margin's force drops from the friction it slid against to what the static balance asks
                     lastDropN = holdNow - after * direction;
                     lastSlipM = Math.abs(displacementM - slipFromM);
+                    lastPeakAccelMPerS2 = peakAccel;
                     slips++;
                     quakesOwed++;
                     return taken;
@@ -536,7 +555,7 @@ public final class DomePlug {
         // the slip's own branch of eq. 12, its sign held: smooth through u = 0, so a stage that overshoots the stop does not
         // flip the friction, and the stop is found where u crosses 0
         double friction = direction * lambda * STATIC_FRICTION * m * Magma.GRAVITY * (1 + rateDependence * asinh(direction * u / referenceSpeedMPerS));
-        d[U] = (p * areaM2 - m * Magma.GRAVITY - friction - magmaDensityKgPerM3 * b * u) / m;
+        d[U] = ((p - loadPa) * areaM2 - m * Magma.GRAVITY - friction - magmaDensityKgPerM3 * b * u) / m;
         d[P] = (q - r * b - areaM2 * u) / (v * a);
         d[V] = alpha1PerPa / a * (areaM2 * u + r * b - q) + q - b;
         d[M] = magmaDensityKgPerM3 * b - rockDensityKgPerM3 * areaM2 * u;
@@ -576,6 +595,9 @@ public final class DomePlug {
         o.addProperty("extrudedKg", extrudedKg);
         o.addProperty("lastDropN", lastDropN);
         o.addProperty("lastSlipM", lastSlipM);
+        o.addProperty("loadPa", loadPa);
+        o.addProperty("peakAccel", lastPeakAccelMPerS2);
+        o.addProperty("slipPeakAccel", peakAccel);
         o.addProperty("quakesOwed", quakesOwed);
         o.addProperty("tensilePa", Double.isFinite(tensileStrengthPa) ? tensileStrengthPa : -1); // -1: it only slides
         o.addProperty("gasFraction", gasMassFraction);
@@ -587,7 +609,7 @@ public final class DomePlug {
 
     static final String[] KEYS = {"areaM2", "rockDensity", "magmaDensity", "columnDensity", "baseDepthM", "lambda", "alpha1", "alpha2",
             "shearModulusPa", "massKg", "speed", "pressurePa", "volumeM3", "displacementM", "slipFromM", "slips", "inflowKg", "extrudedKg", "lastDropN",
-            "lastSlipM", "quakesOwed", "tensilePa", "gasFraction", "temperatureK", "failed", "failurePa"};
+            "lastSlipM", "loadPa", "peakAccel", "slipPeakAccel", "quakesOwed", "tensilePa", "gasFraction", "temperatureK", "failed", "failurePa"};
 
     static DomePlug fromJson(JsonObject o) throws IOException {
         Json.keys(o, "dome plug", KEYS);
@@ -612,6 +634,9 @@ public final class DomePlug {
         p.extrudedKg = Json.number(o, "extrudedKg");
         p.lastDropN = Json.number(o, "lastDropN");
         p.lastSlipM = Json.number(o, "lastSlipM");
+        p.loadPa = Json.number(o, "loadPa");
+        p.lastPeakAccelMPerS2 = Json.number(o, "peakAccel");
+        p.peakAccel = Json.number(o, "slipPeakAccel");
         p.quakesOwed = Json.integer(o, "quakesOwed");
         double tensile = Json.number(o, "tensilePa");
         p.tensileStrengthPa = tensile < 0 ? Double.POSITIVE_INFINITY : tensile;
