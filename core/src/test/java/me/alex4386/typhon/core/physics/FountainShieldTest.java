@@ -72,6 +72,35 @@ class FountainShieldTest {
     }
 
     /**
+     * A clot sees the outside through the layers of clots over it: the share e^{−F z / Λ} at a depth z (eqs. 59–60), taken
+     * by time over its flight. Checked against a fine sum over a vertical throw, and in its limits: nothing shields where Λ
+     * is infinite, a thinner cloud hides less, a path deep in the cloud sees less than one that reaches its envelope.
+     */
+    @Test
+    void aClotSeesTheOutsideForTheShareOfItsFlightThatTheLayersOverItLeave() {
+        double range = 100, u = Math.sqrt(range * G), lambda = 40;
+        assertEquals(1, FountainShield.exposedShare(20, Math.PI / 3, range, Double.POSITIVE_INFINITY));
+        // straight up at 25 m/s: z = D/2 − (v t − g t²/2), over the 2v/g it flies, summed finely
+        double v = 25, flight = 2 * v / G, sum = 0;
+        int n = 200_000;
+        for (int i = 0; i < n; i++) {
+            double t = (i + 0.5) / n * flight, z = Math.max(0, range / 2 - (v * t - G * t * t / 2));
+            sum += Math.exp(-FountainShield.LAYERS * z / lambda);
+        }
+        assertEquals(sum / n, FountainShield.exposedShare(v, Math.PI / 2, range, lambda), 0.01 * sum / n);
+        // denser clouds hide more, and the share tends to 1 as the cloud thins
+        double last = 0;
+        for (double l : new double[] {5, 20, 80, 320, 1e7}) {
+            double e = FountainShield.exposedShare(v, Math.PI / 3, range, l);
+            assertTrue(e > last && e <= 1, "rises with Λ: " + e + " at " + l);
+            last = e;
+        }
+        assertEquals(1, last, 1e-3);
+        // a slow clot stays deep near the vent; one at the jet's speed and 45° reaches the envelope where it lands
+        assertTrue(FountainShield.exposedShare(10, Math.PI / 3, range, lambda) < FountainShield.exposedShare(u, Math.PI / 4, range, lambda));
+    }
+
+    /**
      * Fountain heights against the eruptions Wilson &amp; Head read their fig. 7 against: the rate and the water released
      * they deduced give the height observed. Basalt of about 300 Pa s as in their fig. 7. Tolerance: a factor 1.3 for a
      * single Kīlauea Iki phase; a factor 1.6 at the ends of the Heimaey and Askja ranges, whose fissures are taken per

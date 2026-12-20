@@ -248,7 +248,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /**
      * A launch, quantised: equal keys give the same pattern. A fountain ({@link #JET}) also carries the obscuring depth of
-     * its cloud ({@link #shieldDepthM}); infinite for the other launches and for a cloud too thin to hide any path, so that
+     * its cloud ({@link #shieldDepthM}); infinite for the other launches and for a cloud too thin to hide anything, so that
      * a fountain's rate moves its pattern only where its shield does.
      *
      * <p>{@code water}: launched from the water's surface over a submerged vent (products P15b) at {@code gasVent}, the
@@ -1427,7 +1427,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /**
      * Obscuring depth of a fountain's cloud (m; Wilson &amp; Head 1981, {@link FountainShield}): its clots' mean size the mass
      * median of the sizes thrown (the midpoint quantile of the log-normal between {@code min} and {@code max}), its range
-     * that of the jet's speed. Infinite where it is half the range or more: no path lies that deep under the envelope.
+     * that of the jet's speed. Every depth of the cloud is shielded by its share ({@link FountainShield#exposedShare}).
+     * Infinite where even the deepest point, half the range down, sees the outside within one {@link #BUCKET} (e^{−F D/2Λ}
+     * rounds to 1 at the inputs' quantum): the pattern then does not move with the rate (numerical, not physics).
      */
     static double shieldDepthM(double kgPerS, double fissureM, double median, double sigma, double min, double max, double density,
                                double gasVent) {
@@ -1437,7 +1439,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double d = f <= 0 || f >= 1 ? median : median * Math.pow(2, sigma * inverseCdf(f));
         double range = FountainShield.rangeM(gasVent);
         double lambda = FountainShield.obscuringDepthM(kgPerS, fissureM, d, density, range);
-        return lambda < range / 2 ? lambda : Double.POSITIVE_INFINITY;
+        return FountainShield.LAYERS * range / 2 / lambda > BUCKET ? lambda : Double.POSITIVE_INFINITY;
     }
 
     /** The size above which the coarsest {@code share} of a log-normal truncated at {@code max} lies. */
@@ -1609,10 +1611,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     p.lx[t] = f.xM;
                     p.lz[t] = f.zM;
                     p.reach = Math.max(p.reach, Math.hypot(f.xM, f.zM));
-                    // a clot whose path stays deeper in the fountain's cloud than its obscuring depth radiates into hot clots
-                    // only: it does not cool in flight (Wilson & Head 1981). The outer shell cools as a clot alone.
-                    boolean shielded = FountainShield.depthUnderEnvelopeM(speed, Math.PI / 2 - polar, p.rangeM) >= p.shieldM;
-                    double coolS = shielded ? 0 : f.timeS;
+                    // a clot deep in the fountain's cloud sees mostly hot clots: it cools only for the share of its flight it
+                    // sees the outside (Wilson & Head 1981, eqs. 59-60). The outer shell cools nearly as a clot alone. Flag: the
+                    // exposed share taken as time at the clot's own surface loss
+                    double coolS = f.timeS * FountainShield.exposedShare(speed, Math.PI / 2 - polar, p.rangeM, p.shieldM);
+                    budget.work(1);
                     landing(p, t, d, coolS, f.speedMPerS, k, airC);
                     p.speed[t] = f.speedMPerS;
                     p.sin[t] = f.speedMPerS > 0 ? Math.sqrt(Math.max(0, 1 - f.vyMPerS * f.vyMPerS / (f.speedMPerS * f.speedMPerS))) : 0;

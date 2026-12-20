@@ -95,4 +95,36 @@ public final class FountainShield {
         double gap = top - x * sin / cos + k * x * x / 2;
         return Math.max(0, gap);
     }
+
+    /**
+     * F = −ln δ of eq. 60, the layers {@link #DEPTH} folds into Λ. A depth z into the cloud leaves the share
+     * e^{−F z / Λ} = e^{−G π d² z / S³} of the outside visible (eqs. 59–60), so F cancels out of what a clot sees.
+     */
+    public static final double LAYERS = 10;
+
+    /** Points along a path at which its exposure is taken (numerical: the midpoints of equal parts of its flight). */
+    static final int PATH_POINTS = 16;
+
+    /**
+     * The share of its flight a clot is open to the outside, by time (0 to 1): the mean over a drag-free parabola from the
+     * vent to the vent's level of e^{−F z / Λ}, z its vertical depth under the cloud's envelope ({@link #depthUnderEnvelopeM})
+     * and Λ the obscuring depth. Wilson &amp; Head's attenuation (eqs. 59–60): each layer of clots hides the share q of
+     * what lies behind it, so a depth z leaves e^{−F z / Λ} visible. A clot deep in a thick cloud sees only hot clots and
+     * loses nearly nothing; one in a thin cloud or its outer shell sees the outside. 1 where nothing shields (Λ infinite).
+     * Flags: drag left out, as in {@link #depthUnderEnvelopeM}; the vertical depth stands for the shortest way out; the gas
+     * inside the cloud is taken as hot as its clots, so the share scales all the clot's surface loss, not only its radiation.
+     */
+    public static double exposedShare(double speedMPerS, double elevationRad, double rangeM, double lambdaM) {
+        if (!(lambdaM < Double.POSITIVE_INFINITY) || !(rangeM > 0)) return 1;
+        double top = rangeM / 2, per = LAYERS / lambdaM;
+        double sin = Math.sin(elevationRad), cos = Math.cos(elevationRad);
+        if (!(speedMPerS > 0) || !(sin > 0)) return Math.exp(-per * top);
+        double vx = speedMPerS * cos, vy = speedMPerS * sin, flight = 2 * vy / Magma.GRAVITY, sum = 0;
+        for (int i = 0; i < PATH_POINTS; i++) {
+            double t = (i + 0.5) / PATH_POINTS * flight, x = vx * t, y = vy * t - Magma.GRAVITY * t * t / 2;
+            double z = Math.max(0, top - x * x / (2 * rangeM) - y);
+            sum += Math.exp(-per * z);
+        }
+        return sum / PATH_POINTS;
+    }
 }
