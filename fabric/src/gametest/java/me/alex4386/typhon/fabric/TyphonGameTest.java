@@ -160,10 +160,27 @@ public class TyphonGameTest {
         VisualPayload.CODEC.encode(iceBuf, new VisualPayload(iceState));
         me.alex4386.typhon.core.visual.InspectState iceBack = (me.alex4386.typhon.core.visual.InspectState) VisualProtocol.decode(
                 VisualPayload.CODEC.decode(iceBuf).data());
-        helper.assertTrue(VisualProtocol.VERSION == 12 && iceBack.layer() == me.alex4386.typhon.core.inspect.InspectLayer.ICE.ordinal()
+        helper.assertTrue(iceBack.layer() == me.alex4386.typhon.core.inspect.InspectLayer.ICE.ordinal()
                 && iceBack.values().length == me.alex4386.typhon.core.inspect.InspectSample.SLOTS
                 && iceBack.values()[me.alex4386.typhon.core.inspect.InspectSample.ICE_M] == 300f
                 && iceBack.values()[me.alex4386.typhon.core.inspect.InspectSample.LAHAR_DEPTH] == 1.5f, "inspect lahar and ice round trip");
+        // the inspect tool's flank layer and its slots (protocol 13, products P22e)
+        me.alex4386.typhon.core.inspect.InspectSample flankSample = new me.alex4386.typhon.core.inspect.InspectSample();
+        flankSample.flankF = 1.25;
+        flankSample.flankVolumeM3 = 4e7;
+        me.alex4386.typhon.core.visual.InspectState flankState = new me.alex4386.typhon.core.visual.InspectState(
+                me.alex4386.typhon.core.inspect.InspectLayer.FLANK.ordinal(), true, false, x, 70, z, 3, 0, flankSample.slots(), "gametest", 0,
+                java.util.List.of());
+        FriendlyByteBuf flankBuf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(flankBuf, new VisualPayload(flankState));
+        me.alex4386.typhon.core.visual.InspectState flankBack = (me.alex4386.typhon.core.visual.InspectState) VisualProtocol.decode(
+                VisualPayload.CODEC.decode(flankBuf).data());
+        me.alex4386.typhon.core.inspect.InspectSample flankGot = new me.alex4386.typhon.core.inspect.InspectSample().slots(flankBack.values(),
+                flankBack.x(), flankBack.y(), flankBack.z(), flankBack.kind(), flankBack.probeDepth(), flankBack.volcano(), flankBack.reservoirId());
+        helper.assertTrue(VisualProtocol.VERSION == 13 && flankBack.layer() == me.alex4386.typhon.core.inspect.InspectLayer.FLANK.ordinal()
+                && flankBack.values()[me.alex4386.typhon.core.inspect.InspectSample.FLANK_F] == 1.25f
+                && me.alex4386.typhon.core.inspect.Inspector.line(me.alex4386.typhon.core.inspect.InspectLayer.FLANK, flankGot).startsWith("Flank F 1.25"),
+                "inspect flank round trip and its line");
 
         // the settings command: the time scale is the volcano's own setting, live, and says where it comes from
         helper.assertTrue(volcano.settings.resolve(Settings.SCALE_TIME).inherited(), "inherited until it is set");

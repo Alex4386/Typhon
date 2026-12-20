@@ -65,6 +65,11 @@ public final class InspectSample {
      * effective pressure at its seal (Pa) and its flood's discharge (m³/s). NaN where not known or no vault is near.
      */
     public double iceM = Double.NaN, iceHeadM = Double.NaN, vaultWaterM3 = Double.NaN, sealPa = Double.NaN, floodM3PerS = Double.NaN;
+    /**
+     * The flank's stability at the column (products P22e): the lowest factor of safety of the trial surfaces through it
+     * and the volume of the mass above that surface (m³). NaN where no flank search covers the column.
+     */
+    public double flankF = Double.NaN, flankVolumeM3 = Double.NaN;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
@@ -116,8 +121,8 @@ public final class InspectSample {
             PILE_HEIGHT = 77, PILE_RADIUS = 78, PILE_VOLUME = 79, TUBE_VOID = 80, TUBE_ROOF = 81,
             CALDERA_DROP = 82, CALDERA_FLOOR = 83, CALDERA_LINKED = 84, CALDERA_SECTORS = 85,
             LAHAR_DEPTH = 86, LAHAR_SPEED = 87, LAHAR_CV = 88, LAHAR_FLOWING = 89, ICE_M = 90, ICE_HEAD = 91, VAULT_WATER = 92, SEAL_PA = 93,
-            FLOOD = 94,
-            SLOTS = 95;
+            FLOOD = 94, FLANK_F = 95, FLANK_VOLUME = 96,
+            SLOTS = 97;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -131,7 +136,8 @@ public final class InspectSample {
             "plantTreelineK", "plantHold", "punishingOdds", "bombReachM",
             "pileHeightM", "pileRadiusM", "pileVolumeM3", "tubeVoidM", "tubeRoofM",
             "calderaDropM", "calderaFloorM", "calderaLinked", "calderaSectors",
-            "laharDepthM", "laharSpeed", "laharCv", "laharFlowing", "iceM", "iceHeadM", "vaultWaterM3", "sealPa", "floodM3PerS"};
+            "laharDepthM", "laharSpeed", "laharCv", "laharFlowing", "iceM", "iceHeadM", "vaultWaterM3", "sealPa", "floodM3PerS",
+            "flankF", "flankVolumeM3"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -231,6 +237,8 @@ public final class InspectSample {
         v[VAULT_WATER] = (float) vaultWaterM3;
         v[SEAL_PA] = (float) sealPa;
         v[FLOOD] = (float) floodM3PerS;
+        v[FLANK_F] = (float) flankF;
+        v[FLANK_VOLUME] = (float) flankVolumeM3;
         return v;
     }
 
@@ -340,6 +348,8 @@ public final class InspectSample {
         vaultWaterM3 = at(v, VAULT_WATER);
         sealPa = at(v, SEAL_PA);
         floodM3PerS = at(v, FLOOD);
+        flankF = at(v, FLANK_F);
+        flankVolumeM3 = at(v, FLANK_VOLUME);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

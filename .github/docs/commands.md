@@ -47,6 +47,8 @@ A campaign's `duration` goal counts a guided eruption's time the same way.
 - Where a collapse is expected: how far its density currents run from the vent, by the energy line.
   The inspect tool's forecast line shows it too.
 - The parts of the rock closest to breaking.
+- Each flank's least stable slope surface: its factor of safety and the volume above it, the least
+  stable flank first. Below 1 the flank fails.
 
 It is an estimate from the reduced model of `sprint`. Every figure is a range. The model runs in the
 background over the next ticks; until it is done the reply says so, and you ask again.
@@ -61,7 +63,7 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/typhon list [world]` | volcanoes: mode, alert, erupting, distance. | `typhon.list` (everyone) |
 | `/typhon near [at <x> <y> <z> [world]]` | volcanoes and vents near a position, and the hazards there. | `typhon.near` (everyone) |
 | `/typhon inspect [on\|off]` | the inspect tool: live values of the block you look at. | `typhon.inspect` |
-| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma\|stress\|ground\|plants\|wind\|ash\|lahar\|ice\|airborne_ash>` | what the tool shows. | `typhon.inspect` |
+| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma\|stress\|ground\|plants\|wind\|ash\|lahar\|ice\|flank\|airborne_ash>` | what the tool shows. | `typhon.inspect` |
 | `/typhon inspect depth <blocks\|off>` | probe that far below the block you look at. | `typhon.inspect` |
 | `/typhon inspect overlay [on\|off]` | colour the cells around the block you look at (clients with the mod). | `typhon.inspect` |
 | `/typhon inspect pin [label] [at <x> <y> <z> [world]]` | pin the block you look at, or a position (at most 8). | `typhon.inspect` |

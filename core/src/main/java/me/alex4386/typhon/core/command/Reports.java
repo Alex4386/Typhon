@@ -160,6 +160,8 @@ public final class Reports {
     static Reply forecast(WorldVolcano v, String vent) {
         Plumbing p = v.plumbing;
         Forecast fc = Forecast.of(p, vent);
+        var flank = v.world.products.flank();
+        if (flank != null) fc = fc.withFlanks(flank.flanks(v.uid()));
         Reply.Builder b = Reply.of().line("Forecast of %s: an estimate of the reduced model, not what will happen. Every figure is a range.", v.name());
         JsonObject o = new JsonObject();
         o.addProperty("estimate", true);
@@ -232,6 +234,18 @@ public final class Reports {
             zones.add(j);
         }
         o.add("stressedZones", zones);
+        JsonArray flanks = new JsonArray();
+        for (Forecast.Flank fl : fc.flanks()) {
+            b.line("Flank: %s, F %.2f, %.2g km3 above its least stable surface%s.", fl.place(), fl.factorOfSafety(), fl.volumeM3() / 1e9,
+                    fl.factorOfSafety() < 1 ? ", failing" : "");
+            JsonObject j = new JsonObject();
+            j.addProperty("place", fl.place());
+            j.addProperty("factorOfSafety", finite(fl.factorOfSafety()));
+            j.addProperty("volumeM3", finite(fl.volumeM3()));
+            j.addProperty("areaM2", finite(fl.areaM2()));
+            flanks.add(j);
+        }
+        o.add("flanks", flanks);
         return b.put("forecast", o).build();
     }
 

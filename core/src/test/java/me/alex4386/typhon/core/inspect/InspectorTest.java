@@ -279,6 +279,77 @@ class InspectorTest {
         }
     }
 
+    /**
+     * Products P22e: the flank layer is the lowest factor of safety of the search covering the column, and the forecast lists
+     * the flanks least stable first. The search is a 300 m cone at 30° (c 433 kPa, φ 30°, λ 0.125) on 10 m blocks, run on
+     * held workers here and handed to the runtime.
+     */
+    @Test
+    void theFlankLayerShowsTheLowestFThroughTheColumnAndTheForecastTheLeastStableFlankFirst() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.tick(2);
+            long uid = rig.volcano.uid();
+            me.alex4386.typhon.core.settings.GeoScale scale = new me.alex4386.typhon.core.settings.GeoScale(10, 10, 0, 1);
+            double tan = Math.tan(Math.toRadians(30));
+            java.util.ArrayDeque<Runnable> held = new java.util.ArrayDeque<>();
+            var solvers = new me.alex4386.typhon.core.products.Solvers(held::add);
+            var applies = new me.alex4386.typhon.core.products.ApplyQueue();
+            var fs = new me.alex4386.typhon.core.products.flank.FlankStability(solvers,
+                    new me.alex4386.typhon.core.products.flank.FlankStability.World() {
+                        @Override
+                        public me.alex4386.typhon.core.products.flank.FlankStability.Volcano volcano(long u) {
+                            return u == uid ? new me.alex4386.typhon.core.products.flank.FlankStability.Volcano(0, 0, scale) : null;
+                        }
+
+                        @Override
+                        public double surfaceY(int x, int z) {
+                            return 10 + Math.max(0, 30 - Math.hypot(x + 0.5, z + 0.5) * tan);
+                        }
+
+                        @Override
+                        public void inputs(long u, int x, int z, double groundM, double reliefM, int from, int to,
+                                me.alex4386.typhon.core.products.flank.FlankStability.ColumnInputs out) {
+                            out.uniform(from, to, 433e3, tan);
+                            out.unitWeight = 20e3;
+                        }
+                    });
+            InspectSample none = rig.runtime.inspect.sample(30, 100, 0);
+            assertTrue(Double.isNaN(none.flankF), "no search yet");
+            assertEquals("Flank: no stability search covers this column", Inspector.line(InspectLayer.FLANK, none));
+            fs.request(uid);
+            for (int t = 0; t < 1_000_000 && (fs.busy(uid) || solvers.inFlight() > 0 || !applies.isEmpty() || !held.isEmpty()); t++) {
+                me.alex4386.typhon.core.job.StepBudget b = me.alex4386.typhon.core.job.StepBudget.ofUnits(10_000);
+                fs.step(b);
+                solvers.step(b, applies);
+                applies.drain(b);
+                while (!held.isEmpty()) held.poll().run();
+            }
+            assertNotNull(fs.map(uid).result, "searched");
+            rig.runtime.products.flank(fs);
+            InspectSample s = rig.runtime.inspect.sample(30, 100, 0);
+            double minF = fs.map(uid).minF(30, 0);
+            assertTrue(minF > 1 && minF < 10, "a flank column's F " + minF);
+            assertEquals(minF, s.flankF, 0);
+            assertEquals(minF, InspectLayer.FLANK.value(s), 0);
+            assertTrue(s.flankVolumeM3 > 0);
+            String line = Inspector.line(InspectLayer.FLANK, s);
+            assertTrue(line.startsWith(String.format(Locale.ROOT, "Flank F %.2f on the least stable surface through here", minF)), line);
+            InspectSample back = new InspectSample().slots(s.slots(), 30, 100, 0, -1, 0, s.volcano, s.reservoirId);
+            assertEquals(line, Inspector.line(InspectLayer.FLANK, back), "a client with the mod shows the same line");
+            assertTrue(InspectLayer.FLANK.quantise(minF) > 0, "the overlay shows it");
+            assertEquals(255, InspectLayer.FLANK.quantise(0.8), "failing ground is the brightest");
+            // the forecast: each flank's least stable surface, least stable first
+            var flanks = fs.flanks(uid);
+            var reversed = new ArrayList<>(flanks);
+            java.util.Collections.reverse(reversed);
+            var fc = me.alex4386.typhon.core.plumbing.Forecast.of(rig.volcano.plumbing, null).withFlanks(reversed);
+            assertEquals(flanks, fc.flanks());
+            assertEquals(fs.map(uid).result.global.f(), fc.flanks().getFirst().factorOfSafety(), 0);
+            for (int k = 1; k < fc.flanks().size(); k++)
+                assertTrue(fc.flanks().get(k - 1).factorOfSafety() <= fc.flanks().get(k).factorOfSafety(), fc.flanks().toString());
+        }
+    }
+
     /** Products P27b: the overview line says the punishing layer is on, with its odds and the bombs' reach, only where it is on and disclosed. */
     @Test
     void theOverviewDisclosesThePunishingLayerWhereItIsOn() throws IOException {

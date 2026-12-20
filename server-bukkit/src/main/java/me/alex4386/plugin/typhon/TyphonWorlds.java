@@ -468,7 +468,7 @@ public final class TyphonWorlds implements Listener {
     private static int[] effectX = new int[64], effectY = new int[64], effectZ = new int[64];
     private static float[] effectIntensity = new float[64];
 
-    /** A products event of a world (products P26f): a lahar or a flood from under the ice, logged. */
+    /** A products event of a world (products P26f, P22e): a lahar, a flood from under the ice or a flank failing, logged. */
     private static void logProductEvent(Object e) {
         if (e instanceof me.alex4386.typhon.core.products.lahar.Lahars.Started l)
             TyphonPlugin.plugin.getLogger().info(String.format("Lahar near %d %d: a %s of %.3g m³ (%.3g m³ taken from the bed), %.0f m runout, "
@@ -478,6 +478,10 @@ public final class TyphonWorlds implements Listener {
         else if (e instanceof me.alex4386.typhon.core.products.lahar.Jokulhlaups.Flood f)
             TyphonPlugin.plugin.getLogger().info(String.format("Glacial flood: the ice over the vault at %d %d floated with %.3g m³ of water under it; "
                     + "it comes out near %d %d", f.x(), f.z(), f.lakeM3(), f.marginX(), f.marginZ()));
+        else if (e instanceof me.alex4386.typhon.core.products.flank.FlankFailure f)
+            TyphonPlugin.plugin.getLogger().info(String.format("Flank failing: the %s near %d %d, factor of safety %.2f, %.3g m³ above the surface "
+                    + "(%d columns, slip toward %.0f deg from east)", f.flank(), f.blockX(), f.blockZ(), f.factorOfSafety(), f.volumeM3(), f.columns(),
+                    Math.toDegrees(f.slipDirection())));
     }
 
     private static int drainEffects(WorldRuntime runtime) {

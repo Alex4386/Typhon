@@ -126,8 +126,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** Flowing lahars as mud displays, for every player (products P26f). */
     public final me.alex4386.typhon.core.products.lahar.LaharDisplay laharDisplay;
     /**
-     * Products events not tied to a volcano (products P26f): {@code Lahars.Started} and {@code Jokulhlaups.Flood}, for the
-     * hosts to announce or log ({@link #drainProductEvents}).
+     * Products events (products P26f, P22e): {@code Lahars.Started}, {@code Jokulhlaups.Flood} and {@code FlankFailure}, for
+     * the hosts to announce or log ({@link #drainProductEvents}).
      */
     private final java.util.ArrayDeque<Object> productEvents = new java.util.ArrayDeque<>();
     /** Pumice rafts as displays, and the blocks players stand on over them (products P15d). */
@@ -998,6 +998,8 @@ public final class WorldRuntime implements AutoCloseable {
         });
         products.lahars().events(this::productEvent);
         products.jokulhlaups().events(this::productEvent);
+        // a flank whose critical surface fell below F = 1 (products P22e): told, no blocks written until P23
+        products.flank().events(this::productEvent);
         this.raftDisplay = new me.alex4386.typhon.core.products.RaftDisplay(displays, this::waterTopY);
         products.bombs().targets(bombTargets);
         // the ash in the air where players are: fog levels and what they breathe (products P9)
@@ -1753,8 +1755,8 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     /**
-     * Hands the products events since the last call to a host (products P26f): {@code Lahars.Started} and
-     * {@code Jokulhlaups.Flood}. Under the world lock.
+     * Hands the products events since the last call to a host (products P26f, P22e): {@code Lahars.Started},
+     * {@code Jokulhlaups.Flood} and {@code FlankFailure}. Under the world lock.
      */
     public void drainProductEvents(java.util.function.Consumer<Object> sink) {
         while (!productEvents.isEmpty()) sink.accept(productEvents.poll());

@@ -5,11 +5,17 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.alex4386.typhon.core.job.Jobs;
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.plumbing.Forecast;
 import me.alex4386.typhon.core.products.ApplyQueue;
 import me.alex4386.typhon.core.products.Solvers;
 import me.alex4386.typhon.core.settings.GeoScale;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * The flank stability of a world's volcanoes (products plan P22b, P22c): for each volcano, the lowest factor of safety
@@ -35,6 +41,16 @@ import me.alex4386.typhon.core.settings.GeoScale;
  * edifice grows from its vent.</li>
  * </ul>
  * These rules bound what is looked at; they are choices, flagged.
+ *
+ * <p>What it gives (P22e): each column's lowest F for the inspect tool ({@link #lowestAt}), each flank's least stable
+ * surface for the forecast ({@link #flanks}), and a {@link FlankFailure} when a volcano's critical surface falls below
+ * F = 1. A failure is told once: the volcano tells another only after its critical F has come back to 1 or above (a
+ * choice, flagged; P23 takes the failed mass off, which is what brings it back). Nothing here writes blocks, and no
+ * command can force a failure (D16).
+ *
+ * <p>Quake loading is not applied. The pseudo-static k_eq of Bishop's equations needs a peak ground acceleration, and
+ * no ground-motion model has been chosen and read (owner question 4 of P22, pending review); until then a quake leaves
+ * F as it is.
  *
  * <p>Used on the world's thread only.
  */
@@ -163,6 +179,12 @@ public final class FlankStability {
             return c < 0 || result == null ? Double.NaN : result.minF[c];
         }
 
+        /** Volume (m³) of the surface that gave a block column its lowest F; NaN outside the grid or where none. */
+        public double volumeM3(int x, int z) {
+            int c = cell(x, z);
+            return c < 0 || result == null ? Double.NaN : result.volumeM3[c];
+        }
+
         /** The grid cell holding a block column, or −1 outside the grid. */
         int cell(int x, int z) {
             if (n == 0) return -1;
@@ -220,6 +242,7 @@ public final class FlankStability {
                 return true;
             }
             maps.put(map.uid, map);
+            failure(map);
             if (base == null) {
                 Marks m = marks.get(map.uid);
                 if (m != null) m.regrid(was, map);
@@ -278,12 +301,15 @@ public final class FlankStability {
     private final Long2ObjectOpenHashMap<Map> maps = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectLinkedOpenHashMap<Marks> marks = new Long2ObjectLinkedOpenHashMap<>();
     private final Long2ObjectLinkedOpenHashMap<FlankSnapshot> rereads = new Long2ObjectLinkedOpenHashMap<>();
+    /** Volcanoes whose failure was told and whose critical F has not come back to 1 since. */
+    private final LongOpenHashSet failing = new LongOpenHashSet();
+    private Consumer<FlankFailure> events = e -> {};
     /**
      * Requests made, merged into one waiting or running, searches started (whole or again), searches again started,
      * results applied, requests of volcanoes gone, columns read again with no change to search, results dropped as
-     * built on an older search.
+     * built on an older search, failures told.
      */
-    public long requests, merged, started, partials, applied, gone, quiet, stale;
+    public long requests, merged, started, partials, applied, gone, quiet, stale, failures;
 
     public FlankStability(Solvers solvers, World world) {
         this.solvers = solvers;
@@ -312,6 +338,68 @@ public final class FlankStability {
         maps.remove(uid);
         marks.remove(uid);
         rereads.remove(uid);
+        failing.remove(uid);
+    }
+
+    /** Where the failures go (P23 and the hosts' announcements); on the world's thread, as a result is applied. */
+    public void events(Consumer<FlankFailure> events) {
+        this.events = events;
+    }
+
+    // ---- what it gives ----
+
+    /** Compass names of the flanks by {@link FlankSearch}'s sector: octants of azimuth from east (+x) towards south (+z). */
+    private static final String[] FLANKS = {"east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"};
+
+    /** The name of a flank by its sector, as "north flank". */
+    public static String flankName(int sector) {
+        return FLANKS[Math.floorMod(sector, FLANKS.length)] + " flank";
+    }
+
+    /**
+     * The search whose grid holds a block column and gives it the lowest F there, or null where none does. The inspect
+     * tool reads {@link Map#minF} and {@link Map#volumeM3} of it.
+     */
+    public Map lowestAt(int x, int z) {
+        Map best = null;
+        double low = Double.POSITIVE_INFINITY;
+        for (Map m : maps.values()) {
+            double f = m.minF(x, z);
+            if (f < low) {
+                low = f;
+                best = m;
+            }
+        }
+        return best;
+    }
+
+    /** Each flank's least stable surface of a volcano's last search, least stable first; empty where none was applied. */
+    public List<Forecast.Flank> flanks(long uid) {
+        Map m = maps.get(uid);
+        if (m == null || m.result == null) return List.of();
+        List<Forecast.Flank> out = new ArrayList<>();
+        for (int q = 0; q < FlankSearch.SECTORS; q++) {
+            FlankSearch.Critical[] list = m.result.flanks[q];
+            if (list == null || list.length == 0) continue;
+            FlankSearch.Critical c = list[0];
+            out.add(new Forecast.Flank(flankName(q), c.f(), c.volumeM3(), c.areaM2()));
+        }
+        out.sort((a, b) -> Double.compare(a.factorOfSafety(), b.factorOfSafety()));
+        return out;
+    }
+
+    /** Tells a failure where the volcano's critical surface fell below 1 and none is outstanding. */
+    private void failure(Map m) {
+        FlankSearch.Critical c = m.result == null ? null : m.result.global;
+        if (c == null || !(c.f() < 1)) {
+            failing.remove(m.uid);
+            return;
+        }
+        if (!failing.add(m.uid)) return;
+        failures++;
+        double mpb = m.scale.metresPerBlock();
+        events.accept(new FlankFailure(m.uid, c.cx(), c.cy(), c.cz(), c.radius(), c.f(), c.slipDirection(), c.volumeM3(), c.areaM2(),
+                c.weightN(), c.columns(), c.cellM(), (int) Math.floor(c.massX() / mpb), (int) Math.floor(c.massY() / mpb), flankName(c.sector())));
     }
 
     // ---- what changed ----

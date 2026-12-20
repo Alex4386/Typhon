@@ -132,6 +132,113 @@ class FlankStabilityTest {
         assertFalse(fs.busy(1));
     }
 
+    /**
+     * The cone of {@link Cone}, its rock altered through and its water table raised to the ground when {@link #weak}: Reid et
+     * al. 2001's highly altered class taken from the fresh value as {@code FlankInputs} does (c × 0.6, tan φ × 0.634, unit
+     * weight × 0.875), saturated to the surface.
+     */
+    static final class Weakened implements FlankStability.World {
+        final Cone cone = new Cone();
+        boolean weak;
+
+        @Override
+        public FlankStability.Volcano volcano(long uid) {
+            return cone.volcano(uid);
+        }
+
+        @Override
+        public double surfaceY(int x, int z) {
+            return cone.surfaceY(x, z);
+        }
+
+        @Override
+        public void inputs(long uid, int x, int z, double groundM, double reliefM, int from, int to, FlankStability.ColumnInputs out) {
+            if (!weak) {
+                cone.inputs(uid, x, z, groundM, reliefM, from, to, out);
+                return;
+            }
+            out.uniform(from, to, 433e3 * 0.6, TAN * 0.634);
+            out.unitWeight = 20e3 * 0.875;
+            out.piezometricM = out.tableM = groundM;
+        }
+    }
+
+    /** Steps until nothing waits, runs or is to be applied, running the workers' tasks as they come. */
+    static void settle(FlankStability fs, Solvers solvers, ApplyQueue applies, Held workers) {
+        long[] most = {0};
+        for (int t = 0; t < 1_000_000; t++) {
+            tick(fs, solvers, applies, 10_000, most);
+            if (!workers.tasks.isEmpty()) workers.runAll();
+            else if (solvers.inFlight() == 0 && applies.isEmpty() && !fs.busy(1)) return;
+        }
+        throw new AssertionError("the flank search did not settle");
+    }
+
+    /** Products P22e: a surface pushed below 1 by alteration and water is told once, as a failure; the flanks come least stable first. */
+    @Test
+    void alterationAndWaterBelowOneTellOneFailureAndTheFlanksComeLeastStableFirst() {
+        Held workers = new Held();
+        Solvers solvers = new Solvers(workers);
+        ApplyQueue applies = new ApplyQueue();
+        Weakened world = new Weakened();
+        FlankStability fs = new FlankStability(solvers, world);
+        java.util.List<FlankFailure> told = new java.util.ArrayList<>();
+        fs.events(told::add);
+        fs.request(1);
+        settle(fs, solvers, applies, workers);
+        FlankStability.Map map = fs.map(1);
+        double intact = map.result.global.f();
+        assertTrue(intact > 1, "the intact cone stands: F " + intact);
+        assertTrue(told.isEmpty());
+        // each flank's least stable surface, least stable first, the first the critical surface
+        java.util.List<me.alex4386.typhon.core.plumbing.Forecast.Flank> flanks = fs.flanks(1);
+        assertEquals(FlankSearch.SECTORS, flanks.size(), "every flank of a cone has a surface");
+        for (int k = 1; k < flanks.size(); k++) assertTrue(flanks.get(k - 1).factorOfSafety() <= flanks.get(k).factorOfSafety(), flanks.toString());
+        assertEquals(intact, flanks.getFirst().factorOfSafety(), 0);
+        assertTrue(flanks.getFirst().place().endsWith(" flank") && flanks.getFirst().volumeM3() > 0, flanks.getFirst().toString());
+        // the inspect tool's lookup: the column's lowest F and its volume, from the search that covers it
+        assertEquals(map.minF(30, 0), fs.lowestAt(30, 0).minF(30, 0), 0);
+        assertTrue(fs.lowestAt(30, 0).volumeM3(30, 0) > 0);
+        assertEquals(null, fs.lowestAt(100_000, 0), "no search covers a column far away");
+
+        // altered through and saturated to the ground: searched again where the rock changed
+        world.weak = true;
+        int edge = map.originX + map.n * map.cellBlocks;
+        fs.groundChanged(map.originX, map.originZ, edge, map.originZ + map.n * map.cellBlocks);
+        settle(fs, solvers, applies, workers);
+        double weak = fs.map(1).result.global.f();
+        System.out.printf("cone 300 m: intact F %.3f, altered and saturated F %.3f, %d failure(s)%n", intact, weak, told.size());
+        assertTrue(weak < 1, "altered and saturated, the cone fails: F " + weak);
+        assertEquals(1, told.size(), "one failure told");
+        FlankFailure f = told.getFirst();
+        assertEquals(1, f.uid());
+        assertEquals(weak, f.factorOfSafety(), 0);
+        assertTrue(f.volumeM3() > 0 && f.columns() >= FlankSearch.MIN_COLUMNS && f.radius() > 0, f.toString());
+        assertEquals(fs.flanks(1).getFirst().place(), f.flank());
+        // the mass's centre lies on the cone, and the ground is as it was: the stage writes no blocks
+        assertTrue(Math.hypot(f.blockX(), f.blockZ()) < 60, "the mass is on the cone: " + f.blockX() + " " + f.blockZ());
+        assertEquals(BASE_Y + HEIGHT_BLOCKS - Math.hypot(30.5, 0.5) * TAN, world.surfaceY(30, 0), 1e-9);
+
+        // searched again while it still fails: no second failure
+        fs.waterChanged(map.originX, map.originZ, edge, map.originZ + map.n * map.cellBlocks);
+        fs.groundChanged(map.originX, map.originZ, edge, map.originZ + map.n * map.cellBlocks);
+        fs.request(1);
+        settle(fs, solvers, applies, workers);
+        assertTrue(fs.map(1).result.global.f() < 1);
+        assertEquals(1, told.size(), "a failure is told once while it stands");
+        assertEquals(1, fs.failures);
+
+        // back above 1, then below again: told again
+        world.weak = false;
+        fs.request(1);
+        settle(fs, solvers, applies, workers);
+        assertTrue(fs.map(1).result.global.f() > 1);
+        world.weak = true;
+        fs.request(1);
+        settle(fs, solvers, applies, workers);
+        assertEquals(2, told.size(), "a new failure once the flank stood again");
+    }
+
     @Test
     void aVolcanoGoneIsNotSearched() {
         Held workers = new Held();

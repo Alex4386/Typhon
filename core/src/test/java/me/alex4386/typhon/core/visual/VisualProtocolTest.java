@@ -169,8 +169,26 @@ class VisualProtocolTest {
     }
 
     @Test
-    void theLaharAndIceLayersAndTheirSlotsSurviveTheWireAtVersion12() throws IOException {
-        assertEquals(12, VisualProtocol.VERSION);
+    void theFlankLayerAndItsSlotsSurviveTheWireAtVersion13() throws IOException {
+        assertEquals(13, VisualProtocol.VERSION);
+        me.alex4386.typhon.core.inspect.InspectSample sent = new me.alex4386.typhon.core.inspect.InspectSample();
+        sent.flankF = 1.08;
+        sent.flankVolumeM3 = 3e8;
+        InspectState state = new InspectState(me.alex4386.typhon.core.inspect.InspectLayer.FLANK.ordinal(), true, false, 10, 64, -20, 3, 0,
+                sent.slots(), "Bandai", 0, List.of());
+        InspectState back = (InspectState) VisualProtocol.decode(VisualProtocol.encode(state));
+        assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.FLANK, me.alex4386.typhon.core.inspect.InspectLayer.of(back.layer()));
+        me.alex4386.typhon.core.inspect.InspectSample got = new me.alex4386.typhon.core.inspect.InspectSample().slots(back.values(), back.x(),
+                back.y(), back.z(), back.kind(), back.probeDepth(), back.volcano(), back.reservoirId());
+        assertEquals(me.alex4386.typhon.core.inspect.InspectSample.SLOTS, back.values().length);
+        assertEquals(1.08, got.flankF, 1e-6);
+        assertEquals(3e8, got.flankVolumeM3, 1);
+        assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.FLANK.value(sent), me.alex4386.typhon.core.inspect.InspectLayer.FLANK.value(got), 1e-6);
+        assertEquals(me.alex4386.typhon.core.inspect.InspectSample.SLOTS, me.alex4386.typhon.core.inspect.InspectSample.SLOT_NAMES.length);
+    }
+
+    @Test
+    void theLaharAndIceLayersAndTheirSlotsSurviveTheWire() throws IOException {
         me.alex4386.typhon.core.inspect.InspectSample sent = new me.alex4386.typhon.core.inspect.InspectSample();
         sent.laharDepthM = 2.25;
         sent.laharSpeed = 6.5;

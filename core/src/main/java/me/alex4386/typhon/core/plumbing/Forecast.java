@@ -116,12 +116,19 @@ public final class Forecast {
     /** Cells close to failure in one place: the sector, mean depth below the ground (m), the highest load over strength, how many. */
     public record Zone(String place, double depthM, double ratio, int cells) {}
 
+    /**
+     * The least stable trial surface of one flank (products P22e): the compass flank, its factor of safety (Bishop's
+     * simplified F; below 1 it fails), the volume of the mass above it (m³) and that mass's horizontal area (m²).
+     */
+    public record Flank(String place, double factorOfSafety, double volumeM3, double areaM2) {}
+
     private final double madeAtS;
     private final List<Erupting> erupting;
     private final Next next;
     private final Why why;
     private final List<Zone> zones;
     private final double computedYears;
+    private List<Flank> flanks = List.of();
 
     private Forecast(double madeAtS, List<Erupting> erupting, Next next, Why why, List<Zone> zones) {
         this(madeAtS, erupting, next, why, zones, Double.NaN);
@@ -162,6 +169,23 @@ public final class Forecast {
 
     public List<Zone> zones() {
         return zones;
+    }
+
+    /** The flanks' least stable surfaces, least stable first; empty where no flank search has been applied. */
+    public List<Flank> flanks() {
+        return flanks;
+    }
+
+    /**
+     * This forecast with the flanks' least stable surfaces (products P22e), sorted least stable first. The flank search
+     * is the world's ({@code FlankStability}), not the plumbing's, so the caller adds them.
+     */
+    public Forecast withFlanks(List<Flank> flanks) {
+        Forecast f = new Forecast(madeAtS, erupting, next, why, zones, computedYears);
+        List<Flank> sorted = new ArrayList<>(flanks);
+        sorted.sort((a, b) -> Double.compare(a.factorOfSafety(), b.factorOfSafety()));
+        f.flanks = List.copyOf(sorted);
+        return f;
     }
 
     // ---- making it ----

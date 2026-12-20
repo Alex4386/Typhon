@@ -281,6 +281,7 @@ public final class Inspector {
         plants(x, z, out);
         lahar(x, z, out);
         ice(x, z, out);
+        flank(x, z, out);
         forecast(p, out);
         punishing(v, out);
         pile(v, x, z, out);
@@ -444,6 +445,14 @@ public final class Inspector {
             out.sealPa = seen.sealPa();
             out.floodM3PerS = seen.floodM3PerS();
         }
+    }
+
+    /** The flank layer of a sample (products P22e): the lowest F through the column of the search covering it. */
+    private void flank(int x, int z, InspectSample out) {
+        var flank = runtime.products.flank();
+        var m = flank == null ? null : flank.lowestAt(x, z);
+        out.flankF = m == null ? Double.NaN : m.minF(x, z);
+        out.flankVolumeM3 = m == null ? Double.NaN : m.volumeM3(x, z);
     }
 
     /**
@@ -664,6 +673,11 @@ public final class Inspector {
                     budget.work(blocks);
                     yield blocks * domain.scale.metresPerBlock();
                 }
+                case FLANK -> {
+                    var flank = runtime.products.flank();
+                    var m = flank == null ? null : flank.lowestAt(x, z);
+                    yield m == null ? Double.NaN : m.minF(x, z);
+                }
                 case WIND -> {
                     double height = heightM(x, y, z);
                     if (!(height == height)) yield Double.NaN;
@@ -790,6 +804,10 @@ public final class Inspector {
                     ? new Bar(f("Seal %.2f MPa over flotation", s.sealPa / 1e6), Math.clamp(1 - s.sealPa / 2e6, 0, 1), InspectView.WHITE)
                     : s.iceM > 0 ? new Bar("Ice " + length(s.iceM), layer.fraction(s.iceM), InspectView.WHITE)
                     : new Bar("No ice here", 0, InspectView.WHITE);
+            case FLANK -> s.flankF == s.flankF
+                    ? new Bar(f("Flank F %.2f%s", s.flankF, s.flankF < 1 ? ", failing" : ""), layer.fraction(s.flankF),
+                            s.flankF < 1 ? InspectView.RED : InspectView.YELLOW)
+                    : new Bar("No flank search here", 0, InspectView.YELLOW);
             case GROUND -> new Bar(s.f.writtenUp != 0 || s.f.owedUp != 0
                     ? f("Ground %+.2f m up: %+d blocks written, %+d owed", s.f.upM, s.f.writtenUp, s.f.owedUp)
                     : f("Ground %+.2f m up", s.f.upM), layer.fraction(s.f.upM), InspectView.GREEN);
@@ -847,6 +865,7 @@ public final class Inspector {
             case PLANTS -> "Plants";
             case LAHAR -> "Lahar";
             case ICE -> "Ice";
+            case FLANK -> "Flank";
         };
     }
 
@@ -896,6 +915,7 @@ public final class Inspector {
             case PLANTS -> plants(s);
             case LAHAR -> lahar(s);
             case ICE -> ice(s);
+            case FLANK -> flank(s);
         };
     }
 
@@ -984,6 +1004,13 @@ public final class Inspector {
                         me.alex4386.typhon.core.products.lahar.LaharLayer.FlowClass.of(s.laharCv)));
     }
 
+    /** The flank layer's line: the lowest F of the surfaces through the column, and the volume of that mass. */
+    private static String flank(InspectSample s) {
+        if (!(s.flankF == s.flankF)) return "Flank: no stability search covers this column";
+        return f("Flank F %.2f on the least stable surface through here%s | %.3g m3 above it", s.flankF, s.flankF < 1 ? " (failing)" : "",
+                s.flankVolumeM3);
+    }
+
     /** The ice layer's line: thickness, Shreve's head at the bed, and the nearest vault's water, seal and flood. */
     private static String ice(InspectSample s) {
         StringBuilder b = new StringBuilder(s.iceM > 0 ? "Ice " + length(s.iceM) + f(" | head at the bed %.0f m", s.iceHeadM)
@@ -1052,6 +1079,7 @@ public final class Inspector {
             case PLANTS -> "plants " + SuccessionWorld.stageName((int) Math.round(v) - 1);
             case LAHAR -> f("lahar %.2f m", v);
             case ICE -> "ice " + length(v);
+            case FLANK -> f("flank F %.2f", v);
         };
     }
 

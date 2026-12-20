@@ -461,7 +461,7 @@ public final class TyphonMod implements ModInitializer {
         return in != null && in.runtime().view().holds(pos.getX(), pos.getY(), pos.getZ());
     }
 
-    /** A products event of a dimension (products P26f): a lahar or a flood from under the ice, announced. */
+    /** A products event of a dimension (products P26f, P22e): a lahar, a flood from under the ice or a flank failing, announced. */
     private static void productEvent(MinecraftServer server, Object e) {
         if (e instanceof me.alex4386.typhon.core.products.lahar.Lahars.Started l)
             announce(server, String.format("a lahar near %d %d: a %s of %.3g m³, %.0f m runout, over %.2f km²", l.x(), l.z(),
@@ -469,6 +469,9 @@ public final class TyphonMod implements ModInitializer {
         else if (e instanceof me.alex4386.typhon.core.products.lahar.Jokulhlaups.Flood f)
             announce(server, String.format("a glacial flood: the ice over the vault at %d %d floated with %.3g m³ of water under it; it comes out near %d %d",
                     f.x(), f.z(), f.lakeM3(), f.marginX(), f.marginZ()));
+        else if (e instanceof me.alex4386.typhon.core.products.flank.FlankFailure f)
+            announce(server, String.format("the %s near %d %d is failing: factor of safety %.2f under %.3g m³", f.flank(), f.blockX(), f.blockZ(),
+                    f.factorOfSafety(), f.volumeM3()));
     }
 
     private static void announce(MinecraftServer server, String message) {

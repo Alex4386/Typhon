@@ -36,6 +36,7 @@ The tool never breaks a block. Every action has a command too (see below).
 | `ash` | fallen ash and lapilli: thickness, dry load, how much fell wet, soluble fluoride, and the load on a roof there | the roof's load, or the thickness |
 | `lahar` | the last lahar here: how deep and fast it ran, how much of it was sediment, what kind of flow it was, and whether it still flows | its depth |
 | `ice` | snow and ice under the block: its thickness, the water pressure head at its bed, and the meltwater vault nearest it with its water, how close its seal is to floating, and its flood | how close the seal is to floating, or the thickness |
+| `flank` | how close the flank is to sliding: the lowest factor of safety of the slip surfaces through the column (below 1 it fails) and the volume above that surface | one over the factor of safety |
 | `airborne_ash` | ash in the air near the ground | its concentration |
 
 Without the mod you see the line above the hotbar, a boss bar, and dust around the block and your
