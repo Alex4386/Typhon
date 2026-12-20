@@ -7938,6 +7938,55 @@ whole wall.
 - Deletes: `erupt dome` verb, `explosion.size`, `explosion.damageSize`, Paper `VolcanoExplosion`
   and `VolcanoExplosionSettings`.
 - Decisions: D13, D14, D16, D19.
+- Plan notes, 2026-12-20 (the plan's corrections, in short):
+  - Dome collapse is Voight & Elsworth 2000's sector block on a planar base, not an infinite
+    slope. Gas pressure diffuses from the conduit as (a/r) erfc, with κ = kK/μ.
+  - The plug forms while the conduit still flows (Voight et al. 1999), so the repeat interval
+    emerges from it; `StyleSolver.repeatIntervalS` and `guidedPlugPa` go in P17b.
+  - Iverson 2008 (the long form of Iverson et al. 2006) is the plug model. Stick phases are
+    closed form and only slips are stepped, so a vent costs a few cycles a step.
+  - The blast wave is Kingery–Bulmash in Swisdak 1994's fits, not Kinney & Graham 1985.
+  - Conduit erosion is Aravena et al. 2018's wall collapse, not Macedonio et al. 1994.
+  - Steps: P17a plug; P17b Vulcanian explosions; P17c dome collapse; P17d blast wave and the
+    v0 explosion's deletion; P17e wall collapse; P17f as built.
+
+P17a as built (2026-12-20): `plumbing/DomePlug`, plug formation, stick-slip and drumbeats.
+
+- The model: Iverson 2008 eqs. 14–16 (read in full again for this step), friction eq. 12 with
+  the sign jump at u = 0. Sticks in closed form (eqs. 51–53, with the plug's growth over the
+  stick); slips by RK4 at t₀/200; a slip's end by bisection. Once two cycles in a step agree,
+  the rest of the step goes as whole cycles.
+- The plug forms where a pipe's flow leaves the vent unfragmented and degassed until its
+  crystals reach `MAX_PACKING` (the larger of the phenocrysts and 1 − melt fraction at the
+  residual water). A flow that fragments clears it. Fissures get none.
+- Its base is where equilibrium degassing reaches that water, at the rock's pressure: about
+  60–160 m for a 0.5–2 wt % dacite at 870 °C. Its rock is the magma less the vent's vesicles.
+  λ comes from the static balance there, α₁ from the gas the flow kept, α₂ = 1/G.
+- `ConduitState.plugPa()` gives the plug's static limit as an overpressure at the inlet. Until
+  P17b the guided plug stays; where both exist the larger holds. `MagmaSystem` is unchanged.
+- Each slip is a `PlumbingEvent.Quake` at the vent, at most 8 told per conduit and step.
+- Saved with the conduit (`volcano.json` format 8, no loader for 7).
+- Deviations from the plan:
+  - E is not 0 until P17c. The plug's top is the vent: what rises past it is the lava
+    field's, so the in-conduit mass changes by ρB − ρ_r A u. With E = 0 the dome would weigh
+    on the plug twice, once as the pile over the vent. The free period is then 2–3 % longer
+    than eq. 25 (the plug sheds weight as it speeds up); the test checks both.
+  - α₂ is 1/G of the rock setting, not a fixed 1e-9 /Pa.
+  - The moment is G × margin area × slip, the definition, not force drop × slip (which is an
+    energy). It is an upper bound: Iverson's baseline gives Mw 2.8, the record Md ≤ 2.
+  - The plug test against `Conduit.solve` is in `DomePlugTest`, not `MagmaSystemTest`.
+  - Not built on P16: track 가 has no P16 yet. When P16 lands, the dome pile's load (P16d)
+    should add to the plug's weight.
+- Tests: `DomePlugTest`. Iverson's baseline (D = −2) gives 85 s between slips, 5.7 mm of
+  slip, a 2.40 kPa drop and a 7.2e7 N force drop; eq. 54 to 1e-6; the free period to 1e-3;
+  mass to 1e-9; a save changes nothing; whole cycles within 1e-4 of stepped ones over 1000
+  cycles; a 1 wt % dacite forms a plug, a basalt and a wet dacite that fragments do not; a
+  conduit keeps its plug through a save.
+- Owner question 6, recommended answer taken (owner: pending review): every slip is booked,
+  at most a capped number told as quakes per step, and the felt-amplitude rule decides the
+  shaking.
+- Thresholds rows added for μ₀, c, u_ref, α₂, the jam, the base, the gas, B = Q, the moment,
+  the cap and the numerical tolerances.
 
 ### P18: lava tubes, voids, skylights, inflation
 
