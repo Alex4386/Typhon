@@ -712,7 +712,7 @@ public final class TyphonWorlds implements Listener {
 
     /**
      * A block changed, by anything but the core's own writes: an event, or the plugin's own engines
-     * (bombs, ash, cones and calderas, landslides, succession), which set blocks through the API
+     * (bombs, ash, cones and calderas, landslides), which set blocks through the API
      * where no event is fired.
      */
     public static void changed(Block block) {

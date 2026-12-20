@@ -78,7 +78,6 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/typhon gaia candidates [world]` | lava pockets seen in loaded chunks, with their scores. | `typhon.gaia` |
 | `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
 | `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead (coarse). | `typhon.sprint` |
-| `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
 | `/typhon web [offer]` | connect the web app: run the command its page shows. | `typhon.web` |
 | `/typhon web list` | your web sessions; every one from the console. | `typhon.web` |
 | `/typhon web revoke <id>` | end a web session, or all of them. | `typhon.web` |
@@ -139,7 +138,6 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/volcano <volcano> hold clear` | remove every hold. | `typhon.volcano.hold` |
 | `/volcano <volcano> intrude dike [m3]` | a dike under the main vent. | `typhon.volcano.intrude` |
 | `/volcano <volcano> intrude sill <depth m> [m3]` | a sill at a depth under the main vent. | `typhon.volcano.intrude` |
-| `/volcano <volcano> recover [here] [at <x> <y> <z> [world]]` | recovery status, or one run at a position. Paper plugin only. | `typhon.volcano.recover` |
 | `/volcano <volcano> goto [summit] [player]` | teleport to the main vent or the summit. | `typhon.volcano.goto` |
 | `/volcano <volcano> cool` | freeze all lava of the volcano. | `typhon.volcano.cool` |
 | `/volcano <volcano> rename <name>` | give the volcano another name. | `typhon.volcano.rename` |

@@ -4,7 +4,6 @@ import me.alex4386.plugin.typhon.TyphonBlueMapUtils;
 import me.alex4386.plugin.typhon.TyphonGaia;
 import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonSounds;
-import me.alex4386.plugin.typhon.TyphonToolEvents;
 import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.TyphonWorlds;
 import me.alex4386.plugin.typhon.volcano.Volcano;
@@ -26,14 +25,10 @@ import me.alex4386.typhon.core.world.WorldRuntime;
 import me.alex4386.typhon.core.world.WorldVolcano;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemRarity;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -42,8 +37,8 @@ import java.util.Locale;
 
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
- * objects around the core's, the plugin's own engines (flows, caldera, landslide,
- * recovery), Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
+ * objects around the core's, the plugin's own engines (flows, caldera, landslide),
+ * Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
 public final class PaperActions implements CommandHost {
@@ -214,9 +209,6 @@ public final class PaperActions implements CommandHost {
         return switch (node.key()) {
             case "lava.acceptPoured" -> onOff(volcano.mainVent.lavaFlow.settings.usePouredLava);
             case "lava.allowPickUp" -> onOff(volcano.mainVent.lavaFlow.settings.allowPickUp);
-            case "recovery.enabled" -> node.kind() == ConfigNode.Kind.VOLCANO ? onOff(volcano.succession.isEnabled()) : onOff(vent.enableSuccession);
-            case "recovery.soilChance" -> ConfigNode.fmt(volcano.mainVent.successionProbability);
-            case "recovery.treeChance" -> ConfigNode.fmt(volcano.mainVent.successionTreeProbability);
             case "explosion.size" -> Integer.toString(vent.explosion.settings.explosionSize);
             case "explosion.damageSize" -> Integer.toString(vent.explosion.settings.damagingExplosionSize);
             case "vent.radius" -> Integer.toString(vent.craterRadius);
@@ -246,12 +238,6 @@ public final class PaperActions implements CommandHost {
         switch (node.key()) {
             case "lava.acceptPoured" -> volcano.manager.getVents().forEach(w -> w.lavaFlow.settings.usePouredLava = on);
             case "lava.allowPickUp" -> volcano.manager.getVents().forEach(w -> w.lavaFlow.settings.allowPickUp = on);
-            case "recovery.enabled" -> {
-                if (node.kind() == ConfigNode.Kind.VOLCANO) volcano.succession.setEnabled(on);
-                else vent.enableSuccession = value.equals("inherit") ? volcano.succession.isEnabled() : on;
-            }
-            case "recovery.soilChance" -> volcano.manager.getVents().forEach(w -> w.successionProbability = Double.parseDouble(value));
-            case "recovery.treeChance" -> volcano.manager.getVents().forEach(w -> w.successionTreeProbability = Double.parseDouble(value));
             case "explosion.size" -> vent.explosion.settings.explosionSize = Integer.parseInt(value);
             case "explosion.damageSize" -> vent.explosion.settings.damagingExplosionSize = Integer.parseInt(value);
             case "vent.radius" -> {
@@ -308,8 +294,6 @@ public final class PaperActions implements CommandHost {
             case COLLAPSE -> collapse(args);
             case SLIDE -> slide(sender, args);
             case QUAKE -> quake(args);
-            case RECOVER_TOOL -> recoverTool(sender, args);
-            case RECOVER -> recover(sender, args);
             case WEB -> web(sender, args);
             case MAP -> map(args);
             case GAIA -> GaiaCommands.run(action, sender, args);
@@ -421,42 +405,6 @@ public final class PaperActions implements CommandHost {
         Block at = TyphonUtils.getHighestRocklikes(vent.location.getBlock());
         vent.tremor.quake(new SeismicEvent(at.getX(), at.getY(), at.getZ(), magnitude));
         return Reply.of().line("A magnitude %.1f quake under vent %s.", magnitude, vent.getName() == null ? "main" : vent.getName()).build();
-    }
-
-    private Reply recoverTool(Sender sender, Args args) throws CommandException {
-        Player p = player(sender);
-        if (p == null) throw new CommandException("only a player can hold the recovery tool");
-        Boolean state = args.get("state");
-        boolean has = TyphonToolEvents.recoveryEnabled(p);
-        if (state == null) return Reply.of().line("The recovery tool is %s for you.", has ? "on" : "off").build();
-        if (state) {
-            ItemStack stack = new ItemStack(Material.WOODEN_SHOVEL);
-            ItemMeta meta = stack.getItemMeta();
-            if (meta != null) {
-                meta.setItemName("Recovery");
-                meta.setRarity(ItemRarity.EPIC);
-                meta.lore(List.of(net.kyori.adventure.text.Component.text("Use it on ground to let plants return there.")));
-                TyphonToolEvents.tag(meta, TyphonToolEvents.RECOVERY);
-                stack.setItemMeta(meta);
-            }
-            p.getInventory().addItem(stack);
-            TyphonToolEvents.registerRecovery(p);
-            return Reply.of().line("The recovery tool is in your inventory.").build();
-        }
-        TyphonToolEvents.unregisterRecovery(p);
-        return Reply.of().line("The recovery tool is off for you.").build();
-    }
-
-    private Reply recover(Sender sender, Args args) throws CommandException {
-        Volcano volcano = plugin(args.get("volcano"));
-        if (!args.has("here")) {
-            return Reply.of().line("Recovery of %s: %s (recovery.enabled).", volcano.name, volcano.succession.isEnabled() ? "on" : "off").build();
-        }
-        Arg.Position p = Arg.where(sender, args);
-        World world = Bukkit.getWorld(p.world());
-        if (world == null) throw new CommandException("there is no loaded world named " + p.world());
-        volcano.succession.runSuccession(world.getBlockAt(p.x(), p.y(), p.z()), true);
-        return Reply.of().line("Recovery ran at %d %d %d.", p.x(), p.y(), p.z()).build();
     }
 
     /** {@code /typhon web [<offer>|list|revoke <id|all>]}: the remote module does it; this host says who asks. */

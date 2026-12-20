@@ -391,7 +391,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     /**
      * The core's alteration table by block id. Plants are this host's routine: a tree is taken as a
      * whole (its leaves when it is killed, leaves and wood when it is removed), anything else that
-     * burns goes. These changes are reported like any other block change.
+     * burns goes; what succession grows back is {@link FabricPlants}. These changes are reported like
+     * any other block change.
      */
     @Override
     public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
@@ -437,6 +438,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                         charred = charred.setValue(BlockStateProperties.AXIS, there.getValue(BlockStateProperties.AXIS));
                     level.setBlock(pos, charred, Block.UPDATE_CLIENTS);
                 }
+                continue;
+            }
+            if (op == Alteration.MOSS || op == Alteration.SOIL || op == Alteration.HERB || op == Alteration.SHRUB || op == Alteration.TREE) {
+                // plants growing back on killed ground (products P25d)
+                FabricPlants.grow(this, pos.immutable(), there, op);
                 continue;
             }
             if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;

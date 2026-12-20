@@ -6,7 +6,6 @@ import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.volcano.intrusions.VolcanoMetamorphism;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogger;
-import me.alex4386.plugin.typhon.volcano.succession.VolcanoSuccession;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoAutoStart;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 
@@ -58,9 +57,6 @@ public class Volcano implements Listener {
     // Stone Metamorphism. that uses volcano's composition controller.
     public VolcanoMetamorphism metamorphism;
 
-    // volcano successions
-    public VolcanoSuccession succession;
-
     // chunk loader
     public VolcanoChunkLoader chunkLoader;
 
@@ -98,7 +94,6 @@ public class Volcano implements Listener {
         this.manager = new VolcanoManager(this);
         this.autoStart = new VolcanoAutoStart(this);
         this.metamorphism = new VolcanoMetamorphism(this);
-        this.succession = new VolcanoSuccession(this);
         this.chunkLoader = new VolcanoChunkLoader(this);
         this.mainVent = new VolcanoVent(this);
 
@@ -165,7 +160,6 @@ public class Volcano implements Listener {
 
     public void initialize() {
         autoStart.initialize();
-        succession.initialize();
         chunkLoader.initialize();
     }
 
@@ -211,7 +205,6 @@ public class Volcano implements Listener {
         }
 
         autoStart.shutdown();
-        succession.shutdown();
         chunkLoader.shutdown();
 
         logger.log(VolcanoLogClass.CORE, "Shutdown Complete!");
@@ -363,7 +356,6 @@ public class Volcano implements Listener {
                 TyphonUtils.deserializeLocationForJSON((JSONObject) configData.get("location"));
         this.isDebug = (boolean) configData.get("isDebug");
         this.updateRate = (long) configData.get("updateRate");
-        this.succession.importConfig((JSONObject) configData.get("succession"));
         this.maxEruptions = (int) (long) configData.get("maxEruptions");
 
         this.autoStart.importConfig((JSONObject) TyphonUtils.need(configData, "autoStart"));
@@ -376,7 +368,6 @@ public class Volcano implements Listener {
         configData.put("location", TyphonUtils.serializeLocationForJSON(this.location));
         configData.put("isDebug", this.isDebug);
         configData.put("updateRate", this.updateRate);
-        configData.put("succession", this.succession.exportConfig());
         configData.put("maxEruptions", this.maxEruptions);
 
         configData.put("autoStart", this.autoStart.exportConfig());

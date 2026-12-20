@@ -151,7 +151,7 @@ class CommandTreeTest {
                 "/typhon inspect watch",
                 "/typhon settings", "/typhon settings global", "/typhon settings world", "/typhon settings volcano",
                 "/typhon settings volcano <volcano>", "/typhon gaia", "/typhon gaia enable", "/typhon gaia disable", "/typhon gaia spawn",
-                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon web list",
+                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon web", "/typhon web list",
                 "/typhon web revoke", "/typhon palette", "/typhon palette vanilla", "/typhon debug",
                 "/typhon debug engines", "/typhon debug budget", "/typhon debug section", "/typhon debug dump", "/typhon debug cell", "/typhon debug displays",
                 "/typhon debug map",
@@ -172,7 +172,7 @@ class CommandTreeTest {
                 "/volcano <volcano> campaign cancel", "/volcano <volcano> forecast", "/volcano <volcano> hold", "/volcano <volcano> hold dikes", "/volcano <volcano> hold conduit",
                 "/volcano <volcano> hold pressure", "/volcano <volcano> hold state", "/volcano <volcano> hold clear",
                 "/volcano <volcano> intrude", "/volcano <volcano> intrude dike", "/volcano <volcano> intrude sill",
-                "/volcano <volcano> recover", "/volcano <volcano> goto", "/volcano <volcano> cool", "/volcano <volcano> rename",
+                "/volcano <volcano> goto", "/volcano <volcano> cool", "/volcano <volcano> rename",
                 "/volcano <volcano> delete");
         Set<String> actual = new HashSet<>();
         for (Node n : tree.all()) actual.add(n.path());

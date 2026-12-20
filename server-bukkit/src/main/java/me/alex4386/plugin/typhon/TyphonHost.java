@@ -402,7 +402,8 @@ public final class TyphonHost implements Host {
 
         /**
          * The core's alteration table by block id; trees and other plants by the plugin's own routines
-         * (a tree dies or goes as a whole). The caller owns the chunk; a protected block is left alone.
+         * (a tree dies or goes as a whole), and {@link TyphonPlants} for what succession grows back. The
+         * caller owns the chunk; a protected block is left alone.
          */
         @Override
         public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
@@ -469,6 +470,14 @@ public final class TyphonHost implements Host {
                     // buried in a hot deposit: wood chars through
                     if ((Tag.LOGS.isTagged(there) || Tag.PLANKS.isTagged(there)) && TyphonBlocks.canModifyBlock(block.getLocation())
                             && TyphonBlocks.setBlockTypeFromCore(block, PLACED[BlockKind.CHARRED_WOOD.ordinal()][0], false)) TyphonWorlds.changed(block);
+                    continue;
+                }
+                if (op == Alteration.MOSS || op == Alteration.SOIL || op == Alteration.HERB || op == Alteration.SHRUB || op == Alteration.TREE) {
+                    // plants growing back on killed ground (products P25d)
+                    if (TyphonPlants.grow(world, block, op)) {
+                        TyphonWorlds.changed(block);
+                        TyphonWorlds.changed(block.getRelative(0, 1, 0));
+                    }
                     continue;
                 }
                 if (there.isAir() || block.isLiquid()) continue;

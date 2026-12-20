@@ -135,8 +135,6 @@ public final class TyphonCommands {
                 gaia,
                 Node.literal("sprint").help("run the history of every dynamics volcano of a world ahead (coarse)").perm("typhon.sprint")
                         .args(Arg.number("years", 0.001, 1e9), Arg.world("world").opt()).run(this::sprintWorld),
-                Node.literal("recover").help("the recovery tool").perm("typhon.recover").needs(Verb.RECOVER_TOOL)
-                        .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
                 Node.literal("web").help("connect the web app: run the command its page shows").perm("typhon.web").needs(Verb.WEB)
                         .args(Arg.word("offer").opt()).run(hostVerb(Verb.WEB, "offer")).then(
                                 Node.literal("list").help("your web sessions; every one from the console").needs(Verb.WEB).run(hostVerb(Verb.WEB, "list")),
@@ -726,8 +724,6 @@ public final class TyphonCommands {
                 forecast,
                 hold,
                 intrude,
-                Node.literal("recover").help("recovery status, or one run at a position").perm("typhon.volcano.recover").needs(Verb.RECOVER)
-                        .args(Arg.choice("here", "here").opt(), Arg.position()).run(hostVerb(Verb.RECOVER, "status")),
                 Node.literal("goto").help("teleport to the main vent or the summit").perm("typhon.volcano.goto").needs(Verb.TELEPORT)
                         .args(Arg.choice("summit", "summit").opt(), Arg.player("player").opt()).run(hostVerb(Verb.TELEPORT, "goto")),
                 Node.literal("cool").help("freeze all lava of the volcano").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "volcano")),

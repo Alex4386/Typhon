@@ -76,12 +76,6 @@ public final class ConfigNodes {
             "Whether lava a player pours near a vent joins the volcano's lava field");
     public static final ConfigNode LAVA_ALLOW_PICK_UP = toggle("lava.allowPickUp", Kind.VOLCANO, Owner.HOST, null, "off",
             "Whether players may take the volcano's lava with a bucket");
-    public static final ConfigNode RECOVERY_ENABLED = toggle("recovery.enabled", Kind.VOLCANO, Owner.HOST, null, "on",
-            "Whether plants return to the volcano's cooled ground (primary succession)");
-    public static final ConfigNode RECOVERY_SOIL_CHANCE = number("recovery.soilChance", Kind.VOLCANO, Owner.HOST, 0, 1, "fraction", null,
-            "0.5", "Chance per recovery pass that bare rock weathers to soil (a legacy roll, until the succession stage)");
-    public static final ConfigNode RECOVERY_TREE_CHANCE = number("recovery.treeChance", Kind.VOLCANO, Owner.HOST, 0, 1, "fraction", null,
-            "0.1", "Chance per recovery pass that a tree grows on soil (a legacy roll, until the succession stage)");
 
     // ---- a vent's own magma and its manual flux ------------------------------------------------------
 
@@ -123,8 +117,6 @@ public final class ConfigNodes {
             "Direction of a fissure vent; auto: the direction you look in (not from the web)", Kind.VENT, Owner.HOST, null, null, "0"));
     public static final ConfigNode SLIDE_ANGLE = add(new ConfigNode("slide.angle", Type.AUTO, -360, 360, "°",
             "Direction of a landslide; auto: the steepest descending flank around the vent", Kind.VENT, Owner.HOST, null, null, "auto"));
-    public static final ConfigNode RECOVERY_ENABLED_VENT = toggle("recovery.enabled", Kind.VENT, Owner.HOST, "recovery.enabled", "inherit",
-            "Whether plants return to this vent's cooled ground; follows the volcano unless set");
 
     private static List<String> withNone(List<String> styles) {
         List<String> list = new ArrayList<>(styles);

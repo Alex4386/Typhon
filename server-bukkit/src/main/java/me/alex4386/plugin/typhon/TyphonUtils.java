@@ -12,7 +12,6 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.Waterlogged;
-import org.bukkit.block.Biome;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.EntityEquipment;
@@ -20,8 +19,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 import org.json.simple.JSONObject;
-
-import static org.bukkit.block.Biome.*;
 
 public class TyphonUtils {
     public static boolean isMaterialPlant(Material material) {
@@ -331,31 +328,6 @@ public class TyphonUtils {
         double z = (double) locationJSON.get("z");
 
         return new org.bukkit.Location(org.bukkit.Bukkit.getWorld(world), x, y, z);
-    }
-
-    public static org.bukkit.TreeType getAdequateTreeTypeForBiome(org.bukkit.block.Biome biome) {
-        if (biome.equals(Biome.FOREST) || biome.equals(FLOWER_FOREST) || biome.equals(PLAINS) ) {
-            return TreeType.TREE;
-        } else if (biome.equals(Biome.BIRCH_FOREST) || biome.equals(Biome.STONY_PEAKS)) {
-            return TreeType.BIRCH;
-        } else if (biome.equals(DARK_FOREST)) {
-            return TreeType.DARK_OAK;
-        } else if (biome.equals(JUNGLE)) {
-            return TreeType.JUNGLE;
-        } else if (biome.equals(SWAMP)) {
-            return TreeType.SWAMP;
-        } else if (biome.equals(SAVANNA) || biome.equals(SAVANNA_PLATEAU)) {
-            return TreeType.ACACIA;
-        } else if (biome.equals(TAIGA) || biome.equals(SNOWY_TAIGA)) {
-            return TreeType.REDWOOD;
-        } else if (biome.equals(PALE_GARDEN)) {
-            return TreeType.PALE_OAK;
-        } else if (biome.equals(DAPPLED_FOREST)) {
-            double random = Math.random();
-            return random < 1 / 3.0 ? TreeType.RED_POPLAR : random < 2 / 3.0 ? TreeType.ORANGE_POPLAR : TreeType.YELLOW_POPLAR;
-        }
-
-        return null;
     }
 
     public static String toLowerCaseDumbEdition(String pString) {

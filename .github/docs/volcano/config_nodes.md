@@ -57,8 +57,6 @@ These nodes belong to engines only the Paper plugin has. The Fabric mod does not
 |---|---|---|
 | `lava.acceptPoured` | volcano | Whether lava a player pours near a vent joins the volcano's lava field. |
 | `lava.allowPickUp` | volcano | Whether players may take the volcano's lava with a bucket. |
-| `recovery.enabled` | volcano, vent | Whether plants return to cooled ground. A vent follows the volcano until set. |
-| `recovery.soilChance`, `recovery.treeChance` | volcano | Chance per pass that rock weathers to soil, and that a tree grows. Legacy random rolls, kept until the succession stage replaces them. |
 | `explosion.size`, `explosion.damageSize` | vent | Power of the explosions at the vent, and of those that break blocks. |
 | `vent.radius` | vent | Crater radius (blocks). |
 | `slide.angle` | vent | Direction of a landslide (degrees), or `auto`: the steepest falling flank around the vent. |

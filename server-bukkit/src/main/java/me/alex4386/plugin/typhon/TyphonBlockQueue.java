@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * The block writes of a vent's own systems (caldera, bombs, flows of the older engines, succession),
+ * The block writes of a vent's own systems (caldera, bombs, flows of the older engines),
  * queued on the plugin's one {@link TyphonWork#QUEUE}: each block is set within the shared per-tick
  * budget, on the thread that owns its chunk, nearest-asked first within a chunk. "Immediate" writes
  * go before the others of their chunk. A callback runs right after its block is set.

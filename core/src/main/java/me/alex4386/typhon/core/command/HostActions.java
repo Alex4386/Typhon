@@ -5,7 +5,7 @@ import me.alex4386.typhon.core.world.WorldVolcano;
 
 /**
  * What only a host can do for a command: move players, give a tool, run the engines only one host
- * has (the Paper plugin's bombs, flows, caldera, landslide and recovery), answer the web app
+ * has (the Paper plugin's bombs, flows, caldera and landslide), answer the web app
  * for remote access, and keep its own objects in step with a volcano's life. A verb a host does not
  * implement ({@link #supports} false) replies "not simulated on this host" and is left out of
  * completion. Everything else a command does is core code.
@@ -25,10 +25,6 @@ public interface HostActions {
         SLIDE,
         /** {@code erupt quake}: a felt tremor at a vent. */
         QUAKE,
-        /** {@code /typhon recover}: the recovery tool. */
-        RECOVER_TOOL,
-        /** {@code /volcano <v> recover}: recovery status, or one run at a position. */
-        RECOVER,
         /** {@code /typhon web}: answer the web app's offer; list or revoke sessions. */
         WEB,
         /** {@code /typhon palette vanilla}: write the mod's own blocks of a world back as their vanilla stand-ins. */

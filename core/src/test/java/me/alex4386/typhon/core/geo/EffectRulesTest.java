@@ -121,7 +121,7 @@ class EffectRulesTest {
 
     @Test
     void successionGatingIsPlantsTolerateOfSoilAndSulfurDioxide() {
-        // VolcanoSuccession asks exactly this rule with the published fields; no heat value, no scale factor
+        // the succession engine (SuccessionWorld) asks exactly this rule with the published fields; no heat value, no scale factor
         assertTrue(EffectRules.plantsTolerate(Double.NaN, GasHazard.NONE), "no field: plants grow");
         assertFalse(EffectRules.plantsTolerate(EffectRules.PLANT_C + 1, GasHazard.NONE));
     }

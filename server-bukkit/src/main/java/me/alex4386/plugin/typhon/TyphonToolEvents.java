@@ -1,7 +1,5 @@
 package me.alex4386.plugin.typhon;
 
-import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.VolcanoManager;
 import me.alex4386.typhon.core.inspect.InspectLayer;
 import me.alex4386.typhon.core.inspect.InspectSession;
 import me.alex4386.typhon.core.inspect.Inspector;
@@ -26,9 +24,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Typhon's tools: items tagged in their persistent data ({@code typhon:tool}), not recognised by
@@ -38,17 +34,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>The inspect tool, while inspect is on: right click = next layer, sneak + right click = previous
  *     layer, left click on a block = pin or unpin it, scrolling the hotbar while sneaking = probe one
  *     block deeper or shallower. A left click with it never breaks a block.
- * <li>The recovery tool runs primary succession on the block it is used on; a player holds it only while
- *     it is turned on ({@code /typhon recover on}), and leaving the server turns it off.
  * </ul>
  *
  * The handlers run on the player's thread and take the world's lock for the core's session.
  */
 public class TyphonToolEvents implements Listener {
-    /** The tag value of the recovery tool. */
-    public static final String RECOVERY = "recovery";
-
-    private static final Set<UUID> recovery = ConcurrentHashMap.newKeySet();
     boolean registered = false;
 
     private static NamespacedKey key() {
@@ -137,22 +127,7 @@ public class TyphonToolEvents implements Listener {
     }
 
     @EventHandler
-    public void onRecovery(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
-        if (!recovery.contains(player.getUniqueId())) return;
-        if (!RECOVERY.equals(toolOf(player.getInventory().getItemInMainHand()))) return;
-        Block target = player.getTargetBlockExact(100, FluidCollisionMode.NEVER);
-        if (target == null) return;
-        Volcano volcano = VolcanoManager.getNearestVolcano(target.getLocation());
-        if (volcano == null) return;
-        volcano.succession.runSuccession(target, true);
-        player.sendMessage("Recovery ran on the block you used the tool on.");
-        event.setCancelled(true);
-    }
-
-    @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        recovery.remove(event.getPlayer().getUniqueId());
         TyphonInspect.stop(event.getPlayer());
         PaperRemote.left(event.getPlayer());
     }
@@ -169,17 +144,5 @@ public class TyphonToolEvents implements Listener {
             HandlerList.unregisterAll(this);
             registered = false;
         }
-    }
-
-    public static boolean recoveryEnabled(Player player) {
-        return recovery.contains(player.getUniqueId());
-    }
-
-    public static void registerRecovery(Player player) {
-        recovery.add(player.getUniqueId());
-    }
-
-    public static void unregisterRecovery(Player player) {
-        recovery.remove(player.getUniqueId());
     }
 }

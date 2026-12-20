@@ -75,10 +75,6 @@ public class VolcanoVent {
     public VolcanoVentCaldera caldera = new VolcanoVentCaldera(this);
     public VolcanoLandslide landslide = new VolcanoLandslide(this);
 
-    public boolean enableSuccession = true;
-    public double successionProbability = 0.05;
-    public double successionTreeProbability = 0.05;
-
     long lastVentShuffle = 0;
 
     public VolcanoVent(Volcano volcano) {
@@ -846,9 +842,6 @@ public class VolcanoVent {
         this.longestNormalLavaFlowLength = (double) configData.get("longestNormalLavaFlowLength");
         this.longestAshNormalFlowLength = (double) TyphonUtils.need(configData, "longestAshNormalFlowLength");
         this.calderaRadius = (double) TyphonUtils.need(configData, "calderaRadius");
-        this.enableSuccession = (boolean) TyphonUtils.need(configData, "enableSuccession");
-        this.successionProbability = (double) TyphonUtils.need(configData, "successionProbability");
-        this.successionTreeProbability = (double) TyphonUtils.need(configData, "successionTreeProbability");
 
         this.postProcessImport();
     }
@@ -876,12 +869,6 @@ public class VolcanoVent {
         configData.put("fissureAngle", this.fissureAngle);
         configData.put("fissureLength", this.fissureLength);
         configData.put("maxFissureLength", this.maxFissureLength);
-
-        configData.put("enableSuccession", this.enableSuccession);
-        configData.put("successionProbability", this.successionProbability);
-        configData.put("successionTreeProbability", this.successionTreeProbability);
-
-
 
         JSONObject explosionConfig = this.explosion.exportConfig();
         configData.put("explosion", explosionConfig);

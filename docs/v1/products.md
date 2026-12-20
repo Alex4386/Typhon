@@ -8007,6 +8007,43 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
   where the stage moved, a refused write tried again, SO2 and hot ground hold, a 6×7-chunk flow
   within a units budget and a 20 µs budget, inspect), `AlterationTableTest`.
 
+#### As built, P25d
+
+- Both hosts grow the succession ops with vanilla blocks only. Nothing grows on a block a player
+  placed, a protected block, or one with a block entity. Trees and shrubs grow only on soil (the
+  dirt tag).
+- Fabric (`FabricPlants`):
+  - Moss, soil and grass follow the core's id rules. The mod's own rock and tephra weather to coarse
+    dirt by kind.
+  - Herbs replace the moss carpet the mosses laid with short grass.
+  - A tree is a top-level vegetation feature of the column's biome that grows a tree. Its selector
+    keeps the biome's mix of species.
+  - A shrub is a tree feature with a trunk of at most 1 block (the jungle bush), or a single bush
+    block the biome scatters (bush, sweet berry bush, dead bush, firefly bush). The trunk limit is a
+    choice (flag).
+  - A biome with no such feature grows none.
+  - The species and shape come from the position, so a column always grows the same plant.
+  - Trees and shrubs only grow where every chunk within 16 blocks is loaded, so a crown never loads
+    a chunk (presentation, flag).
+- Paper (`TyphonPlants`):
+  - Moss, soil and grass follow the same id rules. A mossy stair or slab keeps its block state.
+  - A tree is `World.generateTree` with a tree type mapped from the biome. A shrub is a jungle bush
+    in jungles, else a bush block of the biome (sweet berry in taiga, dead bush in dry biomes, bush
+    elsewhere). The mapping is presentation (flag).
+  - The chunks within one chunk of the foot must be loaded and, on Folia, owned by the region thread.
+- The write's receipt counts as done when the block was open to the writer. A host that grows
+  nothing there (no soil, no tree in the biome, a chunk around not loaded) still books the stage.
+  The block stays as it was (flag).
+- Deleted: Paper `VolcanoSuccession` and its fields and config in `Volcano` and `VolcanoVent`, the
+  `recovery.*` nodes, the recovery tool, `/typhon recover`, `/volcano <v> recover`, the `RECOVER`
+  and `RECOVER_TOOL` verbs, `VolcanoLogClass.SUCCESSION`, and `TyphonUtils.getAdequateTreeTypeForBiome`.
+  `commands.md` and `config_nodes.md` lose their rows.
+- Tests: `SuccessionGameTest` (moss carpet and mossy stairs, soil in both modes, grass, nothing on a
+  player's block, nothing on bare rock; a column of lava rock booked a century ago greens once its
+  chunk is gone over), `CommandTreeTest`. The tree line is covered by `SuccessionTest` only: the
+  game test world has no scale for elevation. The Paper side was not tried on a live server in this
+  step.
+
 #### Owner decisions, P25 (owner: pending review)
 
 Taken from the P25 plan's recommended answers; they bind the later substeps.
