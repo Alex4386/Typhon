@@ -32,6 +32,19 @@ public class LavaConfig {
      * 2003, USGS PP1676 ch. 6). Never more than the cell.
      */
     public double tubeWidthM = 4;
+    /**
+     * Conductivity of the molten lava (W/m/K): 0.9 for basalt at 1450 K, the fit of Keszthelyi 1994 (thesis
+     * appendix A.1.1) to the data of Touloukian et al. 1989.
+     */
+    public double meltConductivityWPerMK = 0.9;
+    /**
+     * Nusselt number of the heat that melt flowing under a crust that stands gives the crust's underside, on the
+     * hydraulic diameter of a wide duct, twice the melt's depth. Flagged: the laminar, fully developed value for a
+     * wide duct with one wall at a uniform temperature and the other insulated (Shah & London 1978, not read:
+     * verify), until Kerr 2001 is read. Lava in a tube runs laminar (Reynolds number tens) and its thermal entry
+     * length is far longer than a tube, so this is the low side. 0 = the stream gives the crust no heat.
+     */
+    public double streamNusselt = 4.86;
     /** Conductivity (W/m/K) and volumetric heat capacity (J/m³/K) of the ground under the flow. */
     public double groundConductivityWPerMK = 2, groundHeatCapacityJPerM3K = 2.4e6;
     /** Water temperature (°C). The air and ground temperature is the world's ({@code LavaWorld.ambientC}). */

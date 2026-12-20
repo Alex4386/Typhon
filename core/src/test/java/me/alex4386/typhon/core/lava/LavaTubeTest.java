@@ -18,6 +18,7 @@ import me.alex4386.typhon.core.store.WorldStore;
 import me.alex4386.typhon.core.testing.TerrainWorld;
 import me.alex4386.typhon.core.testing.TestWorld;
 import me.alex4386.typhon.core.world.WorldReads;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,7 +28,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** Tube roofs in the lava field (products P18a): when a crust stands over headspace, and when it falls in. */
+/**
+ * Tube roofs in the lava field (products P18a, P18b): when a crust stands over headspace, when it falls in, and the heat
+ * the stream under it gives it.
+ */
 class LavaTubeTest {
     /** One block = 10 m: the scale the tube width of 4 m is a sub-grid width at. */
     static final GeoScale TEN = new GeoScale(10, 40, 63, 1);
@@ -269,6 +273,199 @@ class LavaTubeTest {
             assertEquals(0, lava.cellsDropped + lava.orphansDropped, "the blocks still show every cell");
             assertEquals(roofs, roofs(field).size());
             assertEquals(hash, tubeHash(field), "every cell as it was, roofs and headspace included");
+        }
+    }
+
+    // ---- the stream's heat (P18b) ----
+
+    /** Heat of a cell's lava over 0 °C (J) as the field books it: the melt at its enthalpy, the crust at the solidus's. */
+    static double heatJ(LavaField field, LavaField.Cell c) {
+        LavaConfig config = field.config;
+        double liquidus = LavaRheology.liquidusC(c.silica), solidus = LavaRheology.solidusC(c.silica);
+        double enthalpy = config.specificHeatJPerKgK * c.t
+                + config.latentHeatJPerKg * Math.clamp((c.t - solidus) / (liquidus - solidus), 0, 1);
+        return config.densityKgPerM3 * field.scale.columnAreaM2()
+                * ((c.h - c.crust) * enthalpy + c.crust * config.specificHeatJPerKgK * solidus);
+    }
+
+    /** One cooling sub-step of a cell; asserts that its heat, the ground's and what its top gave off add up as before. */
+    static void coolKeepingHeat(LavaField field, LavaField.Cell c, double step) {
+        double before = heatJ(field, c), ground = field.groundLossJ(), top = field.surfaceLossJ();
+        field.cool(c, step);
+        double after = heatJ(field, c) + field.groundLossJ() - ground + field.surfaceLossJ() - top;
+        assertEquals(before, after, 1e-9 * before, "heat kept at x " + c.x + " z " + c.z);
+    }
+
+    /** Puts {@code to} in the state of {@code from}: the same lava, crust, roof, ground and flow. */
+    static void copy(LavaField.Cell from, LavaField.Cell to) {
+        to.h = from.h;
+        to.t = from.t;
+        to.crust = from.crust;
+        to.roof = from.roof;
+        to.silica = from.silica;
+        to.crystals = from.crystals;
+        to.age = from.age;
+        to.groundC = from.groundC;
+        to.groundSlabM = from.groundSlabM;
+        to.airC = from.airC;
+        to.shear = from.shear;
+        to.drive = from.drive;
+    }
+
+    @Test
+    void meltMovingUnderACrustGivesItHeatWhichTheMeltPays() {
+        LavaConfig config = unbounded();
+        TerrainWorld world = troughWorld();
+        LavaField field = trough(world, config);
+        List<LavaField.Cell> cells = roof(field, 0.3);
+        cells.sort(Comparator.comparingInt((LavaField.Cell c) -> c.x).thenComparingInt(c -> c.z));
+        double step = 0.25, solidus = LavaRheology.solidusC(cells.get(0).silica);
+
+        // a roof over headspace and moving melt: it grows by its top's loss less the stream's heat, slower than over still melt
+        LavaField.Cell moving = cells.get(0), still = cells.get(1);
+        moving.shear = 0.1;
+        copy(moving, still);
+        still.shear = 0;
+        assertTrue(TubeRoof.streamsUnder(moving, LavaFieldTest.SCALE.metresPerBlock(), config.crustTensileStrengthPa));
+        assertFalse(TubeRoof.streamsUnder(still, LavaFieldTest.SCALE.metresPerBlock(), config.crustTensileStrengthPa));
+        double crust = moving.crust, top = moving.roof + moving.crust, space = moving.roof - (moving.h - moving.crust);
+        coolKeepingHeat(field, moving, step);
+        coolKeepingHeat(field, still, step);
+        assertTrue(moving.crust > crust && moving.crust < still.crust, moving.crust + " m against " + still.crust + " m over still melt");
+        assertTrue(moving.t < still.t, "the stream's heat comes out of the melt");
+        assertEquals(top, moving.roof + moving.crust, 1e-12, "the roof's top stays");
+        assertEquals(space, moving.roof - (moving.h - moving.crust), 1e-12, "the melt freezes onto the roof: the headspace stays");
+
+        // q = Nu k ΔT / (2 depth), ΔT the core over the solidus
+        double melt = moving.h - moving.crust;
+        assertEquals(config.streamNusselt * config.meltConductivityWPerMK * (moving.t - solidus) / (2 * melt),
+                TubeRoof.streamWPerM2(moving.t, solidus, melt, config.streamNusselt, config.meltConductivityWPerMK), 1e-9);
+        assertEquals(0, TubeRoof.streamWPerM2(solidus, solidus, melt, config.streamNusselt, config.meltConductivityWPerMK));
+
+        // a thick roof over shallow melt: the stream gives more than the top loses, and the roof melts back from below
+        LavaField.Cell thick = cells.get(2);
+        thick.crust = thick.h - 0.2;
+        thick.roof = 0.7;
+        thick.shear = 0.1;
+        crust = thick.crust;
+        top = thick.roof + thick.crust;
+        space = thick.roof - (thick.h - thick.crust);
+        coolKeepingHeat(field, thick, step);
+        assertTrue(thick.crust < crust, "it melts back: " + crust + " m to " + thick.crust + " m");
+        assertEquals(top, thick.roof + thick.crust, 1e-12, "from below: its top stays");
+        assertEquals(space, thick.roof - (thick.h - thick.crust), 1e-12, "and the melt rises with its underside");
+
+        // a full tube: the crust rides on the melt but holds against the drag, and the stream gives it heat as well
+        LavaField.Cell full = cells.get(3), pond = cells.get(4);
+        full.roof = 0;
+        full.shear = 0.1;
+        full.drive = 100;
+        copy(full, pond);
+        pond.shear = 0;
+        assertTrue(TubeRoof.streamsUnder(full, LavaFieldTest.SCALE.metresPerBlock(), config.crustTensileStrengthPa));
+        coolKeepingHeat(field, full, step);
+        coolKeepingHeat(field, pond, step);
+        assertTrue(full.crust < pond.crust, full.crust + " m against " + pond.crust + " m");
+
+        // a stream that gives more than the whole crust takes melts it all, and what is left warms the melt
+        LavaField.Cell thin = cells.get(5);
+        thin.crust = 0.001;
+        thin.roof = thin.h - thin.crust + 0.5;
+        thin.shear = 0.1;
+        config.streamNusselt = 1e7;
+        coolKeepingHeat(field, thin, step);
+        config.streamNusselt = new LavaConfig().streamNusselt;
+        assertEquals(0, thin.crust);
+        assertEquals(0, thin.roof, "no roof left: the column is open");
+        assertTrue(thin.t > solidus);
+    }
+
+    /** Ten metres a cell; the channel's floor falls 5 % a cell up to {@link #KNEE}, then two blocks a cell to {@link #SINK}. */
+    static final int KNEE = 25, SINK = 35, DAY = 24 * HOUR;
+    static final double SLOPE = 0.05;
+
+    /** The floor of the benchmark channel at x, in blocks: a whole block and the share of one the ledger keeps as veneer. */
+    static double channelFloor(int x) {
+        return x <= KNEE ? 200 - x * SLOPE : 200 - KNEE * SLOPE - 2.0 * (x - KNEE);
+    }
+
+    /**
+     * Keszthelyi's Wahaula tube in one channel: 3 m³/s of basalt at its liquidus down a walled channel one cell (10 m)
+     * wide on a smooth 5 % slope, which the ledger's veneer makes of the blocks' steps. An ocean entry takes the lava
+     * off at {@link #SINK} every host step. After a day the channel is roofed by hand to {@link #KNEE} with a crust
+     * {@code roofM} thick on its melt, a metre of headspace under it: on a channel this fast the model's crust is
+     * stirred back at the shear rate and never stands by itself, and Keszthelyi's budget is of a mature tube. The
+     * crust laid on is volume the books do not know, so they are not checked here. Ten days of physical time in
+     * internal steps of a second.
+     */
+    static LavaField wahaula(TerrainWorld world, double roofM) {
+        LavaField field = LavaFieldTest.field(world, unbounded(), TEN);
+        double block = TEN.metresPerBlock();
+        for (int x = 1; x <= SINK; x++) {
+            double floor = channelFloor(x);
+            int base = (int) Math.floor(floor);
+            field.lava.deposits.lavaFroze(x, 0, base, 0, (floor - base) * block, 0, block, field.lava.ambientC(x, 0), 0, -1e9, 0,
+                    HOT.silicaWt(), BlockKind.BASALT, false);
+        }
+        field.source(0, 0, 3, HOT);
+        int tick = 10;
+        for (int t = 0; t < 10 * DAY; t += tick) {
+            if (t == DAY) {
+                for (int x = 1; x < KNEE; x++) {
+                    LavaField.Cell c = field.lava.columns.get(Keys.column(x, 0));
+                    double melt = c.h - c.crust;
+                    c.crust = roofM;
+                    c.h = melt + roofM;
+                    c.roof = melt + 1;
+                    field.wake(c);
+                }
+            }
+            field.lava.advance(world, tick);
+            field.step(world, tick);
+            field.drain(SINK, 0);
+        }
+        return field;
+    }
+
+    /** The roof over the core and melt of a cell at which the stream's heat pays its top's loss: a steady roof (m). */
+    static double steadyRoofM(LavaField field, LavaField.Cell c) {
+        LavaConfig config = field.config;
+        double solidus = LavaRheology.solidusC(c.silica);
+        double stream = TubeRoof.streamWPerM2(c.t, solidus, c.h - c.crust, config.streamNusselt, config.meltConductivityWPerMK);
+        double lo = 1e-3, hi = 100;
+        for (int i = 0; i < 100; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (field.surfaceLoss(c.t, mid, false, c.airC) > stream) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    @Test
+    @Tag("long")
+    void aTubeCoolsAsKeszthelyisWahaulaTubeAndItsRoofSettlesInsteadOfGrowingAsTheSquareRootOfTime() {
+        TerrainWorld thinWorld = new TerrainWorld((x, z) -> z == 0 && x >= 0 && x <= SINK ? (int) Math.floor(channelFloor(x)) : 300);
+        TerrainWorld thickWorld = new TerrainWorld((x, z) -> z == 0 && x >= 0 && x <= SINK ? (int) Math.floor(channelFloor(x)) : 300);
+        LavaField thin = wahaula(thinWorld, 0.25), thick = wahaula(thickWorld, 2.5);
+        // cooling along the tube from x 3 to x 20 (170 m), at least 2 cells from the open vent and from the end of the roof
+        double[] perKm = new double[2];
+        LavaField[] runs = {thin, thick};
+        for (int i = 0; i < 2; i++) {
+            LavaField.Cell from = runs[i].lava.columns.get(Keys.column(3, 0)), to = runs[i].lava.columns.get(Keys.column(20, 0));
+            perKm[i] = (from.t - to.t) / (17 * TEN.metresPerBlock() / 1000);
+            // Keszthelyi 1994 Table 5-2: 0.44-1.2 °C/km in the Wahaula tube, 3 m³/s on slopes of 2-10 %
+            assertTrue(perKm[i] >= 0.44 && perKm[i] <= 1.2, perKm[i] + " °C/km");
+        }
+        assertEquals(perKm[0], perKm[1], 0.02 * perKm[0], "the core pays the stream's heat whatever the roof");
+        for (int x = 3; x <= 20; x++) {
+            LavaField.Cell a = thin.lava.columns.get(Keys.column(x, 0)), b = thick.lava.columns.get(Keys.column(x, 0));
+            String at = "at x " + x + ": roofs " + a.crust + " and " + b.crust + " m";
+            assertTrue(a.roof > 0 && b.roof > 0, "both still tubes with headspace " + at);
+            assertTrue(a.crust > 0.25 && b.crust < 2.5, "the thin roof grew and the thick one melted back " + at);
+            double steady = steadyRoofM(thin, a);
+            // Keszthelyi 1994 Table 5-1: Wahaula roofs 1-3 m
+            assertTrue(steady >= 1 && steady <= 3, "steady roof " + steady + " m " + at);
+            assertTrue(a.crust < steady && b.crust > steady, "both on their way to the steady roof of " + steady + " m " + at);
         }
     }
 }

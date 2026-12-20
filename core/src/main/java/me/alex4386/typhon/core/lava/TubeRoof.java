@@ -18,6 +18,11 @@ import me.alex4386.typhon.core.physics.Magma;
  * al. 2017 (lunar finite elements, as summarised by Williams 2021) found cold elastic roofs far
  * stronger than that; young roofs over active tubes fail because they are hot and jointed. So the
  * check with a hot, jointed crust strength is the conservative side, not a published relation.
+ *
+ * <p>Melt moving under a crust that stands gives the crust's underside heat ({@link #streamWPerM2}), which the
+ * melt pays. The roof grows by what its top loses less that heat and melts back where the stream gives more, so
+ * a steady tube keeps a roof of fixed thickness and its lava cools along it (Keszthelyi 1994, thesis ch. 5: the
+ * Wahaula tube's lava lost 0.44-1.2 °C/km under roofs 1-3 m thick).
  */
 final class TubeRoof {
     private TubeRoof() {}
@@ -61,6 +66,27 @@ final class TubeRoof {
     static double spanM(Cell cell, double blockM, double tubeWidthM) {
         int across = Math.min(run(cell, 0) + run(cell, 1), run(cell, 2) + run(cell, 3)) + 1;
         return across == 1 ? Math.min(tubeWidthM, blockM) : across * blockM;
+    }
+
+    /**
+     * Whether melt moves under a crust that stands: a roof over headspace, or a crust that holds against the drag
+     * of a full tube. Its underside then takes heat from the stream ({@link #streamWPerM2}); a crust that does not
+     * stand is stirred back instead.
+     */
+    static boolean streamsUnder(Cell cell, double blockM, double strengthPa) {
+        return cell.shear > 0 && cell.crust > 0 && (cell.roof > 0 || holdsAgainstDrag(cell.crust, cell.drive, blockM, strengthPa));
+    }
+
+    /**
+     * Heat the moving melt gives the crust's underside (W/m²) by forced convection: q = Nu k ΔT / D, ΔT the core over
+     * the solidus (the crust's underside), D the hydraulic diameter of a wide duct, twice the melt's depth. Under a
+     * roof with headspace the heat crosses the gap by radiation, whose conductance (4 ε σ T³, hundreds of W/m²/K)
+     * is far above this one's (about 1 W/m²/K): the melt's side sets the rate. Keszthelyi 1994 (thesis ch. 5) takes
+     * the tube's inside as at lava temperature for that reason. 0 for a core at or below the solidus.
+     */
+    static double streamWPerM2(double coreC, double solidusC, double meltM, double nusselt, double conductivity) {
+        if (!(meltM > 0) || !(coreC > solidusC)) return 0;
+        return nusselt * conductivity * (coreC - solidusC) / (2 * meltM);
     }
 
     /** Cells with a roof over headspace beyond {@code cell} in the direction k, up to {@link #MAX_SPAN_CELLS}. */

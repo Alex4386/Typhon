@@ -56,7 +56,9 @@ import java.util.PriorityQueue;
  *       as √t, Hon et al. 1994) and is throttled by conduction through that crust. Moving melt stirs a
  *       crust back in at its shear rate u/h, which cools the core, unless the crust is strong enough to
  *       stand against the flow's drag; then melt runs insulated beneath a roof and arrives hot (tube-like
- *       transport, not scripted).
+ *       transport, not scripted). Melt that moves under such a crust gives its underside heat by forced
+ *       convection ({@link TubeRoof#streamWPerM2}): the crust grows by what its top loses less that, or
+ *       melts back, so a tube settles to the roof whose loss its lava pays (Keszthelyi 1994, thesis ch. 5).
  *   <li><b>Tubes</b>: when the melt under such a crust drops, the crust stays where it was if it also
  *       spans its tube as a beam ({@link TubeRoof}): a roof over headspace. Under it the flow is driven by
  *       the melt's own surface; a tube that fills again is full, and its crust rides on the melt, so the
@@ -89,8 +91,10 @@ import java.util.PriorityQueue;
  * <p>Simplifications: cells are updated in place, in order, so volume can cross more than one cell in
  * an internal step along that order; the terrain under a cell is read once, when lava first reaches
  * it; a crust never leaves its cell, and a tube roof closes onto the floor when its cell freezes (no
- * hollow tubes yet); under a roof the melt that freezes is booked to the roof's underside, and the
- * moving melt gives the roof no heat (P18b); the whole core of a column has one temperature, so the
+ * hollow tubes yet); under a roof the melt that freezes is booked to the roof's underside; the stream's
+ * heat to a crust has the laminar Nusselt number of a fully developed duct whatever the speed, and
+ * none where the melt did not move in its last update (flagged until Kerr 2001); there is no viscous
+ * heating; the whole core of a column has one temperature, so the
  * ground chills it as a whole instead of freezing a basal layer; heat mixes by temperature, not
  * enthalpy, when lava moves; a sleeping cell does not notice a neighbour of another field freezing
  * until that rock is written.
@@ -322,6 +326,8 @@ public final class LavaField {
     private final ArrayDeque<Cell> walk = new ArrayDeque<>();
     /** Heat this field's lava has given to the ground since the field was made (J): what the world's heat field receives. */
     private double groundLossJ;
+    /** Heat this field's lava has lost from the tops of its columns since the field was made or read (J); not saved. */
+    private double surfaceLossJ;
     /** Sum of the thickness of every molten cell (m). */
     private double standingM;
     private long placedBlocks, waitingBlocks, steps, calls;
@@ -812,7 +818,8 @@ public final class LavaField {
         }
     }
 
-    private void cool(Cell cell, double step) {
+    /** One cooling sub-step of a cell over {@code step} seconds. Package-private for the tests of its heat books. */
+    void cool(Cell cell, double step) {
         coolCalls++;
         double since = cell.age, before = cell.t;
         cell.age += step;
@@ -825,22 +832,40 @@ public final class LavaField {
         if (cell.airC != cell.airC) cell.airC = lava.ambientC(cell.x, cell.z);
         double airC = cell.airC;
 
-        // What the surface loses freezes melt onto the crust; the core under it keeps its heat.
+        // What the surface loses freezes melt onto the crust. Where the melt moves under a crust that stands (a
+        // tube, full or with headspace), it also gives the crust's underside heat by forced convection, which the
+        // core pays: the crust grows by the difference, or melts back where the stream gives more. So a tube
+        // settles to the roof whose loss its lava pays (Keszthelyi 1994, thesis ch. 5). Elsewhere the core keeps
+        // its heat under the crust (the Stefan problem of a still pond).
         double loss = surfaceLoss(cell.t, cell.crust, wet, airC);
         double enthalpy = enthalpy(cell.t, liquidus, solidus);
-        double perLoss = step / (density * (enthalpy - heatCapacity * solidus));
+        double stream = 0; // W/m², over this step: at most what the core holds over the solidus
+        if (TubeRoof.streamsUnder(cell, block, config.crustTensileStrengthPa)) {
+            double held = density * melt * (enthalpy - heatCapacity * solidus); // J/m²
+            double rate = TubeRoof.streamWPerM2(cell.t, solidus, melt, config.streamNusselt, config.meltConductivityWPerMK);
+            if (held > 0 && rate > 0) {
+                stream = held * -Math.expm1(-rate * step / held) / step;
+                enthalpy -= stream * step / (density * melt);
+            }
+        }
+        // melt frozen onto the crust per W/m² over this step, or melted off it (m)
+        double latent = density * (enthalpy - heatCapacity * solidus);
+        double perLoss = step / latent;
         // A long step of a sleeping cell: the loss falls as the crust thickens, and the rate it began with
         // would overshoot. The mean of the loss now and under the crust that rate would give (Heun) is
         // within a thousandth of the exact growth where the crust conducts all of it (c² rising evenly).
-        if (step > dt) loss = 0.5 * (loss + surfaceLoss(cell.t, cell.crust + Math.min(melt, loss * perLoss), wet, airC));
+        if (step > dt) loss = 0.5 * (loss + surfaceLoss(cell.t, cell.crust + grown(cell.crust, melt, loss, stream, perLoss), wet, airC));
         if (wet) steamJ += loss * step * block * block;
-        double grown = Math.min(melt, loss * perLoss);
+        surfaceLossJ += loss * step * area;
+        double grown = grown(cell.crust, melt, loss, stream, perLoss);
+        // what the stream gives beyond melting the whole crust back warms the melt (J/m²)
+        double spare = stream > 0 && stream > loss ? Math.max(0, (stream - loss) * step - cell.crust * latent) : 0;
         cell.crust += grown;
         cell.growth = grown / step;
         melt -= grown;
-        // Under a roof the melt that froze is booked to the roof's underside, so the headspace stays as it was.
-        // shortcut until P18b: the heat the moving melt gives the roof's underside is not reckoned yet.
-        if (cell.roof > 0) cell.roof = melt > 0 && cell.roof - grown > melt ? cell.roof - grown : 0;
+        if (spare > 0) enthalpy += spare / (density * melt);
+        // Under a roof the crust's underside moves with what freezes onto it or melts off it: the headspace stays.
+        if (cell.roof > 0) cell.roof = melt > 0 && cell.crust > 0 && cell.roof - grown > melt ? cell.roof - grown : 0;
         if (melt <= 0) return;
 
         // A crust too weak to stand against the drag of the melt is carried along and stirred back in.
@@ -868,6 +893,17 @@ public final class LavaField {
         }
         cell.t = Math.max(wet ? config.waterC : airC, temperature(enthalpy, liquidus, solidus));
         cell.cooling = (before - cell.t) / step;
+    }
+
+    /**
+     * Melt frozen onto a crust over one cooling step (m), or melted off it where negative: the surface's loss less the
+     * stream's heat (W/m²), {@code perLoss} metres per W/m². Never more than the melt, nor more off than the crust. A
+     * stream that took the core's heat down to the solidus leaves no heat to freeze or melt by: the larger flux wins.
+     */
+    private static double grown(double crust, double melt, double loss, double stream, double perLoss) {
+        if (!(stream > 0)) return Math.min(melt, loss * perLoss);
+        if (!(perLoss > 0 && perLoss < Double.POSITIVE_INFINITY)) return loss > stream ? melt : -crust;
+        return Math.clamp((loss - stream) * perLoss, -crust, melt);
     }
 
     /** Whether the cell's crust spans its tube as a roof over headspace, with no load on it ({@link TubeRoof#stands}). */
@@ -905,7 +941,7 @@ public final class LavaField {
     }
 
     /** Heat leaving the top of a column (W/m²): what conduction through the crust delivers to its surface. */
-    private double surfaceLoss(double coreC, double crust, boolean wet, double airC) {
+    double surfaceLoss(double coreC, double crust, boolean wet, double airC) {
         double conductance = config.crustConductivityWPerMK / crust; // infinite without a crust
         // A crust stirred down to almost nothing (lava pouring over a cliff) conducts infinitely too, and
         // infinity times the zero temperature step across it is not a number: it counts as no crust.
@@ -1454,6 +1490,11 @@ public final class LavaField {
     /** Heat this field's lava has lost to the ground under it since the field was made (J). */
     public double groundLossJ() {
         return groundLossJ;
+    }
+
+    /** Heat this field's lava has lost from the tops of its columns since the field was made or read (J): what the surfaces gave off. */
+    double surfaceLossJ() {
+        return surfaceLossJ;
     }
 
     public Stats stats() {
