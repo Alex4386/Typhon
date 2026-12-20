@@ -1,0 +1,72 @@
+package me.alex4386.typhon.core.lava;
+
+import me.alex4386.typhon.core.lava.LavaField.Cell;
+import me.alex4386.typhon.core.physics.Magma;
+
+/**
+ * The roof of a lava tube: when a crust over moving lava stands on its own and when it falls in.
+ * Pure functions; {@link LavaField} calls them from small hooks.
+ *
+ * <p>A crust that rides on the melt is carried by it. When the melt under it drops, the crust either
+ * drops with it (it floats) or stays where it was, a roof over headspace (Kauahikaua et al. 2003,
+ * USGS PP1676 ch. 6: tubes on slopes over a few degrees have headspace, tubes on flat ground stay
+ * full). It stays where it stood against the flow's drag ({@link #holdsAgainstDrag}) and passes the
+ * beam check ({@link #stands}). A roof over headspace that later fails the beam check falls in: a
+ * skylight.
+ *
+ * <p>The beam check is a closure, flagged: a clamped beam of the crust's tensile strength. Blair et
+ * al. 2017 (lunar finite elements, as summarised by Williams 2021) found cold elastic roofs far
+ * stronger than that; young roofs over active tubes fail because they are hot and jointed. So the
+ * check with a hot, jointed crust strength is the conservative side, not a published relation.
+ */
+final class TubeRoof {
+    private TubeRoof() {}
+
+    /**
+     * Cells with headspace counted on each side of a cell for a roof's span (numerical: it bounds the
+     * scan). A span of 17 cells is 170 m at 10 m a cell: it would need a roof hundreds of metres thick,
+     * so a longer run fails as surely.
+     */
+    static final int MAX_SPAN_CELLS = 8;
+
+    /**
+     * Bending stress at the clamped ends of a roof beam (Pa): σ = (ρ g c + q) L² / (2 c²), a crust c
+     * thick of density ρ, spanning L, carrying a load q (Pa) on top. Infinite for a roof of no thickness.
+     */
+    static double beamStressPa(double crustM, double spanM, double loadPa, double densityKgPerM3) {
+        if (!(crustM > 0)) return Double.POSITIVE_INFINITY;
+        return (densityKgPerM3 * Magma.GRAVITY * crustM + loadPa) * spanM * spanM / (2 * crustM * crustM);
+    }
+
+    /** Whether a roof c thick spanning L under the load q stays up: its bending stress is within the tensile strength. */
+    static boolean stands(double crustM, double spanM, double loadPa, double densityKgPerM3, double strengthPa) {
+        return strengthPa > 0 && beamStressPa(crustM, spanM, loadPa, densityKgPerM3) <= strengthPa;
+    }
+
+    /**
+     * Whether a crust stands against the drag of the melt under it: crust × T ≥ driving stress × cell length.
+     * A weaker one is carried along and stirred back in ({@code LavaField.cool}).
+     */
+    static boolean holdsAgainstDrag(double crustM, double drivePa, double blockM, double strengthPa) {
+        return crustM > 0 && crustM * strengthPa >= drivePa * blockM;
+    }
+
+    /**
+     * The span of the roof over a cell (m). A roof spans the narrower way: along each cardinal axis the
+     * run of neighbouring cells whose roof stands over headspace is counted (up to {@link
+     * #MAX_SPAN_CELLS} on each side), and the shorter run is the span, in cell lengths. A cell with no
+     * such neighbour across either axis holds a tube narrower than itself: {@code tubeWidthM} (flagged;
+     * low-slope Hawaiian tubes are 3-5 m wide, Kauahikaua et al. 2003), never more than the cell.
+     */
+    static double spanM(Cell cell, double blockM, double tubeWidthM) {
+        int across = Math.min(run(cell, 0) + run(cell, 1), run(cell, 2) + run(cell, 3)) + 1;
+        return across == 1 ? Math.min(tubeWidthM, blockM) : across * blockM;
+    }
+
+    /** Cells with a roof over headspace beyond {@code cell} in the direction k, up to {@link #MAX_SPAN_CELLS}. */
+    private static int run(Cell cell, int k) {
+        int n = 0;
+        for (Cell c = cell.neighbours[k]; c != null && c.roof > 0 && n < MAX_SPAN_CELLS; c = c.neighbours[k]) n++;
+        return n;
+    }
+}

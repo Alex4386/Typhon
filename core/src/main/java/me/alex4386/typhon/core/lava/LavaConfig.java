@@ -26,6 +26,12 @@ public class LavaConfig {
      * by the flow; a thicker one stands as a roof. 0 = no crust ever stands over moving lava.
      */
     public double crustTensileStrengthPa = 1e6;
+    /**
+     * Width of a tube inside one cell (m), the span of its roof where no neighbour across it has a roof over
+     * headspace too. Flagged: low-slope Hawaiian tubes are commonly 3-5 m wide, rarely 10 m (Kauahikaua et al.
+     * 2003, USGS PP1676 ch. 6). Never more than the cell.
+     */
+    public double tubeWidthM = 4;
     /** Conductivity (W/m/K) and volumetric heat capacity (J/m³/K) of the ground under the flow. */
     public double groundConductivityWPerMK = 2, groundHeatCapacityJPerM3K = 2.4e6;
     /** Water temperature (°C). The air and ground temperature is the world's ({@code LavaWorld.ambientC}). */

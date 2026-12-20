@@ -57,6 +57,11 @@ import java.util.PriorityQueue;
  *       crust back in at its shear rate u/h, which cools the core, unless the crust is strong enough to
  *       stand against the flow's drag; then melt runs insulated beneath a roof and arrives hot (tube-like
  *       transport, not scripted).
+ *   <li><b>Tubes</b>: when the melt under such a crust drops, the crust stays where it was if it also
+ *       spans its tube as a beam ({@link TubeRoof}): a roof over headspace. Under it the flow is driven by
+ *       the melt's own surface; a tube that fills again is full, and its crust rides on the melt, so the
+ *       crust's weight counts in the head (inflation). A roof that no longer spans its tube falls in: a
+ *       skylight.
  *   <li><b>Stopping</b>: a cell is rock once its core is at the solidus or its crust has reached the
  *       floor. Nothing else stops lava: no timers, no dice.
  *   <li><b>Deposit</b>: by real volume. Frozen lava raises the column by the whole blocks it makes
@@ -83,10 +88,12 @@ import java.util.PriorityQueue;
  *
  * <p>Simplifications: cells are updated in place, in order, so volume can cross more than one cell in
  * an internal step along that order; the terrain under a cell is read once, when lava first reaches
- * it; a crust never leaves its cell, and a drained roof freezes in place (no hollow tubes); the whole
- * core of a column has one temperature, so the ground chills it as a whole instead of freezing a basal
- * layer; heat mixes by temperature, not enthalpy, when lava moves; a sleeping cell does not notice a
- * neighbour of another field freezing until that rock is written.
+ * it; a crust never leaves its cell, and a tube roof closes onto the floor when its cell freezes (no
+ * hollow tubes yet); under a roof the melt that freezes is booked to the roof's underside, and the
+ * moving melt gives the roof no heat (P18b); the whole core of a column has one temperature, so the
+ * ground chills it as a whole instead of freezing a basal layer; heat mixes by temperature, not
+ * enthalpy, when lava moves; a sleeping cell does not notice a neighbour of another field freezing
+ * until that rock is written.
  *
  * <p>Lengths are {@link GeoScale#metresPerBlock} in every direction, so the flow sees the slopes the
  * blocks show. {@link GeoScale#volumeScale} only says how much erupted volume a block of lava stands
@@ -129,6 +136,12 @@ public final class LavaField {
          * has been heating this ground (once frozen: had been, when it froze).
          */
         double h, t, crust, silica, age;
+        /**
+         * Height of the crust's underside over the ground the lava stands on (m), where the crust stands
+         * as a tube roof over headspace ({@link TubeRoof}); 0 where it rides on the melt (a full tube,
+         * or no tube). While it is above 0 the melt is below it: {@code h - crust < roof}.
+         */
+        double roof;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
         /**
@@ -186,6 +199,25 @@ public final class LavaField {
         /** Lava and the frozen lava under it, above the floor block (m). */
         double above() {
             return veneer + h;
+        }
+
+        /** The top of the lava over the frozen lava under it (m): over a roof with headspace, the roof's top; otherwise {@link #h}. */
+        double topM() {
+            return roof > 0 ? roof + crust : h;
+        }
+
+        /** The top of the lava over the floor block (m): {@link #topM} on the frozen lava under it. */
+        double extent() {
+            return veneer + topM();
+        }
+
+        /**
+         * The surface that drives the flow, over the floor block (m): under a roof with headspace the
+         * melt's own surface (the walls carry the roof); otherwise the lava's top, crust included, so a
+         * riding crust's weight counts (inflation).
+         */
+        double surface() {
+            return roof > 0 ? veneer + h - crust : veneer + h;
         }
     }
 
@@ -564,6 +596,7 @@ public final class LavaField {
             freeze(cell);
             return;
         }
+        if (skylight(cell)) moved = true; // its surface rose by the roof that fell in: it may flow again
         boolean fed = cell.fed;
         cell.fed = false;
         if (!cell.region.dirty) lava.touch(cell.region);
@@ -579,6 +612,11 @@ public final class LavaField {
             return;
         }
         if (!cell.region.dirty) lava.touch(cell.region);
+        if (skylight(cell)) {
+            show(cell);
+            wake(cell); // its surface rose by the roof that fell in: it may flow again
+            return;
+        }
         show(cell);
         cell.due = steps + restSteps(cell);
         siftDown(cell.index);
@@ -608,6 +646,7 @@ public final class LavaField {
      * ({@link Column#residualM}), written with the blocks.
      */
     private void freeze(Cell cell) {
+        cell.roof = 0; // shortcut until P18c: the void of a drained tube closes, the roof's rock lies on the floor
         double total = cell.above();
         long whole = (long) Math.floor(total / block + 1e-9); // ten flows of a tenth of a block are one block
         cell.rock = (int) Math.clamp(whole, 0, Math.max(0, (long) ceiling - cell.base));
@@ -658,7 +697,7 @@ public final class LavaField {
     }
 
     private boolean underWater(Cell cell) {
-        return cell.water > 0 && cell.above() < cell.water * block;
+        return cell.water > 0 && cell.extent() < cell.water * block;
     }
 
     /** Moves melt to lower neighbours. Returns whether any moved. */
@@ -668,7 +707,7 @@ public final class LavaField {
         double gravity = Magma.GRAVITY * (underWater(cell) ? 1 - WATER_DENSITY / density : 1);
         double viscosity = LavaRheology.viscosityPaS(cell.t, cell.silica, cell.crystals);
         double yield = LavaRheology.yieldStrengthPa(cell.t, cell.silica, cell.crystals);
-        double head = cell.base * block + cell.above();
+        double head = cell.base * block + cell.surface();
         double sum = 0;
         int walls = 0; // cardinal neighbours lava cannot pass: a diagonal move does not squeeze between two of them
         for (int k = 0; k < 8; k++) {
@@ -678,7 +717,7 @@ public final class LavaField {
             double toGround, toHead;
             if (to != null) {
                 toGround = to.base * block + to.veneer;
-                toHead = toGround + to.h;
+                toHead = toGround + (to.roof > 0 ? to.h - to.crust : to.h); // under a roof with headspace, its melt's surface
             } else {
                 int found = look(cell.x + DX[k], cell.z + DZ[k], hint(cell));
                 if (found != OPEN) {
@@ -719,11 +758,19 @@ public final class LavaField {
         if (moved <= 0) return false;
         cell.h -= moved;
         cell.shear = moved * block / dt / (melt * melt); // mean speed over depth
+        // A riding crust that stands against the drag and spans the tube stays where it was: a roof over headspace.
+        if (cell.roof == 0 && cell.crust > 0
+                && TubeRoof.holdsAgainstDrag(cell.crust, cell.drive, block, config.crustTensileStrengthPa)
+                && roofStands(cell)) {
+            cell.roof = melt; // its underside stays where the melt's surface was
+            wakeRoofs(cell);
+            head -= cell.crust; // the roof's weight is off the melt
+        }
         // its surface dropped: a sleeping neighbour that now stands higher may start to flow into it
         head -= moved;
         for (int k = 0; k < 8; k++) {
             Cell other = cell.neighbours[k];
-            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
+            if (other != null && other.asleep && other.base * block + other.surface() > head) wake(other);
         }
         return true;
     }
@@ -741,6 +788,7 @@ public final class LavaField {
         cell.crystals = (float) ((cell.crystals * cell.h + crystals * thickness) / total);
         cell.porosity = (float) ((cell.porosity * cell.h + porosity * thickness) / total);
         cell.h += thickness;
+        if (cell.roof > 0 && cell.h - cell.crust >= cell.roof) cell.roof = 0; // the tube is full: the crust rides on the melt again
         cell.fed = true;
         if (cell.asleep) wake(cell);
     }
@@ -790,11 +838,14 @@ public final class LavaField {
         cell.crust += grown;
         cell.growth = grown / step;
         melt -= grown;
+        // Under a roof the melt that froze is booked to the roof's underside, so the headspace stays as it was.
+        // shortcut until P18b: the heat the moving melt gives the roof's underside is not reckoned yet.
+        if (cell.roof > 0) cell.roof = melt > 0 && cell.roof - grown > melt ? cell.roof - grown : 0;
         if (melt <= 0) return;
 
         // A crust too weak to stand against the drag of the melt is carried along and stirred back in.
         double strength = config.crustTensileStrengthPa;
-        if (cell.shear > 0 && cell.crust > 0 && cell.crust * strength < cell.drive * block) {
+        if (cell.roof == 0 && cell.shear > 0 && cell.crust > 0 && !TubeRoof.holdsAgainstDrag(cell.crust, cell.drive, block, strength)) {
             double stirred = cell.crust * -Math.expm1(-cell.shear * step);
             enthalpy = (enthalpy * melt + heatCapacity * solidus * stirred) / (melt + stirred);
             melt += stirred;
@@ -817,6 +868,40 @@ public final class LavaField {
         }
         cell.t = Math.max(wet ? config.waterC : airC, temperature(enthalpy, liquidus, solidus));
         cell.cooling = (before - cell.t) / step;
+    }
+
+    /** Whether the cell's crust spans its tube as a roof over headspace, with no load on it ({@link TubeRoof#stands}). */
+    private boolean roofStands(Cell cell) {
+        return TubeRoof.stands(cell.crust, TubeRoof.spanM(cell, block, config.tubeWidthM), 0, config.densityKgPerM3,
+                config.crustTensileStrengthPa);
+    }
+
+    /**
+     * A roof over headspace that no longer stands falls into the melt under it: a skylight. The crust joins the
+     * melt at the solidus, with that enthalpy (as a stirred crust does); the volume stays. Returns whether it fell.
+     */
+    private boolean skylight(Cell cell) {
+        if (cell.roof <= 0 || roofStands(cell)) return false;
+        double melt = cell.h - cell.crust;
+        double liquidus = LavaRheology.liquidusC(cell.silica), solidus = LavaRheology.solidusC(cell.silica);
+        double enthalpy = (enthalpy(cell.t, liquidus, solidus) * melt + config.specificHeatJPerKgK * solidus * cell.crust)
+                / (melt + cell.crust);
+        cell.t = temperature(enthalpy, liquidus, solidus);
+        cell.crust = 0;
+        cell.roof = 0;
+        return true;
+    }
+
+    /**
+     * A roof formed: the roofs in line with it along both axes now span farther, so the sleeping ones among them are
+     * woken to check theirs at their next update.
+     */
+    private void wakeRoofs(Cell cell) {
+        for (int k = 0; k < 4; k++) {
+            int n = 0;
+            for (Cell c = cell.neighbours[k]; c != null && c.roof > 0 && n < TubeRoof.MAX_SPAN_CELLS; c = c.neighbours[k], n++)
+                if (c.asleep) wake(c);
+        }
     }
 
     /** Heat leaving the top of a column (W/m²): what conduction through the crust delivers to its surface. */
@@ -1047,7 +1132,7 @@ public final class LavaField {
     }
 
     private int shownBlocks(Cell cell) {
-        double blocks = displayedM(cell.h) / block;
+        double blocks = displayedM(cell.topM()) / block;
         if (blocks < config.displayThresholdBlocks || cell.base >= ceiling) return 0;
         return (int) Math.clamp(Math.round(blocks), 1, Math.min(Integer.MAX_VALUE, (long) ceiling - cell.base));
     }
@@ -1324,7 +1409,7 @@ public final class LavaField {
         Cell top = lava.columns.get(Keys.column(x, z));
         for (Cell c = top; c != null; c = c.below) {
             if (y <= c.base) continue;
-            boolean covers = c.rock >= 0 ? y <= c.base + c.rock : c.above() > (y - c.base - 0.5) * (c.field != null ? c.field.block : block);
+            boolean covers = c.rock >= 0 ? y <= c.base + c.rock : c.extent() > (y - c.base - 0.5) * (c.field != null ? c.field.block : block);
             if (covers) return BODY;
         }
         // open over the lava of that column
@@ -1460,10 +1545,10 @@ public final class LavaField {
         drainedM3 += m3;
         edits++;
         if (cell.asleep) wake(cell);
-        double head = cell.base * block + cell.above();
+        double head = cell.base * block + cell.surface();
         for (int k = 0; k < 8; k++) {
             Cell other = cell.neighbours[k];
-            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
+            if (other != null && other.asleep && other.base * block + other.surface() > head) wake(other);
         }
         if (!cell.region.dirty) lava.touch(cell.region);
         show(cell);
@@ -1481,16 +1566,17 @@ public final class LavaField {
         if (cell == null || !(m3 > 0) || !(cell.h > 0)) return 0;
         double take = Math.min(cell.h, m3 / area);
         cell.crust = Math.max(0, cell.crust - take);
+        if (cell.crust <= 0) cell.roof = 0;
         cell.h -= take;
         standingM -= take;
         double taken = take * area;
         removedM3 += taken;
         edits++;
         if (cell.asleep) wake(cell);
-        double head = cell.base * block + cell.above();
+        double head = cell.base * block + cell.surface();
         for (int k = 0; k < 8; k++) {
             Cell other = cell.neighbours[k];
-            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
+            if (other != null && other.asleep && other.base * block + other.surface() > head) wake(other);
         }
         if (!cell.region.dirty) lava.touch(cell.region);
         show(cell);
@@ -1529,6 +1615,15 @@ public final class LavaField {
         return pile = new Pile(start.h, radius, volume);
     }
 
+    /**
+     * Height of a standing tube roof's underside over the ground the lava stands on (m): 0 where the crust rides on
+     * the melt or no lava stands. Over headspace, the melt's surface is {@link #meltM} up. Reading changes nothing.
+     */
+    public double roofM(int x, int z) {
+        Cell cell = lava.columns.get(Keys.column(x, z));
+        return cell == null || cell.field != this || cell.rock >= 0 ? 0 : cell.roof;
+    }
+
     /** Crust over the lava in a column (m). */
     public double crustM(int x, int z) {
         Cell cell = molten(x, z);
@@ -1561,7 +1656,7 @@ public final class LavaField {
         ArrayList<VentVisual.LavaCell> result = new ArrayList<>(sorted.size());
         for (Cell cell : sorted) {
             result.add(new VentVisual.LavaCell(cell.x - origin.x(), cell.base + 1 - origin.y(), cell.z - origin.z(),
-                    (float) (displayedM(cell.h) / block), (float) cell.t, (float) (cell.crust / config.opaqueCrustM)));
+                    (float) (displayedM(cell.topM()) / block), (float) cell.t, (float) (cell.crust / config.opaqueCrustM)));
         }
         return result;
     }
@@ -1649,7 +1744,8 @@ public final class LavaField {
         for (int i = 0; i < liveCells; i++) {
             Cell c = molten(i);
             hash = mix(hash, c.x, c.z, c.asleep ? 1 : 0, c.due);
-            hash = mix(hash, c.h, c.t, c.crust, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ, c.crystals, c.porosity);
+            hash = mix(hash, c.h, c.t, c.crust, c.roof, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ, c.crystals,
+                    c.porosity);
         }
         return hash;
     }

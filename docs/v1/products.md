@@ -8254,6 +8254,68 @@ P17a as built (2026-12-20): `plumbing/DomePlug`, plug formation, stick-slip and 
 - Hosts: none.
 - Deletes: drained roofs freezing solid.
 - Decisions: D9, D23.
+- Plan notes, 2026-12-20:
+  - Inflation at ΔP > ρgc already happens: the crust counts in a cell's thickness and head, so
+    lava flowing in lifts it. What P18 adds is the difference between a full tube (inflates) and
+    one with headspace (does not). Kauahikaua et al. 2003: pressure passes only through the full
+    parts of a tube; tubes on slopes over a few degrees have headspace, on flat ground they stay
+    full.
+  - Without heat from the moving melt to the roof, a roof grows as √t and chokes a tube within
+    weeks of physical time. P18b adds that heat.
+  - The beam check is a closure, not a published relation: Blair et al. 2017 is lunar finite
+    elements, and cold terrestrial roofs do not fail in such models (Williams 2021).
+  - Downcutting happens only where a tube has headspace (P18d).
+  - The Keszthelyi benchmark band is 0.44–1.2 °C/km (thesis Table 5-2), not 0.5–1.
+  - Steps: P18a roof and skylights; P18b heat to the walls; P18c hollow tubes and passages;
+    P18d downcutting and inflation; P18e roofs of booked voids under loads; P18f as built.
+
+P18a as built (2026-12-20): a standing roof, headspace and skylights in `LavaField`.
+
+- New `lava/TubeRoof`: the beam stress, the drag check and the roof's span. `LavaField` calls it
+  from small hooks.
+- Each cell keeps `roof`: the height of the crust's underside over its ground, 0 where the crust
+  rides on the melt.
+- When the melt under a riding crust drops, the crust stays where it was if it stands against
+  the drag (the old check, crust × T ≥ drive × cell length) and passes the beam check
+  σ = (ρ g c + q) L² / (2 c²) ≤ T. q is 0 until P18e.
+- Span: the shorter run of roofed cells along x or z, times the cell. A lone cell holds a 4 m
+  tube (`LavaConfig.tubeWidthM`). The scan stops at 8 cells on each side.
+- Under a roof with headspace the melt's own surface drives the flow, so neighbours flow in under
+  it. When the tube fills again, the crust rides on the melt and its weight counts in the head
+  (inflation, as before).
+- A roof over headspace that fails the beam falls in: its crust joins the melt at the solidus,
+  with that enthalpy, and the volume stays. A roof forming wakes the sleeping roofs in line with
+  it, whose span grew.
+- No stirring under a roof: the melt does not touch it.
+- Display: the column is drawn up to the roof's top, as lava or crust.
+- `lava.cells` format 4: each cell stores its roof.
+- Kept for later steps (flagged in 2.12): the melt that freezes under a roof is booked to the
+  roof's underside, the stream gives the roof no heat (P18b), and a roof closes onto the floor
+  when its cell freezes (P18c).
+- Results: on a 10 % walled ramp at 10 m a block, liquidus basalt at 0.5 m³/s grows roofs
+  0.22–0.26 m thick over 1.3–2 m of melt near the vent after about 10 hours. Roofed lava went
+  440 m against 340 m with a crust of no strength.
+- Owner questions, recommended answers taken (owner: pending review):
+  - Question 3: a lone cell's roof spans a 4 m tube, flagged; wider tubes span the run of roofed
+    cells times the cell.
+  - Question 7: P16 ran in this track ahead of P18 (as run).
+- Plan deviation: the plan asked for bit-identical results with sleep on and off and at other
+  host tick periods. The lava field is not bit-identical across those even without roofs (the
+  existing tests compare within 2–5 %). The front advances in pulses over the ramp's 10 m
+  steps, and a roof keeps the melt height at the moment it stood, which varies by up to a
+  quarter between such runs. The test checks a bit-identical replay, and that the same cells
+  hold roofs of the same thickness (within 2 %) in the other runs.
+- Tests: new `LavaTubeTest` (roof over headspace after the supply drops; thin roof falls, thick
+  stands, by the closed form; volume through a collapse; replay, sleep and tick period; a
+  half-drained tube saved and read back). The test lava is basalt at its liquidus: the 1150 °C
+  test basalt holds 28 % crystals (P16, waiting on the owner) and does not drain.
+- Failures: none new. The 18 lava test failures from P16 fail with the same messages.
+  `WorldRuntimeTest.aRescaleFreezesTheLavaAndStartsANewField` fails before and after, with 16
+  cells left instead of 11: that runtime is held by a wall-clock budget, so its count moves with
+  any change in speed. The tick guard was not run here; the integration build runs it.
+- Papers (D39): Kauahikaua et al. 2003 (USGS PP1676 ch. 6), the tube, inflation and shatter-ring
+  sections read again; Williams 2021 section 1.4. Not read, in the plan's list: Peterson et al.
+  1994, Blair et al. 2017.
 
 ### P19: lava underfill, laze, rootless and littoral cones
 
