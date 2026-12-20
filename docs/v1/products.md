@@ -8051,6 +8051,38 @@ P16d as built (2026-12-20): the dome's weight loads the conduit.
     conduit's flow as it was. With the load it is 3.6 % and 0.7 % less (5 m and 2 m of pond).
     WPH take the flow as given; the answer to owner question 4 makes the pond load it.
 
+P16e as built (2026-12-20): no dome product; `LavaField.remove`; the observed dome.
+
+- `Conduit`: an unfragmented exit is all lava, less the collapse share. `VentOutput.domeKgPerS`
+  and `domeM3PerS` are gone, and so is the dome term in `EruptionClassifier`, `CoarseSprint`,
+  `ConduitState.record` and both hosts. The classifier names a dome by its stiff lava, as before.
+- Owner question 2, recommended answer taken (owner: pending review): the dome-collapse shortcut
+  stays until P17. The share is main · η/(η + `conduit.domeViscosity`) · porosity / fragmentation
+  porosity, as before. The setting now says what it does (it weighs the collapse share). The
+  subsurface-design 2.12 row that said "replaced in P16" now says P17.
+- `LavaField.remove(x, z, m³)` takes molten lava off the top of a column, crust first, and
+  returns what it took. The neighbours standing higher wake. It is booked as `removedM3`:
+  erupted = pending + field + solidified + dropped + removed. Saved in the totals (lava field
+  format 3; older saves do not load). Frozen dome rock is ground, for P17's terrain writer.
+- The observed dome is `LavaField.pile(x, z)`: the lava's thickness at the vent, the pile's
+  volume, and how far it reaches. The pile is the vent's column and the columns joined to it
+  that are at least a block thick. It is kept until the field steps or changes.
+  - Vent report: a line "Over the vent: ..." and `pileHeightM`, `pileRadiusM`, `pileVolumeM3`
+    under `lava` in the JSON.
+  - Inspect tool, lava layer: the pile of the vent whose lava is looked at (three new slots at
+    the end of the wire).
+- Tests: `ConduitTest` (a stiff exit is lava less its collapse, named a dome by the classifier
+  and by the solver), `LavaFieldTest` (remove: crust first, books, neighbours flow in; the pile).
+  The book tests (`ConduitColumnTest`, `PelesHairTest`) close without the dome.
+- Not checked: `remove` waking a sleeping neighbour. No settled lava sleeps on this branch
+  (`aSettledFieldSleepsAndCostsAlmostNothing` fails since P16c), so the test checks that the
+  neighbours flow into the hole instead.
+- Failures: none added. Each of these fails on P16d too, unchanged:
+  - the 14 `LavaFieldTest` failures of P16c;
+  - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` and four `LavaStoreTest` cases;
+  - `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` and
+    `aVentInItsCrustingTailDrainsNothingBack`, `PlumbingPdcTest.aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad`.
+
 ### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
 
 - Goal: one plug-failure explosion model for domes and summit explosions.
