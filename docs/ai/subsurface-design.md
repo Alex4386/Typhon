@@ -2646,6 +2646,13 @@ Everything not derived. Material properties and published law coefficients are n
 | rain uniform over a square but for the downfall; the flow loses water only where the ground has capacity left over the rain, also after the rain; ground of unknown capacity takes all its rain and none of the run-on | `Lahars` snapshot (products P26b) | flag | |
 | lahar deposit: the square's fine bed share as ash, the rest DEBRIS, at the bed's mean silica and the air's temperature; erosion split over a cell's columns by their loose bed | `Lahars.bookCell` (products P26b) | flag | |
 | a water cell at sea level is the sea | `Lahars.sea` (products P26b) | flag | |
+| a moving dense current melts 1.0 kg m⁻² s⁻¹ (1 mm/s of water) of the snow and ice under it, as far as its heat above 0 °C goes; read as water | `DenseLayer.CONTACT_MELT_KG_PER_M2S` (products P26c) | flag | Thouret et al. 2007 (read): 0.5–1.6 mm/s at Ruiz, 0.3–0.9 mm/s in the lab analogue |
+| only the dense layer melts; the surge rises at the phase's temperature, so the cooling of what rises is counted twice | `DenseLayer` (products P26c) | flag | the surges covered at least 17 km² of the Ruiz cap |
+| snow and ice to melt from the air's temperature over the cell; latent heat 3.34e5 J/kg, ice 2100 J/kg/K | `Pdc.meltJPerKg` (products P26c) | standard values | |
+| a column counts at most 8 frozen blocks from its floor down; SNOW at 550 kg/m³, ICE at 917 | `Pdc.MAX_FROZEN_BLOCKS`, `FIRN_DENSITY`, `ICE_DENSITY` (products P26c) | work bound, flag | owner decision 11; Ruiz firn 560 kg/m³ (Thouret et al. 2007) |
+| melted blocks: the melt over the column's mean block, rounded to the nearest; none where the ledger has deposits on the column | `Pdc.melted` (products P26c) | flag | |
+| Ruiz test band: meltwater within a factor of 3 below 22–43e6 m³ | `PdcMeltTest` (products P26c) | flag | runs give 8.5e6 m³ over 20 min, 1.2e7 over 90 |
+| a melt is solved over one square of 256 cells around its water's centre; meltwater outside it is lost | `Lahars.meltSquare` (products P26c) | work bound, flag | |
 
 ## 3. Grids, stepping, budgets, threading
 

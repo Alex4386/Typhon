@@ -9957,6 +9957,64 @@ Plan corrections:
 - Not built yet: the forecast's LAHARZ reach line (optional), harm and display (P26f), saving the remembered squares (a reopened
   world forgets them until tephra falls again, flag).
 
+#### As built, P26c
+
+Density currents melting snow and ice: `DenseLayer.Snow` and `DenseLayer.Melt`, booked by `Pdc`, handed to `Lahars`.
+
+Melt in the solver:
+
+- A phase's snapshot reads the frozen water on each column: the SNOW and ICE blocks from its floor down
+  (`Pdc.World.frozen`, at most 8; SNOW at 550 kg/m³, ICE at 917, decision 11).
+- A dense layer that moved over a step melts the snow and ice under it at 1 mm/s of water (flag; Thouret et al. 2007,
+  read: 0.5–1.6 mm/s at Nevado del Ruiz). It melts no more than its heat above 0 °C.
+- The heat a kg takes is the latent heat and the warming to 0 °C from the air's temperature over the cell.
+- The heat comes out of the layer: its cooling is carried with the mass, as the surge-derived trace is. What rises into
+  the surge takes its share. The hydraulics do not change: with snow or without, the deposits are the same bit for bit.
+- Per cell: the water melted, when it melted, and the deposit's cooling.
+
+Books close to 1e-9: the melt's heat is the cooling in the deposits, under water, left, still flowing, or risen into
+the surge.
+
+Booking:
+
+- The deposit on land is booked at the phase's temperature less its cooling, so the melt's heat never reaches
+  `HeatField`. In `PdcMeltTest` the heat field and the melt add up to the heat of the same flow over bare ground.
+- Once every cell of a phase is booked, its meltwater goes to `Lahars` as inflows at the cells and the times it formed
+  (`Lahars.Melt`), and the frozen blocks it melted are queued as `MELT_SNOW` in the ALTER class.
+- A column melts its top blocks, as many as the melt over its mean block, rounded (flag). None melt where the ledger
+  has deposits on the column, so what lies on the snow keeps its floor (flag). At 10 m a block a current rarely melts
+  a whole block.
+
+Meltwater in `Lahars`:
+
+- A melt runs as a spell of its own, in start order with the rain spells, never merged.
+- Its square is 256 cells around the water's centre (flag); meltwater outside it is counted as lost.
+- No rain falls in it; the ground takes in water at its capacity.
+
+Tests, all passing:
+
+- `PdcMeltTest`: a 1.5e7 m³ current over an 18 km² cap on a 20° cone; a current at 20 °C melts no more than its
+  heat; snow changes only the heat; no snow, no melt; heat field + melt = the deposits' heat; the meltwater is handed
+  over once.
+- `LaharsTest`: 2e5 m³ of meltwater at the head of the valley runs 5 km and takes up 5e4 m³ of ash.
+
+What the tests found:
+
+- The Ruiz-sized current melts 8.5e6 m³ over 80 min (1.1e7 m³ if its source runs 45 min, 1.2e7 if 90). Ruiz lost
+  22–43e6 m³. The dense layer touches a cell only while it passes; the surges, which covered at least 17 km² of the
+  cap, melt nothing here. The test asserts a factor of 3 below the lowest estimate (flag). Melt by the surge is the
+  likely next step.
+
+Plan corrections:
+
+- Passive tephra fall melts nothing: falling tephra lands at the air's temperature in `AshDeposits` (an older flag),
+  so it has no heat to give. The conductive rate (0.015–0.03 mm/s) is not used, and the "5 cm hot fall" test is not
+  built. This agrees with Ruiz, where tephra under 10 cm made no lahars.
+- The rate is read as water, not snow: the paper does not say, and its sums fit water.
+- Wet-tephra slides are not built (decision 9: after P22, which has not landed).
+- The melt is booked as heat taken from the layer, not "heat passed − heat field": the layer carries its cooling,
+  so the books close without a second pass.
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).
