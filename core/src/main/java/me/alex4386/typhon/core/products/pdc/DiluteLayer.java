@@ -753,6 +753,14 @@ public final class DiluteLayer {
 
     /** {@link #exchange(int, double, double[], double[], double[], double[], double)} with a lane's scratch; the air taken in goes to {@link Lane#entrained}. */
     void exchange(int c, double dt, double[] h, double[] qx, double[] qz, double[] tr, double rhoD, Lane l) {
+        exchange(c, dt, h, qx, qz, tr, null, rhoD, l);
+    }
+
+    /**
+     * {@link #exchange(int, double, double[], double[], double[], double[], double, Lane)}, with the dense layer's cooling by
+     * melt ({@code cool}, products plan P26c; null: none) traced as {@code tr} is: what rises takes its share.
+     */
+    void exchange(int c, double dt, double[] h, double[] qx, double[] qz, double[] tr, double[] cool, double rhoD, Lane l) {
         double[] rising = l.rising, settling = l.settling;
         double hs0 = hs[c], m0 = m[c];
         // air at the top: E |v| over the step at the step's start state, where the surge moves and is denser than the air
@@ -776,6 +784,7 @@ public final class DiluteLayer {
             qx[c] *= keep;
             qz[c] *= keep;
             tr[c] *= keep;
+            if (cool != null) cool[c] *= keep;
             if (riseKg > 0) {
                 double risenGas = Math.max(0, riseKg / rhoM - riseKg / rhoP);
                 mix(c, riseKg, 0, riseKg * cpP * denseK, risenGas, denseK);

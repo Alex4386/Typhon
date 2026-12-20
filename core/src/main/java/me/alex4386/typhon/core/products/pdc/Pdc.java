@@ -123,6 +123,11 @@ import java.util.TreeMap;
  * ({@link Walls#share}) is booked into the deposit of its column as {@link BlockKind#DEBRIS} (flag), on the floor the
  * column was booked on: glass as glass, masonry rubble with the current's silica (flag: it takes the deposit's palette).
  *
+ * <p>Snow and ice (products plan P26c): the snapshot reads the frozen blocks of each column ({@link World#frozen}); the
+ * dense layer melts them as it moves and cools by it ({@link DenseLayer.Snow}). The land deposit is booked as cool as the
+ * melt left it, so the melt's heat never reaches the heat field. Once a phase is booked its meltwater goes to the lahars
+ * ({@link #lahars}) and the blocks it melted are queued as {@link Alteration#MELT_SNOW} ({@link #melted}).
+ *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
 public final class Pdc implements PdcListener {
@@ -184,6 +189,34 @@ public final class Pdc implements PdcListener {
         default boolean apparentHitArea() {
             return true;
         }
+
+        /**
+         * The snow and ice at the top of a column (products plan P26c): the SNOW and ICE blocks from its floor down, each
+         * counted, as {@code ice << 8 | snow}; at most {@link #MAX_FROZEN_BLOCKS} in all. 0 where the floor is neither or
+         * the column is not read.
+         */
+        default int frozen(int x, int z) {
+            return 0;
+        }
+    }
+
+    /** Most frozen blocks a column counts from its floor down (a work bound, flag). */
+    public static final int MAX_FROZEN_BLOCKS = 8;
+    /** Density of an ICE block (kg/m³): glacier ice (owner decision 11 of P26). */
+    public static final double ICE_DENSITY = 917;
+    /** Density of a SNOW block (kg/m³): firn, about the 560 kg/m³ Thouret et al. 2007 (read) measured at Nevado del Ruiz (owner decision 11 of P26, flag). */
+    public static final double FIRN_DENSITY = 550;
+    /** Latent heat of melting ice (J/kg), and the specific heat of ice (J/kg/K): standard values. */
+    public static final double LATENT_FUSION = 3.34e5, ICE_HEAT = 2100;
+
+    /** Frozen water a column holds (kg per m² of ground) by its {@link World#frozen} count, at {@code metresPerBlock}. */
+    public static double frozenKgPerM2(int frozen, double metresPerBlock) {
+        return ((frozen & 0xFF) * FIRN_DENSITY + ((frozen >>> 8) & 0xFF) * ICE_DENSITY) * metresPerBlock;
+    }
+
+    /** Heat a kg of snow or ice at the air's temperature (°C) takes to melt (J/kg): warmed to 0 °C, then melted. */
+    public static double meltJPerKg(double airC) {
+        return LATENT_FUSION + ICE_HEAT * Math.max(0, -airC);
     }
 
     /**
@@ -348,7 +381,13 @@ public final class Pdc implements PdcListener {
      * cell, the air over the vent the co-PDC plume rises through, and the water's temperature (°C).
      */
     record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, float[] airPressurePa,
-                    float[] airTemperatureK, Column.Air air, double waterC) {}
+                    float[] airTemperatureK, Column.Air air, double waterC, float[] frozenKgPerM2) {
+        /** A snapshot over ground with no snow or ice. */
+        Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, float[] airPressurePa,
+                 float[] airTemperatureK, Column.Air air, double waterC) {
+            this(phase, square, view, ground, water, airDensity, airPressurePa, airTemperatureK, air, waterC, null);
+        }
+    }
 
     /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
     static final class Result implements ApplyQueue.Result {
@@ -543,6 +582,22 @@ public final class Pdc implements PdcListener {
     private final Map<Spot, Wreck> wrecking = new HashMap<>();
     /** WRECK applied, waiting for their column's region to be booked into, in the order they were applied. */
     private final ArrayDeque<Wreck> wrecked = new ArrayDeque<>();
+    /**
+     * Melt of snow and ice (products plan P26c): water melted (kg), the heat it took (J), of that the heat the land deposits
+     * lost (J: not given to the heat field), meltwater handed to the lahars (m³), frozen blocks queued to melt.
+     */
+    public double meltKg, meltJ, meltDepositJ, meltHandedM3;
+    public long meltBlocks;
+    /** Where meltwater goes as lahars (products plan P26c); null: it is only counted. */
+    private me.alex4386.typhon.core.products.lahar.Lahars lahars;
+    /** MELT_SNOW waiting for the writer's allowance: x, y, z (products plan P26c). */
+    private final IntArrayFIFOQueue melts = new IntArrayFIFOQueue();
+
+    /** Hands the meltwater of each phase to {@code lahars} once the phase is booked (products plan P26c). */
+    public void lahars(me.alex4386.typhon.core.products.lahar.Lahars lahars) {
+        this.lahars = lahars;
+    }
+
     /** Glass broken (WRECK queued; products plan P13c), doors and masonry broken (WRECK queued), and what of them was booked into the deposits (kg, m³ solid). */
     public long windowsBroken, wallsBroken;
     public double wreckedKg, wreckedM3;
@@ -1062,6 +1117,12 @@ public final class Pdc implements PdcListener {
             room--;
             budget.work(1);
         }
+        while (room > 0 && !melts.isEmpty() && !budget.spent()) {
+            int x = melts.dequeueInt(), y = melts.dequeueInt(), z = melts.dequeueInt();
+            handOver(x, y, z, Alteration.MELT_SNOW.ordinal());
+            room--;
+            budget.work(1);
+        }
         while (room > 0 && !budget.spent()) {
             if (!hasHead) {
                 if (alterHead == alterTail) break;
@@ -1217,7 +1278,63 @@ public final class Pdc implements PdcListener {
             events.event(in.vent.uid(), new PlumbingEvent.PdcStarted(in.vent.vent(), in.ventX, in.ventY, in.ventZ, in.massKg, ev.runoutM(),
                     ev.dropM(), ev.areaM2(), ev.surgeAreaM2(), lofted));
         }
+        DenseLayer.Melt melt = r.flow.melt();
+        if (melt != null) {
+            meltKg += melt.meltKg();
+            meltJ += melt.meltJ();
+        }
         if (r.order.length > 0) booking.add(new Booking(r));
+        else melted(r);
+    }
+
+    /**
+     * A phase's melt, once every cell of it is booked (products plan P26c): its meltwater goes to the lahars as inflows at the
+     * cells and times it formed, and the frozen blocks it melted are queued for MELT_SNOW. A column melts its top blocks, as
+     * many as the melt per area over the mean of its blocks, rounded to the nearest (flag), and none where the ledger has
+     * deposits on it (flag: what lies on the snow keeps its floor).
+     */
+    private void melted(Result r) {
+        DenseLayer.Melt melt = r.flow.melt();
+        if (melt == null || !(melt.meltKg() > 0)) return;
+        Input in = r.input;
+        int b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
+        double mpb = in.scale.metresPerBlock(), cellM = b * mpb;
+        float[] water = melt.waterKgPerM2();
+        int count = 0;
+        for (float w : water) if (w > 0) count++;
+        int[] xs = new int[count], zs = new int[count];
+        double[] m3 = new double[count], from = new double[count], to = new double[count];
+        for (int c = 0, i = 0; c < water.length; c++) {
+            if (!(water[c] > 0)) continue;
+            int x0 = r.square.originX + (c % nx) * b, z0 = r.square.originZ + (c / nx) * b;
+            xs[i] = x0;
+            zs[i] = z0;
+            m3[i] = water[c] * cellM * cellM / WATER_DENSITY;
+            from[i] = in.startS + melt.startS()[c];
+            to[i] = in.startS + melt.endS()[c];
+            meltHandedM3 += m3[i];
+            i++;
+            if (writer == null) continue;
+            for (int k = 0; k < b * b; k++) {
+                int x = x0 + k % b, z = z0 + k / b;
+                int f = world.frozen(x, z), blocks = (f & 0xFF) + ((f >>> 8) & 0xFF);
+                if (blocks == 0) continue;
+                int floor = world.floorY(x, z);
+                if (floor == HostWorld.UNKNOWN) continue;
+                DepositGround.Column g = ledger.storedIfLoaded(x, floor, z);
+                if (g != null && g.layers() > 0) continue;
+                double perBlock = frozenKgPerM2(f, mpb) / blocks;
+                int gone = (int) Math.min(blocks, Math.round(water[c] / perBlock));
+                for (int y = floor; y > floor - gone; y--) {
+                    melts.enqueue(x);
+                    melts.enqueue(y);
+                    melts.enqueue(z);
+                    pendingOps++;
+                    meltBlocks++;
+                }
+            }
+        }
+        if (lahars != null) lahars.melt(new me.alex4386.typhon.core.products.lahar.Lahars.Melt(in.scale, xs, zs, m3, from, to));
     }
 
     /** Books the cells whose time has come, in time order, within the budget; a column whose ledger region is still being read waits. */
@@ -1241,6 +1358,7 @@ public final class Pdc implements PdcListener {
             head.passage = null;
             cellsBooked++;
             if (head.next < head.r.order.length) booking.add(head);
+            else melted(head.r);
         }
     }
 
@@ -1256,7 +1374,12 @@ public final class Pdc implements PdcListener {
         double waterSurge = Math.clamp(r.flow.underWaterSurgeM()[cell], 0, Math.max(0, waterAll));
         double land = landAll - landSurge, water = waterAll - waterSurge;
         double mpb = in.scale.metresPerBlock(), area = mpb * mpb, rho = in.bulkDensity();
-        double tempC = in.w(W_TEMP), silica = in.w(W_SILICA), lapilli = Math.clamp(in.w(W_LAPILLI), 0, 1);
+        double phaseC = in.w(W_TEMP), silica = in.w(W_SILICA), lapilli = Math.clamp(in.w(W_LAPILLI), 0, 1);
+        // the deposit on land is as cool as the melt left it, the part settled from the surge with it (products plan P26c);
+        // a water cell has none
+        DenseLayer.Melt melt = r.flow.melt();
+        double cooling = melt != null ? melt.coolingK()[cell] : 0;
+        double tempC = phaseC - cooling;
         BlockKind lapKind = in.w(W_DENSITY) < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
         double display = world.displayM();
         if (k.column == 0) k.passage = current(r, cell);
@@ -1265,7 +1388,7 @@ public final class Pdc implements PdcListener {
         Alteration heatOp = ops ? TreeFall.heat(k.passage) : null;
         // the surge's sediment is at the temperature it settled at there, after the air the surge took in
         float settledC = r.flow.surgeDepositC()[cell];
-        double surgeTempC = settledC == settledC ? settledC : surgeC(in);
+        double surgeTempC = (settledC == settledC ? settledC : surgeC(in)) - cooling;
         boolean chars = ops && tempC >= TreeFall.CHARRING_C, surgeChars = ops && surgeTempC >= TreeFall.CHARRING_C;
         while (k.column < b * b) {
             if (budget.spent()) return false;
@@ -1299,6 +1422,7 @@ public final class Pdc implements PdcListener {
                     world.heat(x, z, joules);
                     heatJ += joules;
                 }
+                meltDepositJ += kg * in.w(W_HEAT) * cooling;
             }
             if (water > 0) {
                 // lapilli that float at the gas they keep, hot (products P15c), go to the rafts; the rest settles to the floor
@@ -1326,6 +1450,7 @@ public final class Pdc implements PdcListener {
                     world.heat(x, z, joules);
                     heatJ += joules;
                 }
+                meltDepositJ += kg * in.w(W_HEAT) * cooling;
             }
             if (waterSurge > 0) {
                 ledger.book(x, z, floor, waterSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, surgeTempC, atS, true, display);
@@ -1466,6 +1591,7 @@ public final class Pdc implements PdcListener {
         TerrainView view = world.terrain();
         int n = s.nx * s.nz, b = DenseLayer.BLOCKS_PER_CELL;
         float[] ground = new float[n], airDensity = new float[n], airPressure = new float[n], airTemperature = new float[n];
+        float[] frozen = new float[n];
         boolean[] water = new boolean[n];
         // the column's own air where it was solved (no table to build here), else the world's
         Column.Air air = in.air != null ? in.air : world.air(in.ventX, in.ventY, in.ventZ, in.scale);
@@ -1476,6 +1602,7 @@ public final class Pdc implements PdcListener {
         double[] sample = new double[5];
         return new ResumableJob<>() {
             int next;
+            boolean anyFrozen;
 
             @Override
             public boolean step(StepBudget budget) {
@@ -1486,7 +1613,7 @@ public final class Pdc implements PdcListener {
                         budget.work(1);
                         return false; // the read is started; the snapshot goes on when it is in
                     }
-                    double sum = 0;
+                    double sum = 0, ice = 0;
                     int wet = 0;
                     for (int dz = 0; dz < b; dz++) {
                         for (int dx = 0; dx < b; dx++) {
@@ -1500,9 +1627,12 @@ public final class Pdc implements PdcListener {
                             if (g != null && g.topY == floor && g.blockM > 0) m += (g.owed + Math.max(0, g.residualM) / g.blockM) * in.scale.metresPerBlock();
                             sum += m;
                             if (world.wet(x, z)) wet++;
+                            else ice += frozenKgPerM2(world.frozen(x, z), in.scale.metresPerBlock());
                         }
                     }
                     double h = sum / (b * b);
+                    frozen[next] = (float) (ice / (b * b));
+                    if (frozen[next] > 0) anyFrozen = true;
                     water[next] = 2 * wet > b * b;
                     if (water[next]) h = Math.max(h, seaM);
                     ground[next] = (float) h;
@@ -1518,7 +1648,7 @@ public final class Pdc implements PdcListener {
 
             @Override
             public Snapshot result() {
-                return new Snapshot(in, s, view, ground, water, airDensity, airPressure, airTemperature, air, waterC);
+                return new Snapshot(in, s, view, ground, water, airDensity, airPressure, airTemperature, air, waterC, anyFrozen ? frozen : null);
             }
         };
     }
@@ -1652,6 +1782,20 @@ public final class Pdc implements PdcListener {
         return out;
     }
 
+    /**
+     * The snow and ice under a phase (products plan P26c), or null where its square has none: the frozen water per cell, the
+     * heat a kg takes at the air's temperature over the cell ({@link #meltJPerKg}), the clasts' specific heat, and the contact
+     * rate ({@link DenseLayer#CONTACT_MELT_KG_PER_M2S}).
+     */
+    static DenseLayer.Snow snow(Snapshot s) {
+        if (s.frozenKgPerM2 == null) return null;
+        int n = s.frozenKgPerM2.length;
+        float[] perKg = new float[n];
+        for (int c = 0; c < n; c++) perKg[c] = (float) meltJPerKg(s.airTemperatureK[c] - 273.15);
+        double cp = s.phase.w(W_HEAT) > 0 ? s.phase.w(W_HEAT) : DEFAULTS.clastHeatCapacityJPerKgK;
+        return new DenseLayer.Snow(s.frozenKgPerM2, perKg, cp, DenseLayer.CONTACT_MELT_KG_PER_M2S);
+    }
+
     /** A phase's flow: pure, reads only the snapshot. A solver that fails books its phase as failed rather than hold every later one back. */
     static Result compute(Snapshot s) {
         Input in = s.phase;
@@ -1663,7 +1807,7 @@ public final class Pdc implements PdcListener {
                     in.denseKg() / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.denseFallM()), in.bulkDensity(),
                     in.w(W_TEMP), in.w(W_DENSITY),
                     in.w(W_SILICA), DenseLayer.retardingStress(in.w(W_T0) > 0 ? in.w(W_T0) : DenseLayer.RETARDING_STRESS_PA, in.bulkDensity()),
-                    DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
+                    DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s), snow(s));
             DenseLayer.Result flow = DenseLayer.solve(din);
             float[] dep = flow.depositM(), under = flow.underWaterM();
             double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;

@@ -543,6 +543,26 @@ public final class WorldRuntime implements AutoCloseable {
                     public boolean apparentHitArea() {
                         return settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
                     }
+
+                    @Override
+                    public int frozen(int x, int z) {
+                        // the snow and ice blocks from the floor down, in loaded sections only (products P26c)
+                        if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) return 0;
+                        BlockKind top = reads.surfaceKind(x, z);
+                        if (top != BlockKind.SNOW && top != BlockKind.ICE) return 0;
+                        int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+                        if (floor == HostWorld.UNKNOWN) return 0;
+                        int snow = 0, ice = 0, minY = world.minY();
+                        for (int y = floor; y > floor - me.alex4386.typhon.core.products.pdc.Pdc.MAX_FROZEN_BLOCKS; y--) {
+                            if (minY != HostWorld.UNKNOWN && y < minY) break;
+                            if (!world.loaded(x >> 4, y >> 4, z >> 4)) break;
+                            BlockKind k = world.kind(x, y, z);
+                            if (k == BlockKind.SNOW) snow++;
+                            else if (k == BlockKind.ICE) ice++;
+                            else break;
+                        }
+                        return ice << 8 | snow;
+                    }
                 }));
         // rain the surface of fresh tephra cannot take in runs off as lahars, off the tick (products P26b)
         products.lahars(new me.alex4386.typhon.core.products.lahar.Lahars(products.solvers, products.ledger,

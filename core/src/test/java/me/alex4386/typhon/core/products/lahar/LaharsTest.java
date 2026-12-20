@@ -20,6 +20,7 @@ import me.alex4386.typhon.core.world.WorldReads;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 
@@ -326,6 +327,41 @@ class LaharsTest {
         System.out.printf("run off %.4g m3, eroded %.4g m3 of solids, deposited %.4g, left %.4g, infiltrated %.4g, ponded %.4g; class %s at Cv %.3f, area %.4g m2, runout %.0f m%n",
                 rig.lahars.waterInM3, rig.lahars.solidsErodedM3, rig.lahars.solidsDepositedM3, rig.lahars.solidsLeftM3 + rig.lahars.waterLeftM3,
                 rig.lahars.infiltratedM3, rig.lahars.pondedM3, s.flowClass(), s.cv(), s.areaM2(), s.runoutM());
+    }
+
+    @Test
+    void meltwaterRunsAsALaharAndBulksOnLooseTephra() {
+        // a density current's meltwater (products P26c) at the head of the valley, 2e5 m³ over ten minutes, no rain
+        Rig rig = new Rig(Runnable::run);
+        rig.ash(0.5, 0);
+        double ash = rig.ashLeftM3();
+        int b = LaharLayer.BLOCKS_PER_CELL, cells = 0;
+        int[] xs = new int[25], zs = new int[25];
+        for (int i = 0; i < 5; i++)
+            for (int k = 0; k < 5; k++) {
+                xs[cells] = -100 + i * b;
+                zs[cells] = -10 + k * b;
+                cells++;
+            }
+        double[] m3 = new double[cells], from = new double[cells], to = new double[cells];
+        Arrays.fill(m3, 2e5 / cells);
+        Arrays.fill(from, 0);
+        Arrays.fill(to, 600);
+        rig.lahars.melt(new Lahars.Melt(SCALE, xs, zs, m3, from, to));
+        assertTrue(rig.lahars.busy());
+        rig.dry(null);
+        assertEquals(1, rig.lahars.meltsIn);
+        assertEquals(1, rig.lahars.solves, "the melt ran as a spell of its own");
+        assertEquals(0, rig.lahars.meltOutsideM3, 1e-9, "all of it inside the square");
+        assertEquals(2e5, rig.lahars.waterInM3, 0.01 * 2e5, "the meltwater flowed in (sampled at the solver's steps)");
+        assertTrue(rig.lahars.solidsErodedM3 > 0, "it took up ash");
+        assertTrue(rig.ashLeftM3() < ash, "the beds lost it");
+        assertTrue(rig.laharM3() > 0, "lahar deposits are listed");
+        assertTrue(!rig.started.isEmpty() && rig.started.get(0).erodedM3() > 0, "a lahar was told");
+        rig.assertBooksClose();
+        Lahars.Started s = rig.started.get(0);
+        System.out.printf("melt 2e5 m3: eroded %.4g m3 of solids, deposited %.4g, left %.4g; class %s at Cv %.3f, runout %.0f m%n", rig.lahars.solidsErodedM3,
+                rig.lahars.solidsDepositedM3, rig.lahars.solidsLeftM3 + rig.lahars.waterLeftM3, s.flowClass(), s.cv(), s.runoutM());
     }
 
     @Test

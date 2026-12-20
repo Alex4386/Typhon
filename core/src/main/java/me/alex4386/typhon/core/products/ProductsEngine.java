@@ -171,6 +171,7 @@ public final class ProductsEngine implements Engine {
         if (pdc != null && rafts != null) pdc.rafts(rafts);
         if (edifice != null) edifice.pdc(pdc);
         if (pdc != null && tephra != null) pdc.tephra(tephra);
+        if (pdc != null) pdc.lahars(lahars);
     }
 
     public me.alex4386.typhon.core.products.pdc.Pdc pdc() {
@@ -183,6 +184,8 @@ public final class ProductsEngine implements Engine {
     /** Sets the lahars: their spells, solvers and booking run in the apply phase, after the density currents. */
     public void lahars(me.alex4386.typhon.core.products.lahar.Lahars lahars) {
         this.lahars = lahars;
+        // the density currents' meltwater runs as lahars (P26c)
+        if (pdc != null) pdc.lahars(lahars);
     }
 
     public me.alex4386.typhon.core.products.lahar.Lahars lahars() {

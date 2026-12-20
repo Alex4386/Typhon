@@ -61,6 +61,10 @@ import java.util.function.Consumer;
  * <p>Books (m³): water in = water in the deposits' pores + ponded + into standing water + out of the square + still
  * flowing + infiltrated; solids eroded = deposited + into standing water + out + still flowing ({@link #books}).
  *
+ * <p>Meltwater (products plan P26c): a density current's melt ({@link #melt}) runs as a spell of its own, in start order
+ * with the rain spells and never merged, over one square around it ({@link #meltSquare}), its water flowing in at its
+ * cells as it formed.
+ *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
 public final class Lahars implements DepositLedger.Bookings {
@@ -144,10 +148,45 @@ public final class Lahars implements DepositLedger.Bookings {
     /** Longest the solver follows a flow after its rain stops (s; a work bound, flag), as the density currents' {@code MAX_FLOW_S}. */
     public static final double MAX_FLOW_S = 3600;
 
-    /** A closed rain spell: its start and end on the world's clock, its wet time and its rain per unit downfall (m). */
-    record Spell(long seq, double startS, double endS, double wetS, double depthPerDownfallM) {
+    /**
+     * Meltwater of one density current over snow and ice (products plan P26c), handed over once the current is booked: per
+     * cell of {@link LaharLayer#BLOCKS_PER_CELL} blocks, its corner block, the water (m³) and the span it formed over (s on
+     * the world's clock).
+     */
+    public record Melt(GeoScale scale, int[] x, int[] z, double[] waterM3, double[] fromS, double[] toS) {
+        public Melt {
+            if (scale == null || z.length != x.length || waterM3.length != x.length || fromS.length != x.length || toS.length != x.length)
+                throw new IllegalArgumentException("melt arrays disagree");
+        }
+
+        /** When the first of it formed (s). */
+        double startS() {
+            double t = Double.POSITIVE_INFINITY;
+            for (double f : fromS) t = Math.min(t, f);
+            return t;
+        }
+
+        /** When the last of it formed (s). */
+        double endS() {
+            double t = Double.NEGATIVE_INFINITY;
+            for (double f : toS) t = Math.max(t, f);
+            return t;
+        }
+
+        double totalM3() {
+            double m = 0;
+            for (double w : waterM3) m += w;
+            return m;
+        }
+    }
+
+    /**
+     * A closed rain spell: its start and end on the world's clock, its wet time and its rain per unit downfall (m); or a
+     * melt's ({@code melt} not null: no rain, the meltwater flows in at its cells).
+     */
+    record Spell(long seq, double startS, double endS, double wetS, double depthPerDownfallM, Melt melt) {
         Spell merge(Spell b) {
-            return new Spell(seq, startS, b.endS, wetS + b.wetS, depthPerDownfallM + b.depthPerDownfallM);
+            return new Spell(seq, startS, b.endS, wetS + b.wetS, depthPerDownfallM + b.depthPerDownfallM, null);
         }
 
         /** Mean rain while it rained, per unit downfall (m/s). */
@@ -231,6 +270,8 @@ public final class Lahars implements DepositLedger.Bookings {
     private boolean open;
     private double spellStartS, spellWetS, spellDepth, lastS = Double.NaN, lastRain;
     private final ArrayDeque<Spell> waiting = new ArrayDeque<>();
+    /** Melts handed over and not taken up yet, in the order they came (products plan P26c). They are not merged. */
+    private final ArrayDeque<Melt> melts = new ArrayDeque<>();
     private long nextSeq;
     /** The spell being solved, its groups' squares and the next to take. */
     private Spell current;
@@ -256,6 +297,9 @@ public final class Lahars implements DepositLedger.Bookings {
     public double ledgerErodedM3, erodeShortM3, ledgerDepositM3, ledgerUnderWaterM3;
     /** Cells booked. */
     public long cellsBooked;
+    /** Melts handed over (products plan P26c), their water (m³), and the water of melt cells outside their solve's square (m³: lost). */
+    public long meltsIn;
+    public double meltInM3, meltOutsideM3;
     /** The last solve's result (tests). */
     LaharLayer.Result last;
 
@@ -272,7 +316,7 @@ public final class Lahars implements DepositLedger.Bookings {
 
     /** Whether a spell is open, waiting, solving or being booked. */
     public boolean busy() {
-        return open || !waiting.isEmpty() || current != null || arrived != null || booking != null;
+        return open || !waiting.isEmpty() || !melts.isEmpty() || current != null || arrived != null || booking != null;
     }
 
     // ---- what the ledger books ----
@@ -293,10 +337,32 @@ public final class Lahars implements DepositLedger.Bookings {
 
     // ---- the engine's step ----
 
+    /**
+     * Takes a density current's meltwater (products plan P26c): it runs as a spell of its own, after the spells and melts
+     * that started before it, over one square around it.
+     */
+    public void melt(Melt melt) {
+        if (melt == null || melt.x().length == 0 || !(melt.totalM3() > 0)) return;
+        melts.addLast(melt);
+        meltsIn++;
+        meltInM3 += melt.totalM3();
+    }
+
+    /** The next spell to solve: the rain spell or the melt that started first, a rain spell on a tie. */
+    private Spell nextSpell() {
+        Melt m = melts.peekFirst();
+        Spell r = waiting.peekFirst();
+        if (m != null && (r == null || m.startS() < r.startS)) {
+            melts.pollFirst();
+            return new Spell(nextSeq++, m.startS(), m.endS(), 0, 0, m);
+        }
+        return waiting.pollFirst();
+    }
+
     /** Follows the rain, closes spells, starts solves, takes up and books results, within the budget. */
     public void step(double clockS, StepBudget budget) {
         rain(clockS);
-        if (current == null && !waiting.isEmpty() && booking == null && arrived == null) start(waiting.pollFirst(), clockS, budget);
+        if (current == null && (!waiting.isEmpty() || !melts.isEmpty()) && booking == null && arrived == null) start(nextSpell(), clockS, budget);
         if (current != null && !solving && booking == null && arrived == null) next(budget);
         if (arrived != null && booking == null) {
             takeUp(arrived);
@@ -331,7 +397,7 @@ public final class Lahars implements DepositLedger.Bookings {
         open = false;
         if (!(spellDepth > 0) || !(spellWetS > 0)) return;
         spells++;
-        waiting.addLast(new Spell(nextSeq++, spellStartS, clockS, spellWetS, spellDepth));
+        waiting.addLast(new Spell(nextSeq++, spellStartS, clockS, spellWetS, spellDepth, null));
         while (waiting.size() > Tephra.MAX_WAITING) {
             Spell a = waiting.pollFirst(), b = waiting.pollFirst();
             waiting.addFirst(a.merge(b));
@@ -351,7 +417,26 @@ public final class Lahars implements DepositLedger.Bookings {
         squares.clear();
         nextSquare = 0;
         tiles.long2DoubleEntrySet().removeIf(e -> clockS - e.getDoubleValue() > FORGET_S);
-        groups(budget);
+        if (spell.melt != null) meltSquare(spell.melt);
+        else groups(budget);
+    }
+
+    /**
+     * A melt's square: {@link #MAX_CELLS} cells a side around the meltwater's centre, by its water (flag: the most a solve
+     * covers, so a lahar on a large cone runs out of it, and meltwater formed outside it is lost, {@link #meltOutsideM3}).
+     */
+    private void meltSquare(Melt m) {
+        int b = LaharLayer.BLOCKS_PER_CELL, most = MAX_CELLS * b;
+        double sx = 0, sz = 0, sw = 0;
+        for (int i = 0; i < m.x().length; i++) {
+            sx += m.waterM3()[i] * (m.x()[i] + 0.5 * b);
+            sz += m.waterM3()[i] * (m.z()[i] + 0.5 * b);
+            sw += m.waterM3()[i];
+        }
+        int x0 = Math.floorDiv((int) Math.floor(sx / sw) - most / 2, b) * b, z0 = Math.floorDiv((int) Math.floor(sz / sw) - most / 2, b) * b;
+        Square s = new Square(x0, z0, MAX_CELLS, MAX_CELLS, m.scale());
+        squares.add(s);
+        world.require(s.originX, s.originZ, s.x1(), s.z1());
     }
 
     /** Groups the remembered squares, in key order: those within {@link #LINK_TILES} of each other are one. */
@@ -441,6 +526,7 @@ public final class Lahars implements DepositLedger.Bookings {
     private void takeUp(Result r) {
         solving = false;
         solves++;
+        meltOutsideM3 += outside(r.snapshot);
         if (r.failed) {
             failures++;
             return;
@@ -687,14 +773,48 @@ public final class Lahars implements DepositLedger.Bookings {
 
     // ---- the flow, on a worker ----
 
-    /** The highest land cell with runoff, lowest index first: where runout and drop are measured from; 0 where none runs off. */
+    /**
+     * The highest land cell with runoff or meltwater, lowest index first: where runout and drop are measured from; 0 where
+     * none runs off.
+     */
     static int reference(Snapshot s) {
         int best = -1;
+        boolean[] melt = new boolean[s.ground.length];
+        for (LaharLayer.Hydrograph hg : inflows(s)) melt[hg.cell()] = true;
         for (int c = 0; c < s.ground.length; c++) {
-            if (s.water[c] || !(s.runoff[c] > 0)) continue;
+            if (s.water[c] || !(s.runoff[c] > 0 || melt[c])) continue;
             if (best < 0 || s.ground[c] > s.ground[best]) best = c;
         }
         return Math.max(best, 0);
+    }
+
+    /**
+     * A melt spell's inflows (products plan P26c): each melt cell inside the square, its water at a steady rate over the span
+     * it formed in (at least a second), from rest. None for a rain spell.
+     */
+    static List<LaharLayer.Hydrograph> inflows(Snapshot s) {
+        Melt m = s.spell.melt;
+        if (m == null) return List.of();
+        Square q = s.square;
+        int b = LaharLayer.BLOCKS_PER_CELL;
+        ArrayList<LaharLayer.Hydrograph> out = new ArrayList<>();
+        for (int i = 0; i < m.x().length; i++) {
+            int ci = Math.floorDiv(m.x()[i] - q.originX, b), ck = Math.floorDiv(m.z()[i] - q.originZ, b);
+            if (ci < 0 || ck < 0 || ci >= q.nx || ck >= q.nz || !(m.waterM3()[i] > 0)) continue;
+            double t0 = Math.max(0, m.fromS()[i] - s.spell.startS), t1 = Math.max(m.toS()[i] - s.spell.startS, t0 + 1);
+            double rate = m.waterM3()[i] / (t1 - t0);
+            out.add(new LaharLayer.Hydrograph(ci + ck * q.nx, new double[]{t0, t1}, new double[]{rate, rate}, new double[]{0, 0}, 0, 0));
+        }
+        return out;
+    }
+
+    /** Of a melt, the water of its cells outside its square (m³). */
+    static double outside(Snapshot s) {
+        Melt m = s.spell.melt;
+        if (m == null) return 0;
+        double all = 0;
+        for (LaharLayer.Hydrograph hg : inflows(s)) all += hg.rate(hg.timesS()[0], 0) * (hg.endS() - hg.timesS()[0]);
+        return Math.max(0, m.totalM3() - all);
     }
 
     /**
@@ -710,14 +830,16 @@ public final class Lahars implements DepositLedger.Bookings {
                     break;
                 }
             }
-            if (!any) return new Result(s, null, new int[0], false);
+            List<LaharLayer.Hydrograph> inflows = inflows(s);
+            if (!any && inflows.isEmpty()) return new Result(s, null, new int[0], false);
             Square q = s.square;
-            double cellM = LaharLayer.cellM(q.scale), wetS = s.spell.wetS;
+            double cellM = LaharLayer.cellM(q.scale), wetS = s.spell.wetS, inflowEnd = 0;
+            for (LaharLayer.Hydrograph hg : inflows) inflowEnd = Math.max(inflowEnd, hg.endS());
             int ref = reference(s);
             double refX = (ref % q.nx + 0.5) * cellM, refZ = (ref / q.nx + 0.5) * cellM;
             LaharLayer.Input in = new LaharLayer.Input(q.nx, q.nz, cellM, q.originX, q.originZ, s.ground, s.water, s.bed, LaharLayer.PACKING, s.spare,
-                    s.runoff, wetS, null, 0, List.of(), Magma.anhydrousDensity(s.silicaWt), LaharLayer.Rheology.DEFAULT, LaharLayer.Erosion.DEFAULT,
-                    refX, refZ, wetS + MAX_FLOW_S);
+                    s.runoff, wetS, null, 0, inflows, Magma.anhydrousDensity(s.silicaWt), LaharLayer.Rheology.DEFAULT, LaharLayer.Erosion.DEFAULT,
+                    refX, refZ, Math.max(wetS, inflowEnd) + MAX_FLOW_S);
             LaharLayer.Result flow = LaharLayer.solve(in);
             float[] dep = flow.depositM(), ero = flow.erodedM(), into = flow.intoWaterM();
             int count = 0;

@@ -132,19 +132,31 @@ public final class DenseLayer {
      * @param maxS longest the solver runs (s after the phase began); what still moves then is booked flowing
      * @param surge the surge's air, gas, source, particles and constants
      * @param shore steam where the dense layer enters water and its critical rate (products plan P12d), or null: none
+     * @param snow snow and ice on the ground that the moving layer melts (products plan P26c), or null: none
      */
     public record Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
                         double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
                         double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
                         double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge,
-                        Littoral.Shore shore) {
+                        Littoral.Shore shore, Snow snow) {
         public Input {
             if (nx < 1 || nz < 1 || ground.length != nx * nz || water.length != nx * nz)
                 throw new IllegalArgumentException("grid and arrays disagree");
             if (!(cellM > 0) || !(bulkDensity > 0) || !(solidsKgPerS >= 0) || !(durationS >= 0) || !(maxS >= durationS)
                     || !(retardingStressPa >= 0) || !(velocityCoeff >= 0) || !(entrySpeedMPerS >= 0) || !(ringRadiusM >= 0)
-                    || surge == null || surge.airDensity().length != nx * nz || (shore != null && shore.pressurePa().length != nx * nz))
+                    || surge == null || surge.airDensity().length != nx * nz || (shore != null && shore.pressurePa().length != nx * nz)
+                    || (snow != null && (snow.frozenKgPerM2().length != nx * nz || snow.meltJPerKg().length != nx * nz)))
                 throw new IllegalArgumentException("bad dense-layer input");
+        }
+
+        /** A phase over ground with no snow or ice. */
+        public Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
+                     double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
+                     double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
+                     double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge,
+                     Littoral.Shore shore) {
+            this(nx, nz, cellM, originX, originZ, ground, water, solidsKgPerS, durationS, centreXM, centreZM, ringRadiusM, entrySpeedMPerS,
+                    bulkDensity, temperatureC, clastDensity, silica, retardingStressPa, velocityCoeff, maxS, surge, shore, null);
         }
 
         /** A phase with no steam at the shore. */
@@ -260,7 +272,46 @@ public final class DenseLayer {
                          float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, float[] passageEndS, float[] peakThicknessM,
                          float[] surgePassageEndS, float[] surgePeakDensity, float[] surgePeakThicknessM, float[] surgePeakC,
                          float[] surgeDepositC, float[] surgeSettlingMPerS, float[] surgeDiameterM, Event event, Books books, Lofting lofting,
-                         Steam steam, double endS, long substeps) {}
+                         Steam steam, Melt melt, double endS, long substeps) {}
+
+    /**
+     * Snow and ice under a phase (products plan P26c), per cell: the frozen water on the ground ({@code frozenKgPerM2}, kg m⁻²;
+     * 0 where none) and the heat a kg of it takes to melt from where it lies ({@code meltJPerKg}: the latent heat and the warming
+     * to 0 °C). The clasts' specific heat ({@code clastHeat}, J/kg/K), and the most a moving layer melts
+     * ({@code contactKgPerM2S}, kg m⁻² s⁻¹: {@link #CONTACT_MELT_KG_PER_M2S}).
+     */
+    public record Snow(float[] frozenKgPerM2, float[] meltJPerKg, double clastHeat, double contactKgPerM2S) {
+        public Snow {
+            if (!(clastHeat > 0) || !(contactKgPerM2S >= 0)) throw new IllegalArgumentException("bad snow");
+        }
+    }
+
+    /**
+     * Melt by a moving current (kg m⁻² s⁻¹ of water): 1.0 mm/s, within the 0.5–1.6 mm/s Thouret et al. 2007 (read) worked out
+     * for the pyroclastic flows and surges over the Nevado del Ruiz ice cap in 1985 (the meltwater over the 18 km² most
+     * affected and the 20–90 min it took), and near the top of the 0.3–0.9 mm/s of turbulent hot water on a melting bed in
+     * their lab analogue. A flag: the paper does not say whether its rate is of water or of snow; taken as water, as its sums
+     * fit. Heat transfer by scour (Walder 2000, not read) depends on the flow's temperature, thickness and grain size; one
+     * rate stands for it here.
+     */
+    public static final double CONTACT_MELT_KG_PER_M2S = 1.0;
+
+    /**
+     * What a phase melted (products plan P26c), per cell: the water (kg m⁻²), the first and last solver time it melted (s;
+     * NaN where none), and the deposit's cooling (K below the phase's temperature; 0 where none rests or none was cooled).
+     *
+     * <p>Books (J): the heat the melt took, {@code meltJ}, is the cooling of the layer. It ends in the deposits on land
+     * ({@code depositJ}), went under water ({@code underWaterJ}), left the domain ({@code leftJ}), still flows
+     * ({@code flowingJ}), or rose into the surge ({@code risenJ}: the surge rises at the phase's temperature, so this much heat
+     * is counted twice; flag). {@code meltKg} is the water.
+     */
+    public record Melt(float[] waterKgPerM2, float[] startS, float[] endS, float[] coolingK, double meltKg, double meltJ, double depositJ,
+                       double underWaterJ, double leftJ, double flowingJ, double risenJ) {
+        /** meltJ − (depositJ + underWaterJ + leftJ + flowingJ + risenJ). */
+        public double imbalanceJ() {
+            return meltJ - (depositJ + underWaterJ + leftJ + flowingJ + risenJ);
+        }
+    }
 
     /**
      * Steam at the shore (products plan P12d), per water cell, from the solver steps in which the dense layer entered it: the
@@ -398,6 +449,23 @@ public final class DenseLayer {
         final double[][] rowSums = new double[sumsOf][span];
         final double[] rowUnder = new double[span];
         final int[] rowHeldLo = new int[span], rowHeldHi = new int[span];
+        // snow and ice under the phase (products plan P26c): the frozen water left, what melted and when, and the layer's
+        // cooling by it as thickness × kelvin, traced with the mass as tr is
+        final Snow snow = in.snow;
+        final double[] cool = snow != null ? new double[n] : null, dcool = snow != null ? new double[n] : null;
+        final double[] frozen = snow != null ? new double[n] : null, melted = snow != null ? new double[n] : null;
+        final float[] meltFrom = snow != null ? new float[n] : null, meltTo = snow != null ? new float[n] : null;
+        if (snow != null) {
+            for (int c = 0; c < n; c++) frozen[c] = Math.max(0, snow.frozenKgPerM2()[c]);
+            Arrays.fill(meltFrom, Float.NaN);
+            Arrays.fill(meltTo, Float.NaN);
+        }
+        final double heatAboveZero = snow != null ? Math.max(0, in.temperatureC) : 0;
+        final double heatPerCool = snow != null ? rho * snow.clastHeat() : 0;
+        // per row or column of a step part, summed in order after it: cooling (m³ K) that left, rose, went under water; melt (kg, J)
+        final double[] rowCoolLeft = new double[span], colCoolLeft = new double[span], rowRisen = new double[span], rowCoolUnder = new double[span];
+        final double[] rowMeltKg = new double[span], rowMeltJ = new double[span];
+        double coolLeft = 0, coolRisen = 0, coolUnder = 0, meltKgSum = 0, meltJSum = 0;
         final int laneCount = lanes.lanes;
         final double[][] flOf = new double[laneCount][3], frOf = new double[laneCount][3];
 
@@ -448,12 +516,13 @@ public final class DenseLayer {
                 Arrays.fill(dqx, from, to, 0);
                 Arrays.fill(dqz, from, to, 0);
                 Arrays.fill(dtr, from, to, 0);
+                if (dcool != null) Arrays.fill(dcool, from, to, 0);
                 for (double[] d : ddk) Arrays.fill(d, from, to, 0);
                 double[] fl = flOf[l], frr = frOf[l];
-                double left = 0;
+                double left = 0, leftCool = 0;
                 for (int f = box.faceX0(), fEnd = box.faceX1(); f <= fEnd; f++) {
                     int lc = f > 0 ? row + f - 1 : -1, rc = f < nx ? row + f : -1;
-                    double fh, fn, ft, fr;
+                    double fh, fn, ft, fr, fc = 0;
                     if (lc >= 0 && rc >= 0) {
                         if (rest[lc] && rest[rc]) {
                             if (h[lc] <= 0 && h[rc] <= 0) continue;
@@ -469,6 +538,8 @@ public final class DenseLayer {
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qx[rc] - qx[lc]);
                             ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qz[rc] - qz[lc]);
                             fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
+                            if (cool != null)
+                                fc = 0.5 * (fl[0] * share(cool[lc], h[lc]) + frr[0] * share(cool[rc], h[rc])) - 0.5 * a * (cool[rc] - cool[lc]);
                             for (int j = 0; j < nk; j++) {
                                 double[] v = dk[j];
                                 double fk = 0.5 * (fl[0] * share(v[lc], h[lc]) + frr[0] * share(v[rc], h[rc])) - 0.5 * a * (v[rc] - v[lc]);
@@ -487,6 +558,10 @@ public final class DenseLayer {
                             fr = fh * share(tr[c], h[c]);
                             for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
                             left += rho * Math.abs(fh) * stepS * dx;
+                            if (cool != null) {
+                                fc = fh * share(cool[c], h[c]);
+                                leftCool += Math.abs(fc) * stepS * dx;
+                            }
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
@@ -500,15 +575,18 @@ public final class DenseLayer {
                         dqx[lc] -= fn;
                         dqz[lc] -= ft;
                         dtr[lc] -= fr;
+                        if (dcool != null) dcool[lc] -= fc;
                     }
                     if (rc >= 0) {
                         dh[rc] += fh;
                         dqx[rc] += fn;
                         dqz[rc] += ft;
                         dtr[rc] += fr;
+                        if (dcool != null) dcool[rc] += fc;
                     }
                 }
                 rowLeft[k] = left;
+                rowCoolLeft[k] = leftCool;
                 if (aloft) {
                     DiluteLayer.Lane sl = surge.lane(l);
                     surge.clearRow(box, k);
@@ -520,10 +598,10 @@ public final class DenseLayer {
             // z faces, north edge to south edge, column by column; the normal is z, the tangent x
             lanes.each(box.i0, box.i1, work, (i, l) -> {
                 double[] fl = flOf[l], frr = frOf[l];
-                double left = 0;
+                double left = 0, leftCool = 0;
                 for (int f = box.faceZ0(), fEnd = box.faceZ1(); f <= fEnd; f++) {
                     int lc = f > 0 ? i + (f - 1) * nx : -1, rc = f < nz ? i + f * nx : -1;
-                    double fh, fn, ft, fr;
+                    double fh, fn, ft, fr, fc = 0;
                     if (lc >= 0 && rc >= 0) {
                         if (rest[lc] && rest[rc]) {
                             if (h[lc] <= 0 && h[rc] <= 0) continue;
@@ -539,6 +617,8 @@ public final class DenseLayer {
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qz[rc] - qz[lc]);
                             ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qx[rc] - qx[lc]);
                             fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
+                            if (cool != null)
+                                fc = 0.5 * (fl[0] * share(cool[lc], h[lc]) + frr[0] * share(cool[rc], h[rc])) - 0.5 * a * (cool[rc] - cool[lc]);
                             for (int j = 0; j < nk; j++) {
                                 double[] v = dk[j];
                                 double fk = 0.5 * (fl[0] * share(v[lc], h[lc]) + frr[0] * share(v[rc], h[rc])) - 0.5 * a * (v[rc] - v[lc]);
@@ -557,6 +637,10 @@ public final class DenseLayer {
                             fr = fh * share(tr[c], h[c]);
                             for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
                             left += rho * Math.abs(fh) * stepS * dx;
+                            if (cool != null) {
+                                fc = fh * share(cool[c], h[c]);
+                                leftCool += Math.abs(fc) * stepS * dx;
+                            }
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
@@ -570,15 +654,18 @@ public final class DenseLayer {
                         dqz[lc] -= fn;
                         dqx[lc] -= ft;
                         dtr[lc] -= fr;
+                        if (dcool != null) dcool[lc] -= fc;
                     }
                     if (rc >= 0) {
                         dh[rc] += fh;
                         dqz[rc] += fn;
                         dqx[rc] += ft;
                         dtr[rc] += fr;
+                        if (dcool != null) dcool[rc] += fc;
                     }
                 }
                 colLeft[i] = left;
+                colCoolLeft[i] = leftCool;
                 if (aloft) {
                     DiluteLayer.Lane sl = surge.lane(l);
                     sl.carriedLeft = 0;
@@ -602,6 +689,7 @@ public final class DenseLayer {
                     qz[c] += r * dqz[c];
                     tr[c] += r * dtr[c];
                 }
+                if (cool != null) for (int c = from; c <= end; c++) cool[c] += r * dcool[c];
                 for (int j = 0; j < nk; j++) {
                     double[] v = dk[j], d = ddk[j];
                     for (int c = from; c <= end; c++) v[c] += r * d[c];
@@ -609,6 +697,10 @@ public final class DenseLayer {
             });
             for (int k = box.k0; k <= box.k1; k++) leftKg += rowLeft[k];
             for (int i = box.i0; i <= box.i1; i++) leftKg += colLeft[i];
+            if (cool != null) {
+                for (int k = box.k0; k <= box.k1; k++) coolLeft += rowCoolLeft[k];
+                for (int i = box.i0; i <= box.i1; i++) coolLeft += colCoolLeft[i];
+            }
             if (aloft) {
                 double surgeLeft = 0, carriedLeft = 0;
                 for (int k = box.k0; k <= box.k1; k++) {
@@ -651,8 +743,15 @@ public final class DenseLayer {
                 sl.entrained = 0;
                 double carriedL = 0, airL = 0, heatL = 0, capL = 0, m3L = 0, kgL = 0;
                 boolean lifted = false;
+                double risen = 0;
                 for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
-                    surge.exchange(c, stepS, h, qx, qz, tr, rho, sl);
+                    if (cool != null) {
+                        double before = cool[c];
+                        surge.exchange(c, stepS, h, qx, qz, tr, cool, rho, sl);
+                        risen += before - cool[c];
+                    } else {
+                        surge.exchange(c, stepS, h, qx, qz, tr, rho, sl);
+                    }
                     if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
                     surge.drag(c, stepS);
                     if (surge.lifts(c)) {
@@ -703,7 +802,9 @@ public final class DenseLayer {
                 rowSums[5][k] = m3L;
                 rowSums[6][k] = kgL;
                 rowLifted[k] = lifted;
+                rowRisen[k] = risen;
             });
+            if (cool != null) for (int k = box.k0; k <= box.k1; k++) coolRisen += rowRisen[k];
             boolean lifted = false;
             for (int k = box.k0; k <= box.k1; k++) {
                 surge.entrainedKg += rowSums[0][k];
@@ -723,7 +824,7 @@ public final class DenseLayer {
             // step worked on. A water cell reads the dense layer on its land neighbours, which this part does not change.
             final float[] stPeakF = stPeak, stRatioF = stRatio, blastSF = blastS, blastRateF = blastRate, blastCritF = blastCrit, blastHF = blastH;
             lanes.each(box.k0, box.k1, cells, (kb, l) -> {
-                double underRow = 0;
+                double underRow = 0, coolUnderRow = 0, meltKgRow = 0, meltJRow = 0;
                 int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
                 for (int c = box.i0 + kb * nx, end = box.i1 + kb * nx; c <= end; c++) {
                     double hc = h[c];
@@ -763,6 +864,10 @@ public final class DenseLayer {
                             qx[c] = 0;
                             qz[c] = 0;
                             tr[c] = 0;
+                            if (cool != null) {
+                                coolUnderRow += cool[c];
+                                cool[c] = 0;
+                            }
                             for (double[] v : dk) v[c] = 0;
                             break peak;
                         }
@@ -770,6 +875,23 @@ public final class DenseLayer {
                             qx[c] = 0;
                             qz[c] = 0;
                             break peak;
+                        }
+                        // a layer that moved over the step melts the snow and ice under it at the contact rate, as far as
+                        // its heat above 0 °C goes; the heat comes out of the layer (products plan P26c)
+                        if (cool != null && !rest[c] && frozen[c] > 0 && heatAboveZero > 0) {
+                            double perKg = snow.meltJPerKg()[c];
+                            double want = Math.min(snow.contactKgPerM2S() * stepS, frozen[c]);
+                            double availJ = heatPerCool * Math.max(0, hc * heatAboveZero - cool[c]);
+                            if (perKg > 0 && want * perKg > availJ) want = availJ / perKg;
+                            if (perKg > 0 && want > 0) {
+                                frozen[c] -= want;
+                                melted[c] += want;
+                                cool[c] += want * perKg / heatPerCool;
+                                if (Float.isNaN(meltFrom[c])) meltFrom[c] = (float) (now - stepS);
+                                meltTo[c] = (float) now;
+                                meltKgRow += want * area;
+                                meltJRow += want * perKg * area;
+                            }
                         }
                         double q = Math.hypot(qx[c], qz[c]);
                         if (q > 0) {
@@ -809,10 +931,20 @@ public final class DenseLayer {
                     }
                 }
                 rowUnder[kb] = underRow;
+                rowCoolUnder[kb] = coolUnderRow;
+                rowMeltKg[kb] = meltKgRow;
+                rowMeltJ[kb] = meltJRow;
                 rowHeldLo[kb] = lo;
                 rowHeldHi[kb] = hi;
             });
             held.clear();
+            if (cool != null) {
+                for (int k = box.k0; k <= box.k1; k++) {
+                    coolUnder += rowCoolUnder[k];
+                    meltKgSum += rowMeltKg[k];
+                    meltJSum += rowMeltJ[k];
+                }
+            }
             for (int k = box.k0; k <= box.k1; k++) {
                 underKg += rowUnder[k];
                 if (rowHeldLo[k] <= rowHeldHi[k]) {
@@ -829,6 +961,8 @@ public final class DenseLayer {
         double depKg = 0, surgeDepKg = 0, flowKg = 0, depVol = 0, carriedFlowKg = 0;
         float[] underM = new float[n], underSurgeM = new float[n], sDepC = new float[n];
         Arrays.fill(sDepC, Float.NaN);
+        float[] coolingK = cool != null ? new float[n] : null;
+        double coolDeposit = 0, coolFlowing = 0;
         for (int c = 0; c < n; c++) {
             if (surge.settledKg[c] > 0) sDepC[c] = (float) (surge.settledK(c) - 273.15);
             underM[c] = (float) under[c];
@@ -839,6 +973,15 @@ public final class DenseLayer {
                 loftS[c] = (float) (loftedT[c] / lofted[c]);
             }
             flowKg += surge.m[c] * area;
+            if (cool != null) {
+                if (h[c] > 0 && qx[c] == 0 && qz[c] == 0) {
+                    coolDeposit += cool[c];
+                    coolingK[c] = (float) (cool[c] / h[c]);
+                } else {
+                    // cooling where nothing rests is still flowing (a cell emptied to 0 keeps the rounding of its share)
+                    coolFlowing += cool[c];
+                }
+            }
             if (h[c] == 0) continue;
             if (qx[c] != 0 || qz[c] != 0) {
                 flowKg += rho * area * h[c];
@@ -898,7 +1041,21 @@ public final class DenseLayer {
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
                 underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, sCAt, sDepC, sWAt, sDAt, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg,
                 carriedInKg, carriedLoftedKg, surge.carriedLeftKg, carriedFlowKg, surge.entrainedKg), lofting,
-                shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
+                shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null,
+                cool != null ? melt(melted, meltFrom, meltTo, coolingK, meltKgSum, meltJSum, heatPerCool * area, coolDeposit, coolUnder,
+                        coolLeft / area, coolFlowing, coolRisen) : null, t, steps);
+    }
+
+    /**
+     * The phase's {@link Melt}: cooling sums (m K a cell, or m³ K / area for what left) turned into joules by
+     * {@code joulesPerCool} (ρ c_p × a cell's area).
+     */
+    private static Melt melt(double[] melted, float[] from, float[] to, float[] coolingK, double meltKg, double meltJ, double joulesPerCool,
+                             double deposit, double under, double left, double flowing, double risen) {
+        float[] water = new float[melted.length];
+        for (int c = 0; c < melted.length; c++) water[c] = (float) melted[c];
+        return new Melt(water, from, to, coolingK, meltKg, meltJ, deposit * joulesPerCool, under * joulesPerCool, left * joulesPerCool,
+                flowing * joulesPerCool, risen * joulesPerCool);
     }
 
     /**
