@@ -118,6 +118,34 @@ public final class TyphonPlacedBlocks implements Listener {
     }
 
     /**
+     * A column moved ({@link TyphonColumnMoves}) from {@code fromY} by {@code dy}, {@code top} its top before: the marks
+     * move with their blocks, as {@code HostWorld.shiftColumn} moves the blocks. The record is written back once, and
+     * the column's roof and glass are told again. The caller owns the chunk.
+     */
+    static void shift(World world, int x, int z, int fromY, int top, int dy) {
+        if (KEY == null) return;
+        int cx = x >> 4, cz = z >> 4;
+        PlacedBlocks record = record(world, cx, cz);
+        if (record.topY(x, z) == Integer.MIN_VALUE) return; // nothing marked in the column
+        boolean changed = false;
+        if (dy > 0) {
+            for (int y = top; y >= fromY; y--) changed |= record.set(x, y + dy, z, record.get(x, y, z));
+            boolean base = record.get(x, fromY, z);
+            for (int y = fromY + 1; y < fromY + dy; y++) changed |= record.set(x, y, z, base);
+        } else if (dy < 0) {
+            int d = -dy;
+            for (int y = fromY - d + 1; y <= top - d; y++) changed |= record.set(x, y, z, record.get(x, y + d, z));
+            for (int y = top - d + 1; y <= top; y++) changed |= record.set(x, y, z, false);
+        }
+        if (!changed) return;
+        PersistentDataContainer data = world.getChunkAt(cx, cz).getPersistentDataContainer();
+        if (record.isEmpty()) data.remove(KEY);
+        else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
+        roof(world, record, x, z, false);
+        glassLater(world, x, z);
+    }
+
+    /**
      * The other block of a two-block one, or null: a door's or a tall plant's other half, a bed's other part. The game
      * takes it away with this one, and no event says so.
      */

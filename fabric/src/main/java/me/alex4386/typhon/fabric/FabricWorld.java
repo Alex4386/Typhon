@@ -366,6 +366,12 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0 && !built(x, y, z);
     }
 
+    /** The ground under the column rose or sank (products P20d): {@link FabricColumnMoves}. */
+    @Override
+    public int shiftColumn(int x, int z, int fromY, int dy) {
+        return FabricColumnMoves.shift(level, x, z, fromY, dy);
+    }
+
     /** Air, water, or a thin cover that is no solid block (grass, flowers, a snow layer): no block entity, nothing unbreakable or placed. */
     @Override
     public boolean buriable(int x, int y, int z) {

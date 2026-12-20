@@ -377,6 +377,17 @@ public final class TyphonHost implements Host {
                     && !TyphonPlacedBlocks.get(world, x, y, z);
         }
 
+        /**
+         * The ground under the column rose or sank (products P20d): {@link TyphonColumnMoves}. Refused where this thread
+         * does not own the chunk. The chunk snapshot this thread holds is dropped: the column changed under it.
+         */
+        @Override
+        public int shiftColumn(int x, int z, int fromY, int dy) {
+            int top = TyphonColumnMoves.shift(world, x, z, fromY, dy);
+            if (top != UNKNOWN) SNAPSHOT.get().blocks = null;
+            return top;
+        }
+
         /** Air, water, or a thin cover that is no solid block (grass, flowers, a snow layer): no container, nothing unbreakable or placed. */
         @Override
         public boolean buriable(int x, int y, int z) {

@@ -46,6 +46,43 @@ public final class FabricPlacedBlocks {
         if (placing > 0) placing--;
     }
 
+    /** Whether a column move is setting blocks now ({@link FabricColumnMoves}): its marks are moved by {@link #shift}, not cleared. */
+    private static boolean moving;
+
+    static void moveBegins() {
+        moving = true;
+    }
+
+    static void moveEnds() {
+        moving = false;
+    }
+
+    /**
+     * A column moved ({@link FabricColumnMoves}) from {@code fromY} by {@code dy}, {@code top} its top before: the marks
+     * move with their blocks, as {@code HostWorld.shiftColumn} moves the blocks, and the column's roof and glass are told
+     * again.
+     */
+    static void shift(LevelChunk chunk, int x, int z, int fromY, int top, int dy) {
+        PlacedBlocks record = chunk.getAttached(TYPE);
+        if (record == null || record.topY(x, z) == Integer.MIN_VALUE) return; // nothing marked in the column
+        boolean changed = false;
+        if (dy > 0) {
+            for (int y = top; y >= fromY; y--) changed |= record.set(x, y + dy, z, record.get(x, y, z));
+            boolean base = record.get(x, fromY, z);
+            for (int y = fromY + 1; y < fromY + dy; y++) changed |= record.set(x, y, z, base);
+        } else if (dy < 0) {
+            int d = -dy;
+            for (int y = fromY - d + 1; y <= top - d; y++) changed |= record.set(x, y, z, record.get(x, y + d, z));
+            for (int y = top - d + 1; y <= top; y++) changed |= record.set(x, y, z, false);
+        }
+        if (!changed) return;
+        if (record.isEmpty()) chunk.removeAttached(TYPE);
+        else chunk.markUnsaved();
+        roof(chunk, record, x, z, false);
+        if (chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level)
+            REFRESH.computeIfAbsent(level, k -> new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet()).add(me.alex4386.typhon.core.platform.Keys.column(x, z));
+    }
+
     /**
      * Columns beside a marked block that changed, whose glass is told again once the game has updated its neighbours'
      * shapes (a pane joins or leaves them after the change this hears of): by level, as {@code Keys.column}.
@@ -166,7 +203,7 @@ public final class FabricPlacedBlocks {
      * door opens, a fence joins its neighbour) keeps the mark.
      */
     public static void changed(LevelChunk chunk, int x, int y, int z, BlockState before, BlockState after) {
-        if (before.getBlock() == after.getBlock()) return;
+        if (before.getBlock() == after.getBlock() || moving) return;
         if (placing > 0 && !after.isAir()) set(chunk, x, y, z, true);
         else if (chunk.hasAttached(TYPE)) set(chunk, x, y, z, false);
     }

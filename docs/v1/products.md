@@ -7648,7 +7648,11 @@ Built so far:
   a `MOVE` class with its own share, charged per block. `DeformationWriter.drain` queues the
   vertical moves owed; a refused move waits for its chunk to load. After a move the deposit entry,
   the read floor (and so the surface model and terrain) and campaigns follow, and the load on the
-  crust leaves out what was written. Paper and Fabric still refuse every move (P20d).
+  crust leaves out what was written.
+- P20d, the hosts move columns: Paper (`TyphonColumnMoves`) and Fabric (`FabricColumnMoves`) copy
+  each block's vanilla state and its block entity's contents, top-down when rising and bottom-up when
+  sinking. The marks of placed blocks move with their blocks, and entities standing in the column
+  move with it, without fall damage. A move from a thread that does not own the chunk is refused.
 
 #### As built, P20a
 
@@ -7702,6 +7706,34 @@ Built so far:
   seismicity tests, `WorldRuntimeTest`, `SubsurfaceRuntimeTest` pass.
 - Thresholds rows: the insertion point, its search depth, the move length limit, the waiting
   columns, the move's charge, and the load less the written offset.
+
+#### As built, P20d
+
+- Paper: the moves of a chunk are made in the core's flush of that chunk, which on Folia is already
+  the task of the region that owns it (`TyphonWorlds.serve`). So no new batching was added; a move
+  asked of a thread that does not own the chunk is refused and stays owed.
+- Paper's `setBlockData` cannot skip the game's removal side effects, so a chest or other block
+  entity that a moved block writes over would drop its items while its copy keeps them. Paper
+  empties a block entity before writing over it (inventories, campfire items). Fabric sets the
+  blocks without those side effects.
+- Not handled: a furnace written over still gives its stored experience again. A bed or other
+  two-column block keeps only the half in the moved column moving.
+- Refused, and owed: a block the game lets no one break (bedrock, portals, end gateways), a block
+  entity among the blocks a sink removes, and on Paper a block WorldGuard protects. Each block of the
+  moved range is checked.
+- Entities move when their feet are in the column, at or over the insertion point and less than two
+  blocks over the old top. Riders go with their mount. A painting or item frame moves only when it
+  hangs from a block of the column (floor or ceiling); one on a wall beside stays with its wall.
+- Paper moves an entity at once where the region owns it, else on the entity's scheduler; its fall
+  distance is reset first. Fabric moves them at once. Neither logs moves to CoreProtect.
+- After a move Paper drops the chunk snapshot it holds for the tick.
+- Tests: `TyphonColumnMovesTest` (Paper: a move from a thread that does not own the chunk is
+  refused, asks for the right chunk and touches nothing; no move while the plugin shuts down; which
+  entities go with the column). `DeformationGameTest` (Fabric, both runs: grass, a built wall, a built
+  chest with five diamonds and a pig rise one block and sink back; the marks move, the chest keeps
+  its items, nothing is spilled, the pig moves with its block and takes no damage). Fabric and Paper
+  compile; the game tests and the tick guard run on the integration build.
+- Thresholds row: which entities go with a column.
 
 #### Owner decisions (owner: pending review)
 
