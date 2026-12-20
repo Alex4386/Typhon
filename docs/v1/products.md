@@ -7542,6 +7542,94 @@ Fix round 2 after the build (2026-12-20): nothing changed.
   physics that was tried and not kept. None was changed.
 - One number moved: the sparse fissure's coalesced share is 0.644 against 0.623 in this build.
 
+Step 5g-tail (2026-12-20): the conduit's balance weighs the coherent magma with its bubbles.
+
+- Owner decision (5f item 1): weigh the column with its bubbles (the drift-flux profile, the largest
+  root), so that a Hawaiian fountain ends sharply, as the record in step fountain-duration shows.
+- Changed:
+  - `Conduit.riseSpeed`: the rise speed is the largest root of B + W(u) − F(u) L_c = 0.
+    - B drives the column with its coherent magma bubble-free, as before.
+    - W(u) is what the bubbles take off the coherent column's weight at that speed
+      (`ConduitPressure.bubbleWeightPa`).
+    - F(u) L_c is the wall friction.
+  - Both the all-coherent pass (which sets the Darcy loss) and the fragmented pass use it.
+  - Below P₀, the pressure that holds a bubble-free column to the vent, the gassy branch flows on
+    to where it ends. Past that nothing flows, and the column stands bubble-free under the vent.
+  - The driving pressure reported is the wall friction F(u) L_c. The profile hung from the vent now
+    reaches the feed's pressure at the base.
+  - `Decline`: where the decline ends below P₀, its samples are taken over another base
+    (`Build.basePa`), not ln(P − P₀).
+  - `MagmaSystem.untilEnd`: the sub-step no longer halves towards P₀ where the flow goes on past
+    it. Before, it halved without end there (a hang at the fountain's end).
+- Cost:
+  - W is integrated in pressure, from the coherent top to the water's saturation pressure only, in
+    16 steps even in ln P.
+  - The gas share is found by Newton's steps in a bisection's bracket.
+  - The root starts from the bubble-free speed (from above below P₀), and stops at 1e-8 of the
+    speed or of the friction. That is about 3.5 profiles a root.
+  - Guided Hawaiian vent of the tests: a drain solve 26–33 µs against 12.8 µs before; a decline
+    built for the style 8–9 ms against 3.4 ms; the guided start 0.55–0.66 s against 0.41 s. The
+    searches that use them are spread over ticks as before.
+- Results, the guided Hawaiian of 2 h (30 s ticks, `GuidedModeTest`'s rig):
+  - The fountain shows to the end. The eruption ends at 7230 s; before, the vent oozed until
+    62,582 s.
+  - The last flow is 1.7 m³/s against 50 m³/s at the start.
+  - The branch ends 18.4 kPa under P₀. The column then stands 0.7 m under the vent. The record's
+    "several metres" of drainback (Mauna Ulu) is more than this.
+  - Plinian at 3e8 kg/s: Plinian to the end, 3600 s, last rate 9.1e7 kg/s.
+- Thresholds: the rows "the conduit's balance weighs the coherent magma with its bubbles" and "the
+  bubbles' weight integrated in pressure" in `docs/ai/subsurface-design.md` 2.12.
+
+Tests (targeted, `:core:test`):
+
+- Pass now: `PlumbingPdcTest.aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad`,
+  `CampaignTest` (8), `GuidedModeTest`'s duration checks, `MagmaSystemTest`, `StyleSolverTest`,
+  `ForecastTest`, `DrainbackTest`, `FissureSlotTest`.
+- Still failing, as before: `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` (the speed differs
+  now too), `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose`.
+- `PlumbingTephraTest.theThinningIsExponentialFromSubPlinianToPlinianRates` still fails: r² 0.84 at
+  3e8 kg/s (0.87 before, 0.99 before step fountain-duration).
+  - The eruption is Plinian for the whole hour now. The half-distance is 3.8 km (2.9 km before step
+    fountain-duration).
+  - The test reads `ground.tile(tx, tz)` for tx, tz in −200..200. `tile` takes block coordinates,
+    so that is the tiles over ±256 blocks (±2.6 km), each read 4096 times. The deposit runs past
+    that window. Not changed: a test's rig.
+- Fail on the premise of a tail or of a column at rest. None was changed:
+  - `PlumbingBombsTest.aVentInItsCrustingTailDrainsNothingBack`: 0 s of crusting tail. The vent
+    stops at 1.7 m³/s, uncrusted. The record (step fountain-duration) has no crusting tail after the
+    fountain, so the test's premise disagrees with it.
+  - `GuidedModeTest.theTimeAskedCountsWhileTheVentShowsTheStyle`: no style end inside the decline;
+    the vent is Hawaiian down to its end, so it does not "wane on after its fountain".
+  - `GuidedFissureTest.aYoungFissureEruptsTheRateAskedEvenBelowTheSteadyFreezingSpeed`: the
+    fissure asked for the hour has stopped when the hour is up ("it still erupts after the hour").
+  - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun`: 8.0e7 of 1.8e8 kg still in
+    the air at the end (1.25e8 thrown before). The fountain runs to the end of the run at full
+    height.
+  - `PlumbingBombsTest.aStoppedFountainsPondDrainsBackIntoItsVent`: the pond over the vent is 0.73 m
+    deep when the fountain stops, and 0.31 m twenty minutes later, still draining. The test waits
+    20 minutes.
+  - `ConduitAquiferTest.anOverpressuredConduitDrawsNoWaterAndAWaningOneDrawsIt`: its vent (500 m, 2
+    wt% water) fragments down to 1.3 MPa under P₀ and stops at 6.4e6 kg/s. The slow last steps
+    that drew water are gone.
+  - A column at rest is taken onto the gassy branch: it flows to the vent where its feed is within
+    the branch's reach under P₀.
+    - `ConduitAquiferTest.magmaRisingIntoTheFloodedHoleIsBrokenUpByTheWaterThere`: the branch
+      reaches 13.3 m of magma under P₀ (1.4e5 kg/s at 4.2 m/s at its end). The column standing 10 m
+      under the vent flows to it.
+    - `ManualHoldWetFillTest.theHoldTakesTheShallowestLevelWhoseWaterBreaksUpTheFlux`: the same
+      conduit, a level of 52 m found where 9.5 m was expected.
+    - `PlumbingControlTest.aSupplyHoldFillsTheSourceFromBelowAndItsMagmaLevelFollows`: the column
+      reaches the vent before the source reaches P₀.
+- Owner decisions (pending):
+  - Whether a column at rest takes the gassy branch. Recommended: no. A column at rest is a
+    solution too (R(0) = B < 0, and it is stable), so the system is bistable. Take the gassy branch
+    below P₀ only for a conduit that flows to the vent already, and keep a column at rest on its
+    rest until B > 0. That keeps the four tests above on their premise and the fountain's end.
+  - The tests whose window ends with the time asked (the young fissure, the ramparts, the pond, the
+    crusting tail, the style end): whether they run on past it, or change their premise.
+  - `PlumbingTephraTest`'s window.
+- The tick guard, the long tests and the game tests were not run.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
