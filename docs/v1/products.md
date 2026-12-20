@@ -8370,6 +8370,71 @@ P17c as built (2026-12-20): dome collapse, `products/DomeCollapse`.
   the gas and κ, the history, the shaking, the dome rule, the wake, the snapshot, the talus
   and the hot core's entry.
 
+P17d as built (2026-12-20): the air blast, `products/BlastWave`, `BlastHarm` and `Blasts`.
+
+- The wave: Kingery–Bulmash in Swisdak 1994's simplified fits (read again in full for this step,
+  his Tables 1, 3 and 5 as page images). W = E / 4.184 MJ per kg TNT, a hemispherical burst at
+  the block over the vent, sea level.
+- The fits are not extrapolated. No blast past Z 198.5. Past Z 40 the reflected pressure is
+  Glasstone & Dolan's weak-shock law (eq. 3.56.2) and the front runs at the speed of sound.
+  No impulse past Z 158.7.
+- Behind the front: wind and dynamic pressure by Rankine–Hugoniot (Glasstone § 3.55).
+  Glasstone's chapter 3 was fetched for this (fourmilab.ch, as chapters 5 and 12).
+- Energy:
+  - A Vulcanian: its gas expanding from the pressure under the plug to the air, adiabatic with
+    the dusty gas's heat-capacity ratio (`Vulcanian.blastJ`). The plug's lift is not in it.
+  - A phreatomagmatic explosion that is not contained: Sonder et al. 2022's share in the air,
+    1 % e^(−(d̄ − 4e-3)/6.47e-4), at most 1. One blast per band and step.
+- Bodies (`BlastHarm`, Glasstone Tables 12.38 and 12.49):
+  - Harm by the effective overpressure p + q (a body broadside in the open), lethal from 40 psi.
+  - The push is the blast wind's drag (§§ 12.41–12.44): Cd A/m × the incident impulse × q/p, at
+    most the wind, with the density currents' body.
+  - Thrown against a full block one step along the push: Table 12.49's impact harm. The two
+    harms combine as independent causes.
+- Windows, doors and masonry players placed: a face toward the burst takes the reflected
+  pressure, any other face the side-on, against `Walls.breakPa`. What breaks gets WRECK through
+  the ALTER writer. The scan runs chunk by chunk over the `Windows` registry within the reach, in
+  the products budget.
+- Hosts: `WorldRuntime.drainBlasts`. Paper `TyphonBlasts` and Fabric `FabricBlasts` apply each
+  blast to the players and mobs within 32 blocks of a player it reaches. On Folia each player's
+  scheduler takes its own region's mobs only.
+- New WORLD toggles `effects.blastHarm` and `effects.blastGlass`, both on.
+- Deleted: Paper `VolcanoExplosion` and `VolcanoExplosionSettings`, `VolcanoVent.explosion` and
+  `explode`, `explosion.size` and `explosion.damageSize`, `HostActions.Verb.DOME`, the
+  `erupt dome` node and `PaperActions.dome`, the bridge's held bomb counts. The legacy guard
+  (`NoRandomTest`) has no exemptions left.
+- Measured, the Soufrière Hills test plug (`VulcanianTest`): 1.40e12 J in the air, 335 t of TNT.
+  Its blast reaches 13.8 km. Effective overpressure is lethal within 170 m; the push passes
+  Table 12.49's lethal impact speed (6.4 m/s) within 360 m and 1 m/s within 790 m; a pane
+  facing the vent breaks out to 4.4 km.
+- Deviations from the plan:
+  - The push is the wind's drag, not incident impulse × area / mass. The plan's form treats the
+    overpressure that surrounds a body as a one-sided push: at 15 kPa side-on it gives 16 times
+    the wind's drag.
+  - Harm uses p + q, not the side-on peak alone (Glasstone § 12.32).
+  - `isExploding` on Paper is the vent's eruption style (which the core's classifier sets while
+    it drives the vent), not a read of the conduit.
+  - Hydrothermal explosions make no air blast yet.
+  - No altitude correction; the fits are for sea level (Sachs scaling, **verify**).
+  - What a blast breaks is not booked into the deposits; terrain does not shadow the wave; the
+    effects come at once, the arrival time is kept on the event for sounds (P28).
+  - Commit 2a16b785 deletes the two v0 files and does not build on its own; 6a07f8f0 completes it.
+- Tests: `BlastWaveTest` (Swisdak's Table 3 to 1 %, monotone in Z, cube-root scaling, Glasstone's
+  Table 3.07, Sonder's share), `BlastHarmTest` (Table 12.38 and 12.49 values; a pane facing a
+  2 kPa side-on blast breaks, edge-on or at 1 kPa it does not), `BlastsTest` (windows in range,
+  the switches, a buried and a contained blast, the scan in pieces), `VulcanianTest` (the blast
+  energy between the adiabatic and isothermal bounds), Paper `TyphonBlastsTest` (Folia guard),
+  Fabric `BlastGameTest` (push direction and size, harm, a facing pane wrecked; run by the
+  integration build). `CommandTreeTest`, `NoRandomTest`, `SettingsDocTest`, `VolcanoAutoStartTest`,
+  `PaperCommandsTest`, `PhreatomagmaticTest` and `ProductsEngineTest` pass.
+- Owner questions 3, 4 and 5, recommended answers taken (owner: pending review): Kingery–Bulmash
+  in Swisdak's fits replaces Kinney & Graham; windows break at the one 2.5 kPa threshold, on the
+  reflected pressure of a facing pane; `effects.blastHarm` and `effects.blastGlass` are separate
+  toggles, on by default, with Glasstone's long-pulse criteria flagged as conservative.
+- Thresholds rows added for the fits and their ends, the TNT equivalence, the wind, the
+  Vulcanian's blast energy, the buried share, one blast per band, the harm, the push, the
+  impact, the faces, what is not modelled, and the caps.
+
 ### P18: lava tubes, voids, skylights, inflation
 
 - Goal: drained tubes stay hollow; flows inflate.
