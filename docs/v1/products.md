@@ -8383,6 +8383,48 @@ P18a as built (2026-12-20): a standing roof, headspace and skylights in `LavaFie
   sections read again; Williams 2021 section 1.4. Not read, in the plan's list: Peterson et al.
   1994, Blair et al. 2017.
 
+P18b as built (2026-12-20): heat from the stream to the tube's roof, and the Keszthelyi benchmark.
+
+- Melt that moved in its last update under a crust that stands gives the crust's underside heat
+  by forced convection: q = Nu k ΔT / (2 × melt depth), ΔT the core over the solidus.
+- This applies under a roof over headspace and under the crust of a full tube that holds against
+  the drag. Still melt gives none; there the old Stefan rule stays.
+- The core pays q. The crust grows by what its top loses less q, or melts back from below where q
+  is larger; under a roof the melt rises with the roof's underside, so the headspace stays. A
+  crust that melts away entirely opens the column, and the heat left over warms the melt.
+- So a steady tube keeps a roof of fixed thickness instead of one growing as √t.
+- New `LavaConfig` values: `meltConductivityWPerMK` 0.9 (Keszthelyi 1994, appendix A.1.1) and
+  `streamNusselt` 4.86, the laminar duct value (flagged, verify: Shah & London 1978 not read;
+  Kerr 2001 replaces it once read).
+- Without a stream the arithmetic is the same as before: no lava test changed.
+- No viscous heating: the benchmark is within its band without it (flagged in 2.12).
+- Benchmark (`LavaTubeTest`, tagged long, about a minute): 3 m³/s of liquidus basalt down a walled
+  channel one cell (10 m) wide on a smooth 5 % slope, at 10 m a block. The ledger's veneer makes the
+  slope smooth; an ocean entry drains the end.
+  - The channel is roofed by hand after a day. On a channel this fast the crust is stirred back at
+    the shear rate and never stands by itself, and Keszthelyi's budget is of a mature tube.
+  - After ten days the core cools 0.81 °C/km (Keszthelyi Table 5-2: 0.44–1.2). Without the
+    stream's heat it is 0.4 °C/km and the roof grows as √t.
+  - The roof balance gives a steady roof of 1.2–1.3 m (Table 5-1: 1–3 m). A roof laid on 0.25 m
+    thick grew to 0.77 m, one 2.5 m thick melted back to 2.30 m.
+  - The first days are above the band: the ground under the tube is still cold (4 days: 1.0,
+    2 days: 1.3 °C/km).
+- Energy: a new test cools single cells and checks that the lava's heat, what went to the ground
+  and what the top gave off add up as before (to 1e-9). `LavaField.surfaceLossJ` counts the top's
+  loss for it (not saved).
+- Owner question 6, recommended answer taken (owner: pending review): a laminar duct Nusselt
+  number, flagged in 2.12, until Kerr 2001 is read.
+- Plan deviation: the plan's 1-cell ramp in blocks steps 10 m every 20 cells at 5 %; on such
+  stairs the lava ponds 5–20 m deep and no tube forms. The benchmark uses the ledger's veneer for
+  a smooth slope instead, and lays the roof on by hand (above).
+- Cost: one branch per cooled cell, and one exponential for each cell under a standing crust with
+  moving melt. No new engine. `LavaTickBenchmark` not run here.
+- Failures: none new. The 18 lava test failures from P16 fail with the same messages; so do
+  `BlockExpressionTest`, three `PlumbingBombsTest` cases, `RadianceTest` and `WorldRuntimeTest`
+  (also failing before this step). The tick guard was not run here.
+- Papers (D39): Keszthelyi 1994 thesis chapter 5 and appendix A.1.1 read again. Shah & London
+  1978 not read (REQUESTS.md); Kerr 2001 not available.
+
 ### P19: lava underfill, laze, rootless and littoral cones
 
 - Goal: lava into caves; lava meeting the sea.
