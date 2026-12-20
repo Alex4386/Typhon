@@ -7869,6 +7869,36 @@ Not changed: `Conduit`'s hot share for naming and forecasts keeps the hot-core v
 Thresholds: the launcher's shield row and the "launcher's shield is left out" row in
 `docs/ai/subsurface-design.md` 2.12.
 
+Step 5g-wall-creep (2026-12-20): a body's wall creeps by the granite law.
+
+- Owner decision (5f item 6): `Plumbing.WALL_VISCOSITY_PA_S` (1e19 Pa s at 700 °C, 300 kJ/mol) is
+  not in Jellinek & DePaolo 2003. Replace it with the wet Westerly granite law already used for
+  hot rock.
+- Paper (D39): Jellinek & DePaolo 2003, eqs. 4–12 and 19–21 and pp. 370–371 read again.
+
+Changed:
+
+- `Plumbing.wallViscosityPaS`: η = σ/(3 dε/dt) of the granite law
+  (`Seismicity.creepViscosityPaS`, shared with `maxwellS`), at the flow stress σ = 3/2 ΔP the
+  overpressure puts on the wall (eq. 21) and the roof's temperature.
+- `Plumbing.kinetics` and `CoarseSprint.creep` use it. The rest of the creep step is unchanged.
+- The constants `WALL_VISCOSITY_PA_S`, `WALL_ACTIVATION` and `WALL_REFERENCE_K` are gone.
+- Size: at 10 MPa the wall's viscosity is about 8e15 Pa s at 700 °C (1e19 before) and about
+  9e13 Pa s at 1000 °C (2e15 before). Cool walls stay stiff: the law falls off faster below
+  about 500 °C than the old pair did.
+
+Results:
+
+- `PlumbingChamberTest` (long) passes with the same numbers as before: 14 bodies, the largest
+  3523 cells.
+- `PlumbingSillLevelTest`, `PlumbingEnergySillsTest`, `CoarseSprintTest` (long), `SeismicityTest`,
+  `ForecastTest` and `PlumbingEnergyCoarseTest` pass.
+- The tick guard, the other long tests and the game tests were not run.
+
+Flags (thresholds row "wall creep" in `docs/ai/subsurface-design.md` 2.12): the granite law for
+every wall rock and outside the 546–740 °C it was measured at; the roof's temperature for the
+whole wall.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.

@@ -1443,7 +1443,8 @@ volatiles      dissolved H2O ≤ 0.411 sqrt(P_MPa) wt% (Wilson & Head 1981); CO2
                (Wallace & Edmonds 2011, (verify), flagged); exsolved gas by ideal gas per species
 outgassing     exsolved gas leaves through the roof with e-folding time 2R / v_Stokes(bubble) into
                GasField.injectSubsurface at the roof cells; through an open conduit in proportion to its openness
-wall creep     τ_r = η_wall(T_shell) / ΔP, η = 1e19 Pa·s at 700 °C, E_a = 3e5 J/mol (Jellinek & DePaolo 2003, (verify));
+wall creep     τ_r = η_wall(T_shell, ΔP) / ΔP, η = σ/(3 dε/dt), dε/dt = A exp(−G/RT) σ^n of wet Westerly granite at
+               σ = 3/2 ΔP (Hansen & Carter 1983 as Jellinek & DePaolo 2003, eqs. 19 and 21);
                the share τ_c/(τ_c + τ_r) of an excess is absorbed as inelastic growth (booked as uplift)
 rupture        P_over ≥ 2 × tensile(wall) at the nucleation point defined above → a dike nucleates there
 roof collapse  P_over ≤ −rock.roofStrength → PlumbingEvent.RoofCollapse(volume = withdrawn volume) (caldera hook)
@@ -1765,7 +1766,7 @@ Everything not derived. Material properties and published law coefficients are n
 | laccolith transition at R > depth | sills | physical criterion | roof bending overtakes elastic opening (Pollard & Johnson 1973, *(verify)*) |
 | `rock.roofStrength` 2e7 Pa | roof collapse | uncertain coefficient | rock-mass strength at km scale, order of magnitude; setting |
 | `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
-| wall creep 1e19 Pa·s at 700 °C, E_a 3e5 J/mol | reservoir growth | uncertain coefficients | Jellinek & DePaolo 2003 *(verify)* |
+| wall creep by the power law of wet Westerly granite (A = 2e-4 MPa^−1.9 s^−1, G = 141 kJ/mol, n = 1.9), η = σ/(3 dε/dt) at the flow stress σ = 3/2 ΔP and the roof's temperature | reservoir growth, `Plumbing.wallViscosityPaS`, `Seismicity.creepViscosityPaS` (step 5g-wall-creep; owner decision 5f item 6, 2026-12-20) | physical relation, flag | Jellinek & DePaolo 2003 eqs. 4, 19 and 21 and p. 370 (the law from Hansen & Carter 1983, measured at 546–740 °C), read in full. Flags: the granite law for every wall rock and outside 546–740 °C; the roof's temperature for the whole wall. Replaces 1e19 Pa s at 700 °C with 300 kJ/mol, which the paper does not give |
 | 0.5 × ΔT_w in the solidus, solidus clamp 700–1000 °C | `PhaseModel` | chosen fit | water lowers the solidus less than the liquidus; the clamp is the hephaestus 700 °C floor and the dry basalt solidus |
 | exponent b = 1 − 0.5 felsic(S) | melt-fraction curve | chosen fit | Huber et al. 2009 form *(verify)* |
 | Huppert–Sparks coefficient 0.1 | wall flux | published coefficient, unverified | *(verify)* |
