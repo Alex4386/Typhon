@@ -9532,6 +9532,82 @@ Owner decisions taken as recommended (owner: pending review):
 - Q7, disturbance factor: D = 0 for natural flanks, flagged. Broken ground gets the residual
   strength of failed cells instead (Reid et al. 2010), in P22c.
 
+#### As built, P22b
+
+The search over a volcano's ground, off the tick. Nothing asks for one yet: re-testing on change
+is P22c.
+
+- `products/flank/FlankSearch` (pure, on a worker): Scoops3D's coarse-to-fine box search (sec.
+  3.2, 5.3, read).
+  - Sizes in levels. Each level has columns twice as wide as the one before
+    (`FlankColumns.coarsen`) and takes masses of 200 to 800 of its columns. The smallest mass is
+    200 columns of the input grid; the largest is the footprint's area.
+  - Per level, a lattice of centres above the column middles, one column apart vertically, up to
+    twice the level's largest mass radius above the ground under each node.
+  - At a node the first radius is worked out directly (the sphere passes under the middles of 200
+    columns). It then grows by one column width until the largest mass reaches the level's
+    largest size or the grid's edge.
+  - A sphere is split into its separate masses (`Bishop3D.split`); up to 10, largest first, are
+    solved. A mass that touches the grid's edge or a column of unknown height is discarded.
+  - Coarse lattice 8 × the finest spacing, halved until a side has 8 nodes. Seeds are the nodes
+    that set a column's minimum; refinement stops when no column drops by more than 0.01 %, or at
+    the finest spacing of 4 columns.
+  - Result: lowest F and its volume per column, the global critical surface, and per compass
+    octant the lowest surface of each level (the lowest 3 kept).
+- `Bishop3D`: `split`, `solveMass` and the mass queries. Corner depths are worked out once per
+  sphere, a tile of 8 × 8 columns below the sphere is skipped, and where the ground lies below the
+  centre the crossing on a column side is the root of a quadratic instead of a bisection.
+- `products/flank/FlankSnapshot` (world's thread, budgeted pieces):
+  - The footprint: 16 rays from the vent, up to the top and down. A ray ends where the ground
+    rises again by a tenth of its drop (at least a block), or at 2048 blocks. Its base is the
+    first point within a tenth of the drop above its lowest point. The footprint is the farthest
+    base.
+  - The grid: the footprint plus 10 columns, at most 128 columns on a side, whole blocks wide.
+    Heights are the middle block's `surfaceY`.
+  - Each column's inputs come from `FlankStability.World.inputs`.
+- `products/flank/FlankStability`: requests per volcano, one search in flight each through
+  `Solvers`, results swapped in through the apply queue. A request while one waits or runs is
+  merged and served after. Stepped in the products engine's apply phase; `WorldRuntime` makes it
+  and forgets a deleted volcano.
+- Inputs until P22c (`WorldRuntime.flankInputs`): the site's crust kind at the ground's elevation,
+  `RockTable.slopeStrength` over the edifice's relief, dry. A loose kind gets c = 0 and
+  `stress.residualFriction` (flag).
+
+Measured:
+
+- Dry cones, λ 0.125 (Scoops3D table 6.6), `FlankSearchTest`:
+  - 30°, 40 m columns: F 2.322 against the chart's 2.329 (−0.3 %; Scoops3D 2.300), volume
+    4.90e8 m³ against 5.12e8.
+  - 50°, 20 m columns: F 1.590 against 1.564 (+1.7 %; Scoops3D 1.567).
+- Two runs give the same maps bit for bit; every octant of a cone has a surface.
+- `FlankStabilityTest`: a 300 m cone at 30° through the world's side. The snapshot took many
+  ticks of 200 units, never over 202; F 2.318; a second request during a search was merged and
+  then served; a volcano that is gone is not searched.
+- `FlankStabilityBenchmark` (16 threads, OpenJ9): the 30° cone on the largest grid, 128 columns,
+  takes 2.65 s on a worker: 5244 nodes, 30 423 spheres, 87 µs a sphere, F 2.309. The snapshot of
+  a 116-column grid costs 0.1 µs a column with a test world.
+
+Deviations and limits:
+
+1. Masses have 200 to 800 columns, not 200 to 500: the columns double in width from level to
+   level, which quadruples the count.
+2. Cost bounds, flagged: the finest lattice spacing is 4 columns (Scoops3D's sparse start, sec.
+   5.3.6) and the radius step one column. With a spacing of 2 the cones' F moved by under 0.6 %
+   at about four times the cost. A lattice band of 3 radii instead of 2 moved F by under 0.4 %.
+3. The search takes about 2.7 s, not the plan's 1 s. It runs on a worker; P22c re-searches only
+   the nodes near a change.
+4. Heights come from `surfaceY` on the tick, one point per column, not from the shared
+   `TerrainView`. The view holds only tiles that were asked for, and asking for a 4 km square
+   would build hundreds of tiles.
+5. The footprint's base is where 90 % of a ray's drop is done, inside the true toe (47 blocks
+   for a cone whose toe is at 52). The 10-column buffer covers the rest. Both shares are
+   choices, flagged.
+6. A piezometric surface on wider columns is the mean of the covered columns that have one,
+   where at least half do (flag).
+7. The strength uses H = the edifice's relief, not the relief of each trial mass (Hoek et al.
+   2002 eq. 19 asks for the slope height). Strength per trial mass is not done.
+8. Nothing requests a search in a live world yet, so the tick guard sees no change from P22b.
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
