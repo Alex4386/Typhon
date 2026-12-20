@@ -33,6 +33,29 @@ public final class FabricBombHits {
         return player.isCreative() || player.isSpectator();
     }
 
+    /** When each player last respawned after a death ({@link System#nanoTime}), for the punishing layer's grace. Server thread. */
+    private static final java.util.Map<java.util.UUID, Long> RESPAWNED = new java.util.HashMap<>();
+
+    /** A respawn after a death starts the punishing layer's grace (products P27a). */
+    static void respawned(java.util.UUID id, long nowNanos) {
+        RESPAWNED.put(id, nowNanos);
+    }
+
+    static void quit(java.util.UUID id) {
+        RESPAWNED.remove(id);
+    }
+
+    /**
+     * Whether the punishing layer may lean toward a player (products P27a): survival or adventure, not
+     * flying or gliding, alive, and past the respawn grace ({@code punishing.targets.respawnGraceSeconds},
+     * real seconds).
+     */
+    static boolean eligible(net.minecraft.world.entity.player.Player player, double graceS, long nowNanos) {
+        if (player.isCreative() || player.isSpectator() || player.getAbilities().flying || player.isFallFlying() || !player.isAlive()) return false;
+        Long respawned = RESPAWNED.get(player.getUUID());
+        return respawned == null || nowNanos - respawned >= graceS * 1e9;
+    }
+
     /** Whether something solid stands over the head of someone whose feet are at (x, y, z). */
     static boolean roofed(ServerLevel level, int x, int y, int z) {
         return level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) > y + 2;

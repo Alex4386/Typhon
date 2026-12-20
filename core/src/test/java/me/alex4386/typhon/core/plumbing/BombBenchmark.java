@@ -60,7 +60,7 @@ class BombBenchmark {
                     xs[i] = 5.5 + 4 * i;
                     ys[i] = PlumbingBombsTest.TOP;
                 }
-                t.players(8, ids, xs, ys, zs, new boolean[8]);
+                t.players(8, ids, xs, ys, zs, new boolean[8], new boolean[8]);
                 run.bombs.targets(t);
                 run.erupt(style, Double.NaN, 1);
                 BombField b = run.bombs;

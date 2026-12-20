@@ -8144,6 +8144,47 @@ Taken from the P25 plan's recommended answers; they bind the later substeps.
   - `effects.radiantIgnition`: radiant heat sets wood and plants alight (P29).
 - Decisions: D17.
 
+#### Owner decisions, P27 (owner: pending review)
+
+Taken from the P27 plan's recommended answers; they bind the later substeps.
+
+1. Sentient bombs scale the hit rate in the event tier instead of rejection sampling (there are no
+   single launches to reject). An eligible player in the open owes λ·(1+k)/(1+k·P_S), every other
+   target λ/(1+k·P_S). Bit-identical at k = 0; deposits never move.
+2. The PDC player tilt acts only where physics gives several candidates in the same re-test
+   (P17 dome-collapse sectors, P23 flank-collapse surfaces). The shallow-water lobe split is never
+   tilted.
+3. The collapse-sector tilt (D17) leans toward players, with the same eligibility and gate as the
+   bombs, not toward builds.
+4. Rock picks and geodes get their own `reward.rockPicks` and `reward.geodes` toggles (WORLD, off)
+   beside `reward.ores`. `punishing.enabled` gates only the player tilts.
+5. Netherrack is dropped from the v0 rock picks (it burns for ever). The rest keep their v0 shares
+   as flagged gameplay values.
+6. Geodes appear once a thick mafic flow's upper part has cooled below 60 °C; the Myr fill time is
+   skipped and flagged as gameplay. Minimum flow 5 m, shells of radius 1-2 blocks.
+7. `punishing.disclose` is on by default.
+8. P27e waits for P17 and P23 (track a); it runs last in track c.
+
+#### As built, P27a
+
+- Settings, each a gameplay value, inert while the gate is off:
+  - `punishing.enabled` (world, off);
+  - `punishing.bombs.playerOdds` (volcano, 0-3, 0.1);
+  - `punishing.targets.respawnGraceSeconds` (world, real s, 0-600, 60);
+  - `punishing.disclose` (world, on).
+- `BombTargets.players(...)` takes an `eligible` flag per player, and `View` copies it. Nothing
+  reads it yet (P27b will).
+- Eligible: survival or adventure, not flying or gliding, alive, past the respawn grace. The flag is
+  separate from `sheltered`; shelter still exempts creative and spectator players as before.
+- Paper: `TyphonBombHits.able` checks mode, flight, gliding and death. On Folia it runs on the
+  player's thread once a second (`ABLE`, next to `SHELTERED`). `onPlayerRespawn` records respawns
+  after a death (`RESPAWNED`, `System.nanoTime`); `viewers` applies the grace.
+- Fabric: `FabricBombHits.eligible` does the same on the server thread. Respawns come from
+  `ServerPlayerEvents.AFTER_RESPAWN`; a return from the End is not a death and starts no grace.
+- The grace runs on the wall clock (real seconds), not on the world's physical clock.
+- Tests: `BombHitsTest.aPassCopiesWhichPlayersAreEligible`, `SettingsDocTest`, and the Fabric
+  game test `creativeFlyingOrJustRespawnedPlayersAreNotEligible`.
+
 ### P28: eruption sounds and BlueMap markers
 
 - Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust

@@ -41,3 +41,9 @@ Bombs are often still partially molten upon landing:
 - Upon impact, residual lava may ooze from the bomb's interior
 - Lava cools into volcanic rock types according to the volcano's [lava composition](lava.md#silica-content)
 - Creates realistic impact sites with cooled volcanic formations
+
+## Gameplay options
+
+By default bombs follow physics only. The world setting `punishing.enabled` turns on a gameplay layer in which bombs
+hit players in the open a little more often (`punishing.bombs.playerOdds`). Players in creative or
+spectator, flying, gliding or just respawned are left out. See [settings](../settings.md).

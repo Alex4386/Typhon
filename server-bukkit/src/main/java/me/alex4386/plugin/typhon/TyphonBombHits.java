@@ -29,6 +29,29 @@ final class TyphonBombHits {
     /** Folia: whether each player had something solid over their head, as their own thread last saw it (once a second). */
     static final java.util.Map<java.util.UUID, Boolean> SHELTERED = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Folia: whether each player could be leaned toward ({@link #able}), as their own thread last saw it (once a second). */
+    static final java.util.Map<java.util.UUID, Boolean> ABLE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** When each player last respawned after a death ({@link System#nanoTime}), for the punishing layer's grace. */
+    static final java.util.Map<java.util.UUID, Long> RESPAWNED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Whether the punishing layer may lean toward the player apart from the respawn grace (products P27a):
+     * survival or adventure, not flying or gliding, alive. On the thread that owns the player.
+     */
+    static boolean able(Player player) {
+        org.bukkit.GameMode mode = player.getGameMode();
+        return (mode == org.bukkit.GameMode.SURVIVAL || mode == org.bukkit.GameMode.ADVENTURE)
+                && !player.isFlying() && !player.isGliding() && !player.isDead();
+    }
+
+    /** Whether a player who is {@code able} is past the respawn grace ({@code punishing.targets.respawnGraceSeconds}, real seconds). */
+    static boolean eligible(java.util.UUID id, boolean able, double graceS, long nowNanos) {
+        if (!able) return false;
+        Long respawned = RESPAWNED.get(id);
+        return respawned == null || nowNanos - respawned >= graceS * 1e9;
+    }
+
     /**
      * Whether something solid is over the player's head: the roof takes the bombs. Creative players and
      * spectators are not aimed at. On the thread that owns the player.

@@ -179,11 +179,38 @@ class BombHitsTest {
         assertEquals(2, t.roofCount());
     }
 
+    /** Products P27a: the punishing layer's eligibility goes with each player into a pass's copy, the roofs keep their order. */
+    @Test
+    void aPassCopiesWhichPlayersAreEligible() {
+        BombTargets t = new BombTargets();
+        t.roof(40, 5, 70, BombImpact.Cladding.GLASS, false);
+        t.roof(3, 5, 70, BombImpact.Cladding.GLASS, false);
+        t.roof(3, 4, 70, BombImpact.Cladding.GLASS, false);
+        UUID a = new UUID(0, 1), b = new UUID(0, 2), c = new UUID(0, 3);
+        t.players(3, new UUID[] {a, b, c, new UUID(0, 4)}, new double[] {1, 2, 3, 4}, new double[] {70, 70, 70, 70},
+                new double[] {5, 6, 7, 8}, new boolean[] {false, true, false, false}, new boolean[] {true, true, false, true});
+        BombTargets.View view = new BombTargets.View();
+        t.copy(view, new int[] {0, 0, 2, 0}, 1);
+        assertEquals(3, view.roofs);
+        assertEquals(3, view.rx[0]);
+        assertEquals(4, view.rz[0], "column order within the chunk");
+        assertEquals(5, view.rz[1]);
+        assertEquals(40, view.rx[2], "chunk order");
+        assertEquals(3, view.players, "only the n reported");
+        assertEquals(a, view.ids[0]);
+        assertEquals(c, view.ids[2]);
+        assertTrue(view.eligible[0], "eligible in the open");
+        assertTrue(view.eligible[1] && view.sheltered[1], "eligible under a roof: the flag stays apart from the shelter");
+        assertTrue(!view.eligible[2], "not eligible");
+        assertEquals(3, view.eligible.length, "a copy of the n reported, not the host's buffer");
+    }
+
     @Test
     void hitsNeverChangeTheDeposit() {
         Rig aimed = new Rig(true), blind = new Rig(false);
         for (int x = -20; x <= 20; x += 2) for (int z = -20; z <= 20; z += 2) aimed.targets.roof(x, z, TOP - 1, BombImpact.Cladding.TILE, true);
-        aimed.targets.players(1, new UUID[] {new UUID(0, 1)}, new double[] {12.5}, new double[] {TOP}, new double[] {0.5}, new boolean[] {false});
+        aimed.targets.players(1, new UUID[] {new UUID(0, 1)}, new double[] {12.5}, new double[] {TOP}, new double[] {0.5}, new boolean[] {false},
+                new boolean[] {false});
         for (Rig r : new Rig[] {aimed, blind}) {
             for (int i = 0; i < 3; i++) r.blast();
             r.settle();
@@ -231,7 +258,7 @@ class BombHitsTest {
         Rig rig = new Rig(true);
         UUID open = new UUID(0, 1), under = new UUID(0, 2);
         rig.targets.players(2, new UUID[] {open, under}, new double[] {12.5, 12.5}, new double[] {TOP, TOP}, new double[] {0.5, 0.5},
-                new boolean[] {false, true});
+                new boolean[] {false, true}, new boolean[] {false, false});
         for (int i = 0; i < 20; i++) rig.blast();
         rig.settle();
         double damage = 0;

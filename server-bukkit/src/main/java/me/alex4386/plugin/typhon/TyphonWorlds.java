@@ -504,9 +504,12 @@ public final class TyphonWorlds implements Listener {
 
     private static UUID[] playerIds = new UUID[0];
     private static double[] playerX = new double[0], playerY = new double[0], playerZ = new double[0];
-    private static boolean[] sheltered = new boolean[0];
+    private static boolean[] sheltered = new boolean[0], eligible = new boolean[0];
 
-    /** Where the world's players are: block expression writes what is nearest to one first, and bombs aim at those in the open. */
+    /**
+     * Where the world's players are: block expression writes what is nearest to one first, and bombs aim at those in the open.
+     * Also whether the punishing layer may lean toward each (products P27a).
+     */
     private static void viewers(World world, WorldRuntime runtime) {
         List<org.bukkit.entity.Player> players = world.getPlayers();
         int n = 0;
@@ -521,7 +524,10 @@ public final class TyphonWorlds implements Listener {
             playerY = new double[viewerX.length];
             playerZ = new double[viewerX.length];
             sheltered = new boolean[viewerX.length];
+            eligible = new boolean[viewerX.length];
         }
+        double graceS = runtime.settings.get(me.alex4386.typhon.core.settings.Settings.PUNISHING_RESPAWN_GRACE);
+        long now = System.nanoTime();
         for (org.bukkit.entity.Player player : players) {
             if (n == viewerX.length) break;
             Location at = player.getLocation();
@@ -535,10 +541,13 @@ public final class TyphonWorlds implements Listener {
             // something solid over the head: the roof takes the bombs (Folia: as the player's thread last saw it)
             sheltered[n] = TyphonMultithreading.isPaperMultithread ? TyphonBombHits.SHELTERED.getOrDefault(player.getUniqueId(), true)
                     : TyphonBombHits.sheltered(player);
+            boolean able = TyphonMultithreading.isPaperMultithread ? TyphonBombHits.ABLE.getOrDefault(player.getUniqueId(), false)
+                    : TyphonBombHits.able(player);
+            eligible[n] = TyphonBombHits.eligible(player.getUniqueId(), able, graceS, now);
             n++;
         }
         runtime.viewers(n, viewerX, viewerY, viewerZ);
-        runtime.bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered);
+        runtime.bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered, eligible);
     }
 
     /** Water that magma boiled off: a puff of steam where each block was, by the thread that owns the place. */
@@ -689,6 +698,15 @@ public final class TyphonWorlds implements Listener {
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         TyphonInspect.stop(event.getPlayer());
         TyphonBombHits.SHELTERED.remove(event.getPlayer().getUniqueId());
+        TyphonBombHits.ABLE.remove(event.getPlayer().getUniqueId());
+        TyphonBombHits.RESPAWNED.remove(event.getPlayer().getUniqueId());
+    }
+
+    /** A respawn after a death starts the punishing layer's grace (products P27a). On the player's thread. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerRespawn(org.bukkit.event.player.PlayerRespawnEvent event) {
+        if (event.getRespawnReason() == org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.DEATH)
+            TyphonBombHits.RESPAWNED.put(event.getPlayer().getUniqueId(), System.nanoTime());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

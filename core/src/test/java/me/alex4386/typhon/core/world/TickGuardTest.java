@@ -529,7 +529,7 @@ class TickGuardTest {
                 zs[i] = vz + 0.5;
                 ys[i] = runtime.surfaceY(vx + 10 + 3 * i, vz) + 1;
             }
-            runtime.bombTargets.players(8, ids, xs, ys, zs, new boolean[8]);
+            runtime.bombTargets.players(8, ids, xs, ys, zs, new boolean[8], new boolean[8]);
             long[] hits = {0};
             for (int i = 0; i < 1200; i++) {
                 g.tick(runtime);

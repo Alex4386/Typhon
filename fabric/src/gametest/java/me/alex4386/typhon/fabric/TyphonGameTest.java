@@ -1566,6 +1566,32 @@ public class TyphonGameTest {
     }
 
     /**
+     * Products P27a: the punishing layer may lean only toward a player in survival or adventure who is
+     * neither flying nor gliding and is past the respawn grace.
+     */
+    @GameTest
+    public void creativeFlyingOrJustRespawnedPlayersAreNotEligible(GameTestHelper helper) {
+        long now = System.nanoTime();
+        net.minecraft.world.entity.player.Player walker = helper.makeMockPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        helper.assertTrue(FabricBombHits.eligible(walker, 60, now), "survival on foot: eligible");
+        helper.assertTrue(FabricBombHits.eligible(helper.makeMockPlayer(net.minecraft.world.level.GameType.ADVENTURE), 60, now), "adventure: eligible");
+        helper.assertTrue(!FabricBombHits.eligible(helper.makeMockPlayer(net.minecraft.world.level.GameType.CREATIVE), 60, now), "creative: not eligible");
+        helper.assertTrue(!FabricBombHits.eligible(helper.makeMockPlayer(net.minecraft.world.level.GameType.SPECTATOR), 60, now), "spectator: not eligible");
+        net.minecraft.world.entity.player.Player flyer = helper.makeMockPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        flyer.getAbilities().flying = true;
+        helper.assertTrue(!FabricBombHits.eligible(flyer, 60, now), "flying: not eligible");
+        FabricBombHits.respawned(walker.getUUID(), now);
+        try {
+            helper.assertTrue(!FabricBombHits.eligible(walker, 60, now + 59_000_000_000L), "59 s after a respawn: still in the grace");
+            helper.assertTrue(FabricBombHits.eligible(walker, 60, now + 60_000_000_000L), "60 s after: eligible again");
+            helper.assertTrue(FabricBombHits.eligible(walker, 0, now), "no grace: eligible at once");
+        } finally {
+            FabricBombHits.quit(walker.getUUID());
+        }
+        helper.succeed();
+    }
+
+    /**
      * Products P5: a player's blocks are told to the bomb targets as they are placed, and a bomb hit core
      * fired breaks a roof (its mark goes with it), lights one that burns, and hurts and sets alight a
      * player in the open; natural ground is never touched.

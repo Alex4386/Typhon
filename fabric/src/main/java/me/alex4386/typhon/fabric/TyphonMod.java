@@ -242,6 +242,11 @@ public final class TyphonMod implements ModInitializer {
             FabricAshFog.quit(handler.player);
             FabricEffects.quit(handler.player);
             FabricRemote.left(handler.player.getUUID());
+            FabricBombHits.quit(handler.player.getUUID());
+        });
+        // a respawn after a death starts the punishing layer's grace (products P27a); a return from the End is no death
+        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (!alive) FabricBombHits.respawned(newPlayer.getUUID(), System.nanoTime());
         });
         FabricInspect.register();
         // a raft's top saved by an autosave goes as it loads (products P15d)
@@ -386,9 +391,12 @@ public final class TyphonMod implements ModInitializer {
     private static int[] viewerX = new int[8], viewerY = new int[8], viewerZ = new int[8];
     private static java.util.UUID[] playerIds = new java.util.UUID[0];
     private static double[] playerX = new double[0], playerY = new double[0], playerZ = new double[0];
-    private static boolean[] sheltered = new boolean[0];
+    private static boolean[] sheltered = new boolean[0], eligible = new boolean[0];
 
-    /** Where the dimension's players are: block expression writes what is nearest to one first, and the geothermal effects are made around them. */
+    /**
+     * Where the dimension's players are: block expression writes what is nearest to one first, and the geothermal effects are made around them.
+     * Also whether bombs find each in the open, and whether the punishing layer may lean toward each (products P27a).
+     */
     private static void viewers(Dimension in) {
         List<ServerPlayer> players = in.level().players();
         if (viewerX.length < players.size()) {
@@ -402,7 +410,10 @@ public final class TyphonMod implements ModInitializer {
             playerY = new double[viewerX.length];
             playerZ = new double[viewerX.length];
             sheltered = new boolean[viewerX.length];
+            eligible = new boolean[viewerX.length];
         }
+        double graceS = in.runtime().settings.get(me.alex4386.typhon.core.settings.Settings.PUNISHING_RESPAWN_GRACE);
+        long now = System.nanoTime();
         int n = 0;
         for (ServerPlayer player : players) {
             viewerX[n] = player.getBlockX();
@@ -413,10 +424,11 @@ public final class TyphonMod implements ModInitializer {
             playerY[n] = player.getY();
             playerZ[n] = player.getZ();
             sheltered[n] = FabricBombHits.sheltered(in.level(), player);
+            eligible[n] = FabricBombHits.eligible(player, graceS, now);
             n++;
         }
         in.runtime().viewers(n, viewerX, viewerY, viewerZ);
-        in.runtime().bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered);
+        in.runtime().bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered, eligible);
     }
 
     /** Water that magma boiled off: a puff of steam and a hiss where each block was. */

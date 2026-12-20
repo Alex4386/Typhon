@@ -33,7 +33,7 @@ public final class BombTargets {
     private int players;
     private UUID[] ids = new UUID[0];
     private double[] px = new double[0], py = new double[0], pz = new double[0];
-    private boolean[] sheltered = new boolean[0];
+    private boolean[] sheltered = new boolean[0], eligible = new boolean[0];
 
     /** What {@link #roofAt} answers for a column without a roof. */
     public static final long NO_ROOF = Long.MIN_VALUE;
@@ -127,13 +127,19 @@ public final class BombTargets {
         return roofCount > 0 || players > 0;
     }
 
-    /** The players of the world now: where they stand (blocks) and whether something solid is over their head. */
-    public synchronized void players(int n, UUID[] ids, double[] xs, double[] ys, double[] zs, boolean[] sheltered) {
+    /**
+     * The players of the world now: where they stand (blocks), whether something solid is over their head,
+     * and whether the punishing layer may lean toward them (products P27a; the host decides: survival or
+     * adventure, not flying or gliding, alive, past {@code punishing.targets.respawnGraceSeconds}). Nothing
+     * reads {@code eligible} while {@code punishing.enabled} is off.
+     */
+    public synchronized void players(int n, UUID[] ids, double[] xs, double[] ys, double[] zs, boolean[] sheltered, boolean[] eligible) {
         this.ids = Arrays.copyOf(ids, n);
         this.px = Arrays.copyOf(xs, n);
         this.py = Arrays.copyOf(ys, n);
         this.pz = Arrays.copyOf(zs, n);
         this.sheltered = Arrays.copyOf(sheltered, n);
+        this.eligible = Arrays.copyOf(eligible, n);
         this.players = n;
     }
 
@@ -146,6 +152,8 @@ public final class BombTargets {
         UUID[] ids = new UUID[0];
         double[] px = new double[0], py = new double[0], pz = new double[0];
         boolean[] sheltered = new boolean[0];
+        /** Whether the punishing layer may lean toward each player ({@link BombTargets#players}). */
+        boolean[] eligible = new boolean[0];
         /** Chunks looked at and roofs copied by the last {@link #copy}: its work. */
         int work;
         private final LongArrayList keys = new LongArrayList();
@@ -224,5 +232,6 @@ public final class BombTargets {
         view.py = py;
         view.pz = pz;
         view.sheltered = sheltered;
+        view.eligible = eligible;
     }
 }

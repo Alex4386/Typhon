@@ -128,6 +128,35 @@ public final class Settings {
     public static final Setting REWARD_ORES = register(Setting.toggle("reward.ores", Scope.WORLD, false,
             "Reward layer: the deep magma of every volcano is fertile (rich in copper, gold and sulfur), so more ore forms"));
 
+    // ---- the punishing layer (products P27) ------------------------------------------------------
+
+    /**
+     * Gameplay value, not physics: the gate of the player tilts (products P27). Off, nothing of the layer
+     * is read and the world runs as without it. Rewards have their own {@code reward.*} toggles.
+     */
+    public static final Setting PUNISHING_ENABLED = register(Setting.toggle("punishing.enabled", Scope.WORLD, false,
+            "Punishing layer: hazards lean toward players in the open (gameplay, not physics)"));
+
+    /**
+     * Gameplay value, not physics: k of the sentient-bomb tilt (products P27b). An eligible player in the
+     * open owes (1 + k) / (1 + k·P_S) times the natural hits. Inert while {@link #PUNISHING_ENABLED} is off.
+     */
+    public static final Setting PUNISHING_BOMBS_PLAYER_ODDS = register(Setting.number("punishing.bombs.playerOdds",
+            Apply.LIVE, Scope.VOLCANO, 0, 3, 0.1, "×",
+            "Punishing layer: how much more often bombs hit a player in the open than physics alone gives"));
+
+    /**
+     * Gameplay value, not physics: real seconds after a respawn in which the tilts pass a player by (products
+     * P27a). The hosts read it when they report the players. Inert while {@link #PUNISHING_ENABLED} is off.
+     */
+    public static final Setting PUNISHING_RESPAWN_GRACE = register(Setting.number("punishing.targets.respawnGraceSeconds",
+            Apply.LIVE, Scope.WORLD, 0, 600, 60, "s",
+            "Punishing layer: real seconds after a respawn in which a player is not leaned toward"));
+
+    /** Gameplay value: the inspect tool says the punishing layer is on and shows its odds (products P27). Inert while the gate is off. */
+    public static final Setting PUNISHING_DISCLOSE = register(Setting.toggle("punishing.disclose", Scope.WORLD, true,
+            "Punishing layer: the inspect tool shows that the layer is on and its odds"));
+
     // ---- budgets --------------------------------------------------------------------------------
 
     /** Wall time per server tick that the subsurface engines of all worlds may use together. */
