@@ -45,8 +45,6 @@ public final class Reservoir implements MagmaFeed, Body {
     public double excessM3;
     /** Crystals that settled out of the pool and are not yet in floor cells (m³). */
     double settledM3;
-    /** Volume erupted since the body was last at rest (m³): what a foundering roof falls into. */
-    double withdrawnM3;
     /** NaN, or the overpressure a user holds the reservoir at (Pa). */
     public double holdPressurePa = Double.NaN;
     /** A recharge a guided eruption's duration target holds (m³/s of the pool's magma), booked as held; 0: none. */
@@ -73,7 +71,7 @@ public final class Reservoir implements MagmaFeed, Body {
     double compressibilityPerPa = 3.5e-10;
     private double cachedPa = Double.NaN;
     MagmaBudget budget;
-    boolean stale = true, collapsed;
+    boolean stale = true;
 
     Reservoir(int id) {
         this.id = id;
@@ -178,7 +176,6 @@ public final class Reservoir implements MagmaFeed, Body {
 
     @Override
     public void withdraw(double m3, VentOutput out) {
-        withdrawnM3 += m3;
         if (m3 > 0 && volumeM3 > 0) {
             // the metals leave with the lava: the bulk, and the share of what floats in the pool
             erupted.add(Segregation.contents(magma, m3 * magma.density()));
@@ -286,7 +283,6 @@ public final class Reservoir implements MagmaFeed, Body {
         o.add("magma", Plumbing.magma(magma));
         o.addProperty("excessM3", excessM3);
         o.addProperty("settledM3", settledM3);
-        o.addProperty("withdrawnM3", withdrawnM3);
         o.addProperty("pressureHeld", holdPressurePa == holdPressurePa);
         o.addProperty("holdPressurePa", holdPressurePa == holdPressurePa ? holdPressurePa : 0);
         o.addProperty("holdState", holdState);
@@ -308,13 +304,12 @@ public final class Reservoir implements MagmaFeed, Body {
     }
 
     static Reservoir fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ", "phases");
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ", "phases");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
         r.composed = true;
         r.excessM3 = Json.number(o, "excessM3");
         r.settledM3 = Json.number(o, "settledM3");
-        r.withdrawnM3 = Json.number(o, "withdrawnM3");
         r.holdPressurePa = Json.bool(o, "pressureHeld") ? Json.number(o, "holdPressurePa") : Double.NaN;
         r.holdState = Json.bool(o, "holdState");
         double held = Json.number(o, "heldC");

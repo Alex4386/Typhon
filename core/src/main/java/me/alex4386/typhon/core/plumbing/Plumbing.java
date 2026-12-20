@@ -239,6 +239,8 @@ public final class Plumbing {
     private int stepFailures;
     /** Where the rock around this volcano breaks; made again when what it was made from changes. */
     private Seismicity seismicity;
+    /** The ring faults the cascade broke over this volcano's bodies, by reservoir id ({@link Caldera}). */
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectAVLTreeMap<Caldera> calderas = new it.unimi.dsi.fastutil.ints.Int2ObjectAVLTreeMap<>();
     private Object[] seismicityMadeOf;
     private boolean silent;
     private Unrest unrest = Unrest.QUIET;
@@ -438,12 +440,6 @@ public final class Plumbing {
     /** Events that come by the dozen: quakes and phreatomagmatic explosions. */
     private static boolean swarm(PlumbingEvent e) {
         return e instanceof PlumbingEvent.Quake || e instanceof PlumbingEvent.PhreatomagmaticExplosion;
-    }
-
-    /** A roof collapse is told to the campaign before it is queued (the host may drain it first). */
-    private void collapsed(PlumbingEvent.RoofCollapse e) {
-        if (campaign != null) campaign.collapsed(e.volumeM3());
-        event(e);
     }
 
     /**
@@ -2459,6 +2455,7 @@ public final class Plumbing {
             deliveredMeanM3PerS += (delivered / slow - deliveredMeanM3PerS) * Math.min(1, slow / window);
         }
         seismic(work, domain);
+        calderas(work, domain);
         unrest(slow);
         if (sprinting) {
             sprintDoneS += slow;
@@ -2583,9 +2580,55 @@ public final class Plumbing {
         return now;
     }
 
+    /** A shear failure in the reach of one of the bodies: its ring is traced again ({@link Caldera}). */
+    private void broke(Seismicity.Rupture f, ScaleDomain domain) {
+        double block = domain.scale.horizontalMetresPerBlock();
+        for (int i = 0; i < world.finder.reservoirs.size(); i++) {
+            Reservoir r = world.finder.reservoirs.get(i);
+            if (r.ownerUid != uid || r.cells() == 0 || !(r.volumeM3 > 0)) continue;
+            if (!Caldera.inReach(f.x() + 0.5, f.z() + 0.5, f.elevationM(), r.centreX, r.centreZ, r.centreM, radiusM(r.volumeM3),
+                    surfaceM(r.centreX, r.centreZ, domain), block)) continue;
+            Caldera c = calderas.get(r.id);
+            if (c == null) calderas.put(r.id, c = new Caldera(r.id));
+            c.due = true;
+        }
+    }
+
+    /**
+     * Traces again, within the budget, the rings of the bodies the cascade broke rock around. A trace
+     * under way is finished first; failures that came during it start another. A body that is gone
+     * takes its ring with it. Runs whether or not a conduit erupts: the cascade decides, not the vent.
+     */
+    private void calderas(StepBudget work, ScaleDomain domain) {
+        if (calderas.isEmpty()) return;
+        for (java.util.Iterator<Caldera> it = calderas.values().iterator(); it.hasNext(); ) {
+            Caldera c = it.next();
+            Reservoir r = world.finder.byId(c.reservoirId);
+            if (r == null || r.ownerUid != uid || r.cells() == 0 || !(r.volumeM3 > 0)) {
+                it.remove();
+                continue;
+            }
+            if (c.trace == null) {
+                if (!c.due) continue;
+                c.due = false;
+                c.trace = new Caldera.Trace(world.stress, domain.grid.shift, domain.scale, (x, z) -> world.surfaceM(domain, x, z), r.centreX, r.centreZ,
+                        r.centreM, radiusM(r.volumeM3), surfaceM(r.centreX, r.centreZ, domain));
+            }
+            if (!c.trace.step(work)) return;
+            c.take(c.trace);
+            c.trace = null;
+        }
+    }
+
+    /** The ring fault the cascade broke over a reservoir, or null where it broke none near it yet. */
+    public Caldera caldera(int reservoirId) {
+        return calderas.get(reservoirId);
+    }
+
     /** A failure of the crust is a quake; unless a body's own opening already moved the ground for it, its slip or opening does. */
     private void quake(Seismicity.Rupture r, boolean moveGround, ScaleDomain domain) {
         stepFailures++;
+        if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) broke(r, domain);
         if (!silent) failures++; // a sprint is silent: the next poll feels nothing of it
         event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
         if (!moveGround) return;
@@ -3803,11 +3846,8 @@ public final class Plumbing {
                 r.excessM3 -= moved - left;
                 r.changed();
             } else if (r.excessM3 < 0 && !erupting) {
-                // what an eruption took beyond the elastic store came out of the top of the body
-                if (p <= -settings.get(Settings.ROCK_ROOF_STRENGTH) && !r.collapsed) {
-                    r.collapsed = true;
-                    collapsed(new PlumbingEvent.RoofCollapse(r.id, r.withdrawnM3));
-                }
+                // what an eruption took beyond the elastic store came out of the top of the body: the roof stopes or sags into it.
+                // Whether a ring fault instead lets a piston drop is not tested here: the cascade breaks the ring ({@link Caldera})
                 double take = world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
                 r.excessM3 += take;
                 budget.energy(MagmaBudget.REFILLED, world.cells.lastRefilledJ);
@@ -3815,10 +3855,6 @@ public final class Plumbing {
                 r.pendingJ += world.cells.lastTakenJ + world.cells.lastRefilledJ - take * world.cells.enthalpyJPerM3(r.magma);
                 r.changed();
             }
-        }
-        if (r.excessM3 >= 0 && !erupting) {
-            r.collapsed = false;
-            r.withdrawnM3 = 0;
         }
         if (r.overpressurePa() >= r.ruptureLimitPa) nucleate(r, domain);
     }
@@ -4514,6 +4550,9 @@ public final class Plumbing {
             list.add(saved);
         }
         o.add("reservoirs", list);
+        list = new JsonArray();
+        for (Caldera c : calderas.values()) list.add(c.toJson());
+        o.add("calderas", list);
         JsonObject holds = new JsonObject();
         holds.addProperty("dikes", holdDikes);
         o.add("holds", holds);
@@ -4585,7 +4624,7 @@ public final class Plumbing {
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        ArrayList<String> keys = new ArrayList<>(List.of("site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget",
+        ArrayList<String> keys = new ArrayList<>(List.of("site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "calderas", "holds", "budget",
                 "sprint", "aged", "phreatomagmatic", "building", "state"));
         if (o.has("leftover")) keys.add("leftover");
         if (o.has("campaign")) keys.add("campaign");
@@ -4651,6 +4690,11 @@ public final class Plumbing {
             r.ownerUid = uid;
             r.budget = budget;
             world.finder.restore(r);
+        }
+        calderas.clear();
+        for (JsonElement e : Json.array(o, "calderas")) {
+            Caldera c = Caldera.fromJson(object(e));
+            calderas.put(c.reservoirId, c);
         }
         conduits.clear();
         conduitStep = null;
