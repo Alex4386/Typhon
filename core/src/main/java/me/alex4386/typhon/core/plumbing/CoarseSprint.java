@@ -1113,8 +1113,7 @@ final class CoarseSprint {
         double pa = bodyPressurePa();
         if (!(pa > 0)) return;
         int roof = Math.min(layers - 1, lastBodyTop + 1);
-        double wallK = t[at(roof, 0)] + 273.15;
-        double viscosity = Plumbing.WALL_VISCOSITY_PA_S * Math.exp(Plumbing.WALL_ACTIVATION / Magma.GAS_CONSTANT * (1 / wallK - 1 / Plumbing.WALL_REFERENCE_K));
+        double viscosity = Plumbing.wallViscosityPaS(pa, t[at(roof, 0)]);
         double moved = bodyExcessM3 * -Math.expm1(-dtS * pa / viscosity);
         if (!(moved > 0)) return;
         bodyExcessM3 -= moved;

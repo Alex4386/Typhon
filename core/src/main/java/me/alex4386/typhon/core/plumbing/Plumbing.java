@@ -126,8 +126,16 @@ public final class Plumbing {
     static final double RESERVOIR_BUBBLE_M = 1e-3;
     /** Density contrast of settling crystals (kg/m³), Richardson–Zaki exponent of hindered settling. */
     static final double CRYSTAL_CONTRAST = 300, HINDERED_EXPONENT = 4.65;
-    /** Creep of the wall rock: viscosity at 700 °C (Pa s) and activation energy (J/mol). */
-    static final double WALL_VISCOSITY_PA_S = 1e19, WALL_ACTIVATION = 3e5, WALL_REFERENCE_K = 973.15;
+    /**
+     * Effective viscosity (Pa s) of a body's wall rock at its overpressure {@code overpressurePa} and the
+     * temperature {@code wallC} (°C) of its roof: the power-law creep of wet Westerly granite (Hansen &amp;
+     * Carter 1983, as Jellinek &amp; DePaolo 2003, eq. 19, use it for chamber walls), at the flow stress
+     * σ = 3/2 ΔP the overpressure puts on the wall (their eq. 21). Flagged: the granite law for every wall
+     * rock, also outside the 546–740 °C it was measured at; the roof's temperature for the whole wall.
+     */
+    static double wallViscosityPaS(double overpressurePa, double wallC) {
+        return Seismicity.creepViscosityPaS(1.5 * overpressurePa, wallC);
+    }
     /**
      * A dike whose plane dips less than this stops rising and settles (where a sill may open): the
      * sheet then runs further than it rises, and the sill is the closer of the two forms this model has
@@ -3647,8 +3655,7 @@ public final class Plumbing {
         if (r.holdPressurePa != r.holdPressurePa) {
             if (r.excessM3 > 0 && p > 0 && dtS > 0) {
                 // the wall creeps: what is stored elastically makes room for itself in the roof
-                double wallK = world.heat.temperatureC(r.roofX, r.roofY + 1, r.roofZ) + 273.15;
-                double viscosity = WALL_VISCOSITY_PA_S * Math.exp(WALL_ACTIVATION / Magma.GAS_CONSTANT * (1 / wallK - 1 / WALL_REFERENCE_K));
+                double viscosity = wallViscosityPaS(p, world.heat.temperatureC(r.roofX, r.roofY + 1, r.roofZ));
                 double moved = r.excessM3 * -Math.expm1(-dtS * p / viscosity);
                 double left = world.cells.intrude(r.roofX, r.roofY, r.roofZ, moved, m, world.topY(domain, r.roofX, r.roofZ));
                 budget.energy(MagmaBudget.DISPLACED, world.cells.lastDisplacedJ);

@@ -1658,9 +1658,18 @@ public final class Seismicity {
      * had when it was last tested.
      */
     static double maxwellS(double flowPa, double temperatureC, double youngPa) {
+        return creepViscosityPaS(flowPa, temperatureC) / youngPa;
+    }
+
+    /**
+     * Effective viscosity (Pa s) of hot rock at the flow stress {@code flowPa} and the temperature
+     * {@code temperatureC}: η = σ/(3 dε/dt) with the granite law ({@link #CREEP_A}; Jellinek &amp; DePaolo
+     * 2003, p. 370). +∞ where there is no stress or no temperature.
+     */
+    public static double creepViscosityPaS(double flowPa, double temperatureC) {
         if (!(flowPa > 0) || temperatureC != temperatureC) return Double.POSITIVE_INFINITY;
         double rate = CREEP_A * Math.exp(-CREEP_ACTIVATION / (GAS_CONSTANT * (temperatureC + 273.15))) * Math.pow(flowPa / 1e6, CREEP_N);
-        return flowPa / (3 * youngPa * rate);
+        return flowPa / (3 * rate);
     }
 
     /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */
