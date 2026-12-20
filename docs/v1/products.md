@@ -8208,6 +8208,39 @@ Taken from the P27 plan's recommended answers; they bind the later substeps.
   and roofs owe at most the natural rate, roofs exactly λ/E[w]; deposit unchanged and replay
   identical) and `InspectorTest.theOverviewDisclosesThePunishingLayerWhereItIsOn`.
 
+#### As built, P27c
+
+- `reward.rockPicks` (world, off), beside `reward.ores`. Not under `punishing.enabled`.
+- Four kinds appended to `BlockKind`: AMETHYST, QUARTZ, CRYING_OBSIDIAN, QUARTZ_ORE. Each is the vanilla
+  block it is named after (`amethyst_block`, `quartz_block`, `crying_obsidian`, `nether_quartz_ore`).
+- Plan correction: the plan had them read back as the rock they stand in. That would make them stand-ins,
+  and every stand-in needs a mod block (`PaletteTest.everyStandInHasAModBlock`). So they read back as
+  themselves, and `RockTable` gives each the row of its rock: amethyst, quartz and nether quartz ore
+  rhyolite's, crying obsidian obsidian's. They heat and melt as that rock.
+- `reward/RockPicks.pick(kind, silica, source, x, y, z, seed)`: one `StateHash` number per block
+  (`RockPicks.SEED`, stream `0x27C`), compared with the v0 shares. The shares and cuts are named
+  constants, flagged in the thresholds table:
+  - bombs: only juvenile bombs in air (SCORIA, RED_SCORIA). Not a steam blast's lithics, not
+    hyaloclastite. Below 57 wt% nether quartz ore 1e-4; from 70 wt% amethyst 0.10, nether quartz ore
+    0.09, quartz 0.01; nothing between.
+  - lava: crying obsidian 0.10 of obsidian; quartz 0.01 in andesite, dacite or rhyolite from 65 wt%,
+    0.02 from 69 wt%; amethyst 0.05 from 77 wt%. Basaltic lava none.
+  - netherrack is dropped (owner decision 5).
+- Hooks:
+  - `LavaField.sync`, the solid branch: the block above the floor is picked. The floor block a flow
+    turns to lava rock is not. The ledger keeps the rock; the reads cache gets the placed block
+    (`LavaWorld.written(cell, rock, shown)`).
+  - `DepositLedger.drain`: a block of a BALLISTIC layer is picked; the layer keeps its kind.
+    `DepositLedger.Context.rockPicks()` reads the setting; `LavaWorld.rockPicks` is set by `WorldRuntime`.
+  - Both read the setting once per call. Off, no pick is asked for.
+- Paper: the picks count as a flow's blocks for the vent bookkeeping (`TyphonWorlds.Router`).
+- Tests: `RockPicksTest` (shares by silica class over 10^5 blocks; deterministic per seed; only
+  juvenile bombs and lava rock; vanilla ids that read back as themselves with their rock's row;
+  bombs drained through the ledger with the picks on and off: same layers, blocks differ only by the
+  hash's pick; a rhyolite dome frozen with the picks on and off: same `stateHash` and deposit, blocks
+  differ only by the hash's pick). The Fabric game test that places every ground kind and reads it back
+  now covers the four picks.
+
 ### P28: eruption sounds and BlueMap markers
 
 - Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust

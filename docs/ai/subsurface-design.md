@@ -2494,6 +2494,9 @@ Everything not derived. Material properties and published law coefficients are n
 | ground the ledger never touched counts as standing vegetation, water and bare rock included | `SuccessionWorld` distance grid (products P25c) | flag | the ledger knows only the ground it booked |
 | microsite numbers from one fixed seed | `SuccessionWorld.SEED` (products P25c) | flag | the host gives the core no world seed |
 | shrubs: a tree feature with a trunk of at most 1 block or a bush block the biome scatters (Fabric); a biome-to-tree-type and bush mapping (Paper); a host that grows nothing still books the stage | `FabricPlants`, `TyphonPlants` (products P25d) | presentation, flag | the biome's own vegetation, not a scan for surviving logs (owner decision P25.6, pending review) |
+| rock picks: bombs (scoria, red scoria) below 57 wt% SiO2 nether quartz ore 1e-4; from 70 wt% amethyst 0.10, nether quartz ore 0.09, quartz block 0.01; none between | `RockPicks.BOMB_*` (products P27c) | gameplay, not physics | the v0 shares of `VolcanoComposition.getBombRock` (removed in 5045c48f), its silicate level × 100 as wt%; netherrack dropped (P27 owner decision 5, pending review); `reward.rockPicks`, off by default |
+| rock picks: lava rock crying obsidian 0.10 of obsidian; quartz block 0.01 in dacite, andesite or rhyolite from 65 wt%, 0.02 from 69 wt%; amethyst 0.05 from 77 wt% | `RockPicks.LAVA_*` (products P27c) | gameplay, not physics | the v0 shares of `getExtrusiveRock`, rounded where v0 ramped them; basaltic lava and the floor block a flow turns to lava rock are never picked |
+| the picks read back as themselves, with the row of the rock they stand in (amethyst, quartz and nether quartz ore: rhyolite; crying obsidian: obsidian) | `RockTable`, `Palette` (products P27c) | flag | a pick is a reward block, not rock of its own; one hash stream per block, `RockPicks.SEED` (the host gives the core no world seed) |
 
 ## 3. Grids, stepping, budgets, threading
 

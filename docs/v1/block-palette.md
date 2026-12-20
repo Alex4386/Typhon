@@ -306,6 +306,9 @@ As built (step 7):
   - The plugin sets these blocks itself, so they are not booked in `palette.cells`. A scoria bomb reads back as BASALT, the natural kind of `blackstone`: a mild fallback.
 - `VolcanoSuccession` no longer touches ore. The blackstone chain it shared a method with stays, flagged for the succession stage.
 - The v0 picks are listed under "Gamification" in `docs/ai/v0-parity.md`.
+  - Rebuilt in products P27c as the `reward.rockPicks` option, without netherrack: AMETHYST, QUARTZ,
+    CRYING_OBSIDIAN and QUARTZ_ORE, vanilla blocks that read back as themselves with the `RockTable` row of
+    the rock they stand in (`reward/RockPicks`, docs/v1/products.md).
 - Burnt trunks take the palette's CHARRED_WOOD block (`coal_block`).
 - Paper's legacy `evaporateBlock` turned infested stone into the vent's lava rock; it now uses the bake rule.
 

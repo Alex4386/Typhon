@@ -128,6 +128,14 @@ public final class Settings {
     public static final Setting REWARD_ORES = register(Setting.toggle("reward.ores", Scope.WORLD, false,
             "Reward layer: the deep magma of every volcano is fertile (rich in copper, gold and sulfur), so more ore forms"));
 
+    /**
+     * Gameplay value, not physics: the v0 rock picks (products P27c). On, a few blocks of frozen lava and of
+     * thrown bombs are written as amethyst, quartz, crying obsidian or nether quartz ore, by the shares of
+     * {@code reward.RockPicks}. Off, nothing is picked and the world runs as without it.
+     */
+    public static final Setting REWARD_ROCK_PICKS = register(Setting.toggle("reward.rockPicks", Scope.WORLD, false,
+            "Reward layer: a few blocks of lava rock and bombs come out as amethyst, quartz, crying obsidian or nether quartz ore"));
+
     // ---- the punishing layer (products P27) ------------------------------------------------------
 
     /**

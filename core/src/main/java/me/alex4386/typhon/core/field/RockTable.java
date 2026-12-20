@@ -53,8 +53,10 @@ public final class RockTable {
                 case MICRODIORITE -> row(kind, 2700, 2.3, 830, -9, 0.02, 60, 0.5, 15);
                 case MICROGRANITE -> row(kind, 2600, 2.8, 800, -9, 0.02, 72, 0.5, 15);
                 case GRANODIORITE -> row(kind, 2700, 2.8, 800, -10, 0.01, 66, 0.5, 15);
-                case RHYOLITE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
-                case OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
+                // the rock picks (reward.rockPicks) are a reward, not rock of their own: each takes the row of the rock it
+                // stands in, so it heats, carries water and melts as that rock (flag)
+                case RHYOLITE, AMETHYST, QUARTZ, QUARTZ_ORE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
+                case OBSIDIAN, CRYING_OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
                 // silica NaN: the world's rock.crustSilica and rock.deepCrustSilica
                 // ore at a mining grade is mostly the rock it sits in: the crust's row (flagged), as the world's own ore.
                 // A built block keeps no material of its own (stone, brick, concrete, glass): the crust's row too (flag)

@@ -85,6 +85,11 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     public Ambient ambient;
     /** The world's heat field, for the temperature of rock that something other than lava has warmed; null: none. */
     public HeatSink heat;
+    /**
+     * Whether the ledger writes bomb blocks with the rock picks ({@code reward.rockPicks}); a world's runtime reads its
+     * setting. Lava rock reads it through its field's settings.
+     */
+    public java.util.function.BooleanSupplier rockPicks = () -> false;
     /** Cells whose lava gave heat to the ground that is not handed to the heat field yet, and heat of cells that are gone. */
     private final ArrayList<Cell> owing = new ArrayList<>();
     private int[] goneX = new int[16], goneY = new int[16], goneZ = new int[16];
@@ -181,6 +186,11 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
             @Override
             public LavaConfig surface() {
                 return rock;
+            }
+
+            @Override
+            public boolean rockPicks() {
+                return rockPicks.getAsBoolean();
             }
         });
         LavaCells cellLayer = new LavaCells(this);
@@ -532,10 +542,14 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         dirtyScan.add(region);
     }
 
-    /** A frozen cell was written to the world as {@code topKind} on top: it leaves the tables. */
-    void written(Cell cell, BlockKind topKind) {
+    /**
+     * A frozen cell was written to the world as {@code topKind} on top: it leaves the tables. The ledger keeps
+     * {@code topKind}; the block in the world is {@code shownKind}, which differs only where a rock pick
+     * ({@code reward.rockPicks}) took its place.
+     */
+    void written(Cell cell, BlockKind topKind, BlockKind shownKind) {
         deposit(cell, topKind);
-        reads.update(cell.x, cell.z, cell.base + cell.rock, Math.max(0, cell.water - cell.rock), topKind);
+        reads.update(cell.x, cell.z, cell.base + cell.rock, Math.max(0, cell.water - cell.rock), shownKind);
         release(cell);
         wakeAround(cell.x, cell.z);
     }

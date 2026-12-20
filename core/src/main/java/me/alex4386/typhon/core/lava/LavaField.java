@@ -5,6 +5,7 @@ import me.alex4386.typhon.core.job.StepBudget;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositGround.Column;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.engine.BlockWriter;
@@ -13,6 +14,7 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.reward.RockPicks;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
@@ -1024,6 +1026,8 @@ public final class LavaField {
         written = 0;
         syncAlters = 0;
         BlockWriter writer = world == null ? lava.writer : null;
+        // the rock picks (reward.rockPicks): read once a pass; off, no pick is asked for
+        boolean picks = !dirty.isEmpty() && settings.enabled(Settings.REWARD_ROCK_PICKS);
         while (!dirty.isEmpty()) {
             Cell cell = dirty.peek();
             long column = Keys.column(cell.x, cell.z);
@@ -1068,13 +1072,15 @@ public final class LavaField {
                 continue;
             }
             cell.queued = false;
-            BlockKind top = floor;
+            BlockKind top = floor, shown = floor;
             if (convert) put(cell, 0, floor, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
             for (int i = 1; i <= Math.max(blocks, cell.shown); i++) {
                 if (i > blocks) {
                     put(cell, i, i <= cell.water ? BlockKind.WATER : BlockKind.AIR, HostWorld.MODE_PLACE, HostWorld.AXIS_Y);
                 } else if (solid) {
-                    put(cell, i, top = rock(cell, i), HostWorld.MODE_PLACE, axis(cell, i));
+                    top = shown = rock(cell, i);
+                    if (picks) shown = RockPicks.pick(top, cell.silica, DepositGround.Source.LAVA, cell.x, cell.base + i, cell.z, RockPicks.SEED);
+                    put(cell, i, shown, HostWorld.MODE_PLACE, axis(cell, i));
                 } else if (i > cell.shown || kind != cell.shownKind) {
                     put(cell, i, kind, HostWorld.MODE_PLACE, HostWorld.AXIS_Y);
                     if (writer != null && i > cell.shown) contact(writer, cell, cell.base + i, i == 1);
@@ -1086,7 +1092,7 @@ public final class LavaField {
             if (solid) {
                 waitingBlocks -= blocks;
                 waitingCells--;
-                lava.written(cell, top);
+                lava.written(cell, top, shown);
             } else if (!cell.region.dirty) {
                 lava.touch(cell.region);
             }

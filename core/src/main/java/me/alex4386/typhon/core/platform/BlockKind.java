@@ -97,7 +97,17 @@ public enum BlockKind {
      * The engines' world reports it where its host's record of placed blocks ({@link HostWorld#built})
      * marks a block that is ground; placed blocks that are not ground (planks, torches) keep their kind.
      */
-    BUILT;
+    BUILT,
+    // The rock picks (reward.rockPicks, products P27c): a gameplay reward, not physics. Each is the vanilla block it is
+    // named after and reads back as itself; the fields take it as the rock it stands in (RockTable).
+    /** Amethyst block, in silicic bombs and high-silica lava. */
+    AMETHYST,
+    /** Quartz block, in silicic bombs and lava. */
+    QUARTZ,
+    /** Crying obsidian, in obsidian. */
+    CRYING_OBSIDIAN,
+    /** Nether quartz ore, in bombs. */
+    QUARTZ_ORE;
 
     private static final BlockKind[] KINDS = values();
 

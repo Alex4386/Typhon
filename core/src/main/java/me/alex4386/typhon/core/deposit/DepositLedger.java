@@ -51,6 +51,11 @@ public final class DepositLedger {
         default me.alex4386.typhon.core.lava.LavaConfig surface() {
             return DEFAULT_SURFACE;
         }
+
+        /** Whether bomb blocks are written with the rock picks ({@code reward.rockPicks}, a gameplay reward). */
+        default boolean rockPicks() {
+            return false;
+        }
     }
 
     private static final me.alex4386.typhon.core.lava.LavaConfig DEFAULT_SURFACE = new me.alex4386.typhon.core.lava.LavaConfig();
@@ -117,7 +122,7 @@ public final class DepositLedger {
                     DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE, MAGNETITE_ORE,
                     DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE, COPPER_ORE,
                     DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS,
-                    BUILT -> true;
+                    BUILT, AMETHYST, QUARTZ, CRYING_OBSIDIAN, QUARTZ_ORE -> true;
         };
     }
 
@@ -804,6 +809,8 @@ public final class DepositLedger {
         release(now, budget);
         if (owing.isEmpty()) return;
         int allowance = writer.allowance(BlockWriter.DEPOSIT);
+        // the rock picks: read once a call; off, no pick is asked for
+        boolean picks = context.rockPicks();
         // one column is served in every call, even with a budget the engines before took: owed blocks always get on. A held
         // column met on the way leaves the queue until its time: it is looked at once per hold, not on every call
         boolean served = false;
@@ -829,6 +836,10 @@ public final class DepositLedger {
             // (a block shown ahead of its deposit has its middle above the top: the top layer)
             int i = g.layerAt(Math.max(0, g.residualM + (g.owed - 0.5) * g.blockM));
             BlockKind kind = i < 0 ? BlockKind.DEBRIS : g.kind(i);
+            // a bomb's block may be written as a rock pick; the layer keeps its kind
+            if (picks && i >= 0 && g.source(i) == DepositGround.Source.BALLISTIC)
+                kind = me.alex4386.typhon.core.reward.RockPicks.pick(kind, g.silica(i), DepositGround.Source.BALLISTIC, x, g.topY + 1, z,
+                        me.alex4386.typhon.core.reward.RockPicks.SEED);
             Palette.SilicaClass silica = Palette.SilicaClass.of(i < 0 ? g.silica : g.silica(i));
             writer.place(BlockWriter.DEPOSIT, x, g.topY + 1, z, kind, BlockWriter.MODE_COVER, HostWorld.AXIS_Y, silica);
             inFlight.add(col);

@@ -129,6 +129,11 @@ public final class Palette {
         entry(BlockKind.GOLD_ORE, "gold_ore", null);
         entry(BlockKind.DEEPSLATE_GOLD_ORE, "deepslate_gold_ore", null);
         entry(BlockKind.MASSIVE_ORE, "raw_iron_block", null);
+        // the rock picks (reward.rockPicks, products P27c): a reward, each the vanilla block it is named after
+        entry(BlockKind.AMETHYST, "amethyst_block", null);
+        entry(BlockKind.QUARTZ, "quartz_block", null);
+        entry(BlockKind.CRYING_OBSIDIAN, "crying_obsidian", null);
+        entry(BlockKind.QUARTZ_ORE, "nether_quartz_ore", null);
 
         // One kind per id: what the block is where nobody placed it. An entry whose kind is not its id's is a stand-in.
         natural("air", BlockKind.AIR);
@@ -172,6 +177,11 @@ public final class Palette {
         natural("gold_ore", BlockKind.GOLD_ORE);
         natural("deepslate_gold_ore", BlockKind.DEEPSLATE_GOLD_ORE);
         natural("raw_iron_block", BlockKind.MASSIVE_ORE);
+        // the rock picks read back as themselves; RockTable takes each as the rock it stands in
+        natural("amethyst_block", BlockKind.AMETHYST);
+        natural("quartz_block", BlockKind.QUARTZ);
+        natural("crying_obsidian", BlockKind.CRYING_OBSIDIAN);
+        natural("nether_quartz_ore", BlockKind.QUARTZ_ORE);
 
         for (Entry e : ENTRIES) PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
         PLACED.values().removeIf(String::isEmpty);
