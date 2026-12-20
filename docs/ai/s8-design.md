@@ -242,7 +242,7 @@ Findings for later steps:
 - **`Deformation.dike`, horizontal part.** Its uplift matches the rectangle over a long dike within
   2 %. Its horizontal part lacks the d x / (x² + d²) terms: 320 m from a 2 m dike from 0.5 to 4 km
   it gives 0.31 m, the exact solution 0.07 m. Not changed here; the surface form of `Okada92` can
-  replace it.
+  replace it. Done in products P20a: `Deformation.dike` is now Okada's (1985) rectangle.
 
 ## Step 2: failure cascade, seismic events, `stress.cells`
 

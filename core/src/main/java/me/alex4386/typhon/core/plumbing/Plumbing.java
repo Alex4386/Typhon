@@ -2574,11 +2574,11 @@ public final class Plumbing {
         event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
         if (!moveGround) return;
         double block = domain.scale.horizontalMetresPerBlock();
-        double depth = surfaceM(r.x() + 0.5, r.z() + 0.5, domain) - r.elevationM(), potency = r.slipM() * Math.PI * r.radiusM() * r.radiusM();
+        double depth = surfaceM(r.x() + 0.5, r.z() + 0.5, domain) - r.elevationM();
         if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) {
-            world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), potency, nu, block);
+            world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), r.slipM(), r.radiusM(), nu, block);
         } else {
-            world.deformation.tensile(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), potency, nu, block);
+            world.deformation.tensile(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.slipM(), r.radiusM(), nu, block);
         }
     }
 
@@ -3634,11 +3634,11 @@ public final class Plumbing {
         if (Math.abs(dv) < 1 || Math.abs(dv) < 0.02 * s.volumeM3) return;
         double block = domain.scale.horizontalMetresPerBlock();
         if (s instanceof Sill sill) {
-            world.deformation.mogi(sill.x, sill.z, Math.max(1, surfaceM(sill.x, sill.z, domain) - sill.elevationM), dv, nu, block);
+            world.deformation.sill(sill.x, sill.z, Math.max(1, surfaceM(sill.x, sill.z, domain) - sill.elevationM), sill.radiusM, dv, nu, block);
         } else if (s instanceof Dike d) {
             double surface = surfaceM(d.tipX, d.tipZ, domain), height = Math.max(1, d.heightM()), length = d.breadthM + d.lateralM;
             world.deformation.dike(d.middleX(block), d.middleZ(block), d.strikeRad, length, Math.max(0, surface - d.tipM),
-                    Math.max(1, surface - d.baseM), dv / (length * height), block);
+                    Math.max(1, surface - d.baseM), dv / (length * height), nu, block);
         }
         s.deformedM3 = s.volumeM3;
     }

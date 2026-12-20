@@ -7629,6 +7629,44 @@ Fix round 2 after the build (2026-12-20): nothing changed.
 - S8 leftovers: "writing scarps to blocks" (`s8-design.md` step 2); the 4× defect.
 - Decisions: none specific.
 
+Built so far:
+
+- P20a, Okada surface rectangles in `Deformation`: `Okada85.rectangle` (Okada 1985 eqs. 24–30 with
+  the rules of p. 1148, plain doubles, no allocation). Dikes and sills now use the rectangles
+  `StressField` takes for them. A failed patch near the surface is its square, cut at the surface,
+  so a fault that breaks the surface leaves a step; deeper failures stay point sources.
+  `Plumbing.deform` and `Plumbing.quake` pass the geometry. Nothing is written to blocks yet.
+
+#### As built, P20a
+
+- Tests: `Okada85Test` (the opening rectangle against `Okada92` at z = 0 to 1e-9 for eight dips;
+  the shear rectangle against a 200 × 200 sum of point sources to 1e-5; no singularity on the
+  extensions of the edges). `DeformationTest` (dike and sill against the rectangle, a normal fault
+  through the surface steps by 0.8 of its vertical slip across the trace, a deep failure is the
+  point source, no allocation per cell). `Okada92Test`'s long-dike check now passes the Poisson
+  ratio.
+- Deviation: the s8 check case (2 m open from 0.5 to 4 km, 320 m away) gives 0.07 m sideways for a
+  dike much longer than deep, as in s8. A 4 km long one gives 0.058 m. The test uses the long one.
+- The drain now charges each source by its measured cost per cell (thresholds table).
+
+#### Owner decisions (owner: pending review)
+
+Taken from the P20 plan's recommended answers; they bind the later substeps.
+
+1. Horizontal displacement: write only the differences between neighbouring block columns (cracks
+   in extension, extra uplift in compression), not whole-column shifts.
+2. A column that rises or sinks moves everything above its insertion point (natural ground just
+   below the lowest deposit or build): builds, chests with their contents, entities.
+3. Column moves get their own `MOVE` writer class, charged per block moved, its share flagged and
+   tuned against TickGuard.
+4. Strain damage to `BUILT` blocks needs Boscardin and Cording 1989 (requested). If it is not in
+   when P20e starts, P20e ships cracks only and strain damage moves to a later step.
+5. Columns under live lava, or with ledger blocks still owed, wait; their displacement stays owed.
+6. Crack depth: down to the topmost failed open stress cell under the crack, else one block,
+   flagged.
+7. The smooth field stays at 16-block cells, interpolated per block column for writing, with sharp
+   steps only at failed-cell traces.
+
 ### P21: calderas
 
 - Goal: caldera collapse by force balance, during the eruption.
@@ -8416,7 +8454,8 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
   P8.
 - **Aged eruptions are dry and build nothing** (`subsurface-design.md` open points, S8 step 6):
   done in P8.
-- **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: P20.
+- **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: P20. The 4× defect is
+  fixed in P20a; scarps to blocks waits for P20b–P20c.
 - **Per-column alteration weakness** for flank collapse (S8 step 5): P22.
 - **Steam-blast ejecta** instead of the direct apron write (S8 step 5): P5.
 - **Caldera-floor vents** (S8 step 8): P21.

@@ -134,16 +134,14 @@ class Okada92Test {
     }
 
     /**
-     * {@link Deformation#dike} is a two-dimensional solution, tapered beyond the ends. Over the middle
-     * of a dike much longer than it is deep the rectangle lifts the ground the same. Its horizontal part
-     * is not compared: it lacks the d x / (x² + d²) terms of the exact solution and is too large near
-     * the dike (docs/ai/s8-design.md).
+     * {@link Deformation#dike} is the surface form of the same rectangle (Okada 1985); over the middle of
+     * a dike much longer than it is deep it lifts the ground as this one does.
      */
     @Test
     void aLongDikeAgreesWithTheDeformationColumns() {
         double scale = 10, length = 200_000, top = 500, bottom = 4000, opening = 2;
         Deformation d = new Deformation(null);
-        d.dike(8, 8, 0, length, top, bottom, opening, scale);
+        d.dike(8, 8, 0, length, top, bottom, opening, NU, scale);
         double[] column = new double[3], u = new double[3], g = new double[9];
         for (int cells : new int[] {2, 5, 10, 20}) {
             int z = 8 + 16 * cells;
