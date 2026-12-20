@@ -217,7 +217,8 @@ public final class RockTable {
 
     // ---- strength of the rock mass ----
 
-    private static final double[] MASS_TENSILE_PA = new double[N], MASS_COHESION_PA = new double[N], GSI = new double[N];
+    private static final double[] MASS_TENSILE_PA = new double[N], MASS_COHESION_PA = new double[N], GSI = new double[N],
+            SCI_PA = new double[N], MI = new double[N];
 
     /**
      * Intact strength σ_ci (MPa) and Hoek–Brown m_i of a kind, and the Geological Strength Index of its
@@ -234,6 +235,8 @@ public final class RockTable {
         MASS_TENSILE_PA[i] = tc[0];
         MASS_COHESION_PA[i] = tc[1];
         GSI[i] = gsi;
+        SCI_PA[i] = sciMPa * 1e6;
+        MI[i] = mi;
     }
 
     static {
@@ -244,6 +247,8 @@ public final class RockTable {
             MASS_TENSILE_PA[i] = TENSILE_PA[i];
             MASS_COHESION_PA[i] = 2 * TENSILE_PA[i];
             GSI[i] = Double.NaN;
+            SCI_PA[i] = Double.NaN;
+            MI[i] = Double.NaN;
             switch (kind) {
                 case BASALT, LAVA, MOLTEN_CRUST, ANDESITE -> mass(kind, 150, 25, 70);
                 // pillows: a pile of rounded lobes with glassy rinds and voids between, "very blocky" (verify)
@@ -320,6 +325,64 @@ public final class RockTable {
     /** Cohesion (Pa) of the kind's rock mass: Hoek–Brown's shear strength at no normal stress ({@link #hoekBrown}). */
     public static double cohesionPa(BlockKind kind) {
         return MASS_COHESION_PA[kind.ordinal()];
+    }
+
+    /** Standard gravity (m/s²), for the unit weight of a rock mass. */
+    private static final double G = 9.80665;
+
+    /**
+     * Hoek–Brown disturbance factor D of a natural flank (Hoek, Carranza-Torres &amp; Corkum 2002, table 1: 0 for
+     * undisturbed rock; 0.7–1 for blasted and unloaded open-pit slopes). A choice, flagged: broken ground on a flank is
+     * the failed stress cells' residual strength instead (Reid et al. 2010).
+     */
+    public static final double FLANK_DISTURBANCE = 0;
+
+    /**
+     * The equivalent Mohr–Coulomb cohesion c' and friction angle φ' of a rock mass for a slope of height H, from the
+     * generalised Hoek–Brown criterion (Hoek, Carranza-Torres &amp; Corkum 2002, read):
+     *
+     * <ul>
+     *   <li>m_b = m_i e^((GSI − 100)/(28 − 14D)), s = e^((GSI − 100)/(9 − 3D)), a = 1/2 + (e^(−GSI/15) − e^(−20/3))/6
+     *   (their eq. 3–5);</li>
+     *   <li>the rock mass strength σ'_cm = σ_ci [m_b + 4s − a(m_b − 8s)] (m_b/4 + s)^(a−1) / (2(1 + a)(2 + a))
+     *   (eq. 17);</li>
+     *   <li>the top of the fitted stress range for slopes, σ'_3max = 0.72 σ'_cm (σ'_cm / (γH))^−0.91 (eq. 19, their fit
+     *   to Bishop circular analyses), σ_3n = σ'_3max / σ_ci;</li>
+     *   <li>φ' = asin[6a m_b (s + m_b σ_3n)^(a−1) / (2(1 + a)(2 + a) + 6a m_b (s + m_b σ_3n)^(a−1))] (eq. 12);</li>
+     *   <li>c' = σ_ci [(1 + 2a)s + (1 − a) m_b σ_3n] (s + m_b σ_3n)^(a−1)
+     *   / ((1 + a)(2 + a) √(1 + 6a m_b (s + m_b σ_3n)^(a−1) / ((1 + a)(2 + a)))) (eq. 13).</li>
+     * </ul>
+     * Their example (σ_ci 50 MPa, m_i 10, GSI 45, D 1, a 100 m slope) gives 27.61° and 0.35 MPa with γ 27 kN/m³ (the
+     * paper does not give its γ).
+     *
+     * @param sciPa intact uniaxial compressive strength σ_ci (Pa)
+     * @param unitWeight the rock mass's unit weight γ (N/m³)
+     * @param heightM the slope height H (m): for a flank, the relief of the sliding mass
+     * @return {c' (Pa), φ' (radians)}
+     */
+    public static double[] hoekBrownSlope(double sciPa, double mi, double gsi, double disturbance, double unitWeight,
+                                          double heightM) {
+        double mb = mi * Math.exp((gsi - 100) / (28 - 14 * disturbance)), s = Math.exp((gsi - 100) / (9 - 3 * disturbance));
+        double a = 0.5 + (Math.exp(-gsi / 15) - Math.exp(-20.0 / 3)) / 6;
+        double a12 = (1 + a) * (2 + a);
+        double scm = sciPa * (mb + 4 * s - a * (mb - 8 * s)) * Math.pow(mb / 4 + s, a - 1) / (2 * a12);
+        double s3n = 0.72 * scm * Math.pow(scm / (unitWeight * heightM), -0.91) / sciPa;
+        double x = 6 * a * mb * Math.pow(s + mb * s3n, a - 1);
+        double phi = Math.asin(x / (2 * a12 + x));
+        double c = sciPa * ((1 + 2 * a) * s + (1 - a) * mb * s3n) * Math.pow(s + mb * s3n, a - 1) / (a12 * Math.sqrt(1 + x / a12));
+        return new double[] {c, phi};
+    }
+
+    /**
+     * The kind's rock mass as a flank of height H ({@link #hoekBrownSlope}, D = {@link #FLANK_DISTURBANCE}, γ from its
+     * density): {c' (Pa), φ' (radians)}. Fresh basalt and andesite (σ_ci 150 MPa, m_i 25, GSI 70) give about 49° and
+     * 9 MPa over a 1 km relief, stronger than the 40° and 500 kPa Reid et al. (2001) used for fresh edifice rock at
+     * Mount Rainier. {NaN, NaN} for a loose or soil-like kind: Hoek–Brown is for rock.
+     */
+    public static double[] slopeStrength(BlockKind kind, double heightM) {
+        int i = kind.ordinal();
+        if (Double.isNaN(GSI[i])) return new double[] {Double.NaN, Double.NaN};
+        return hoekBrownSlope(SCI_PA[i], MI[i], GSI[i], FLANK_DISTURBANCE, DENSITY[i] * G, heightM);
     }
 
     /** The kind's Geological Strength Index; NaN for a loose or soil-like kind, which keeps its own row. */
