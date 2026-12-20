@@ -336,20 +336,23 @@ public final class Conduit {
         double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber))) * shape.stiffer();
         double light = (1 - c.fragmentationPorosity) * rho;
 
-        // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
-        double drive = overpressurePa + (crust - rho) * g * length;
-        double speed = speed(c, shape, eta, rho, drive / length);
+        // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
+        // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
+        double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
+        double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
+        double slug = slugMPerS(shape, eta, rho);
+
+        // Coherent magma all the way up: chamber overpressure plus buoyancy, its bubbles weighed, against wall friction.
+        double coherentBase = overpressurePa + (crust - rho) * g * length;
+        double speed = riseSpeed(c, shape, eta, rho, coherentBase, length, ambient, m.waterWt(), rt, slug, bubbleRise, coalesced);
         if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
+        double coherentDrive = friction(c, shape, eta, rho, speed) * length, drive = coherentDrive;
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
         // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
         double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient));
         double darcySpeed = c.permeabilityM2 / c.gasViscosityPaS * rho * g;
         double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * Math.exp(-darcySpeed / speed);
-        // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
-        // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
-        double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
-        double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
         // Degassed lava falling back into the opening mixes into the top of the column (Greenland, Okamura & Stokes 1988, eqs.
         // 8-9, read in full): f kg of it a kg of new magma dilutes the gas the mix holds by 1 + f, so the mix reaches the
         // fragmentation porosity at a lower pressure, nearer the vent, and the jet has less gas to drive it. f is the drainback over
@@ -361,16 +364,18 @@ public final class Conduit {
             fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber, dilution);
             fragmented = fragmentationPressure > ambient;
             fragmentationDepth = 0;
-            drive = overpressurePa + (crust - rho) * g * length;
+            drive = coherentDrive;
             speed = coherentSpeed;
             if (fragmented) {
-                // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
+                // Above the fragmentation level the gas carries the clasts: light and nearly frictionless. Below it the
+                // coherent magma's bubbles are weighed as above, the profile hung from the fragmentation level.
                 fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
                 double viscousLength = length - fragmentationDepth;
-                drive = overpressurePa + (crust - rho) * g * viscousLength
+                double base = overpressurePa + (crust - rho) * g * viscousLength
                         + (crust - light) * g * fragmentationDepth;
-                speed = speed(c, shape, eta, rho, drive / viscousLength);
+                speed = riseSpeed(c, shape, eta, rho, base, viscousLength, fragmentationPressure, m.waterWt(), rt, slug, bubbleRise, coalesced);
                 if (speed <= 0) return wetFill(in, shape, m, env, aquifer, ambient, chamber, cloudScale, withWater, profile);
+                drive = friction(c, shape, eta, rho, speed) * viscousLength;
             }
             if (!(drainbackKgPerS > 0) || !fragmented || pass >= DRAINBACK_PASSES) break;
             double erupting = rho * area * speed * (1 - bubbleRise / (bubbleRise + speed) * coalesced);
@@ -964,13 +969,155 @@ public final class Conduit {
      * large Eötvös number (Abubakar &amp; Matar 2021 eq. 3.1), D the pipe's diameter or the slot's width (flag).
      */
     private static ConduitPressure.Gas gas(ConduitConfig c, Shape shape, double eta, double rho, double speed, double bubbleRise, double coalesced) {
+        return new ConduitPressure.Gas(speed, peakOverMean(c, shape, eta, rho, speed), slugMPerS(shape, eta, rho), bubbleRise, coalesced);
+    }
+
+    /** C∞ at the melt's mean speed {@code speed}: the laminar and the turbulent value by the laminar share of the wall friction (flag). */
+    private static double peakOverMean(ConduitConfig c, Shape shape, double eta, double rho, double speed) {
         double a = shape.a(), laminar = shape.laminar() * eta * speed / (a * a), turbulent = c.frictionFactor * rho * speed * speed / (4 * a);
         double share = laminar + turbulent > 0 ? laminar / (laminar + turbulent) : 1;
         boolean slot = shape.slotLengthM() > 0;
-        double peak = share * (slot ? PEAK_LAMINAR_SLOT : PEAK_LAMINAR_PIPE) + (1 - share) * (slot ? PEAK_TURBULENT_SLOT : PEAK_TURBULENT_PIPE);
-        double diameter = 2 * a;
-        return new ConduitPressure.Gas(speed, peak, slugFroude(rho * Math.sqrt(Magma.GRAVITY * diameter * diameter * diameter) / eta)
-                * Math.sqrt(Magma.GRAVITY * diameter), bubbleRise, coalesced);
+        return share * (slot ? PEAK_LAMINAR_SLOT : PEAK_LAMINAR_PIPE) + (1 - share) * (slot ? PEAK_TURBULENT_SLOT : PEAK_TURBULENT_PIPE);
+    }
+
+    /** A slug's rise speed through still melt, Fr √(g D) (m/s; {@link #gas}). */
+    private static double slugMPerS(Shape shape, double eta, double rho) {
+        double diameter = 2 * shape.a();
+        return slugFroude(rho * Math.sqrt(Magma.GRAVITY * diameter * diameter * diameter) / eta) * Math.sqrt(Magma.GRAVITY * diameter);
+    }
+
+    /** The wall friction per metre on the mean speed u (Pa/m): (λ η / a²) u + f ρ u² / (4a) ({@link Shape}); {@link #speed}'s inverse. */
+    private static double friction(ConduitConfig c, Shape shape, double eta, double rho, double u) {
+        double a = shape.a();
+        return shape.laminar() * eta * u / (a * a) + c.frictionFactor * rho * u * u / (4 * a);
+    }
+
+    /**
+     * The rise speed's root is found to this share of it, or R to this share of the wall friction (numerical), in at most this
+     * many conduit profiles.
+     */
+    static final double RISE_TOLERANCE = 1e-8;
+    static final int RISE_PASSES = 60;
+
+    /**
+     * The melt's mean rise speed through the coherent magma (m/s), its bubbles weighed (owner decision of step 5g-tail): the
+     * largest root of R(u) = B + W(u) − F(u) L_c = 0.
+     * <ul>
+     * <li>B ({@code basePa}) is what drives the column with its coherent magma taken bubble-free: the overpressure and the
+     * buoyancy, the fragmented part's included.</li>
+     * <li>W(u) is what the bubbles take off the coherent column's weight at that speed
+     * ({@link ConduitPressure#bubbleWeightPa}), the drift-flux profile hung from the coherent magma's top at {@code topPa}. The
+     * gas's share grows with the speed: slow magma lets its gas rise through it, fast magma carries it.</li>
+     * <li>F(u) L_c is the wall friction over the coherent length ({@link #friction}).</li>
+     * </ul>
+     * R(0) = B. W ≥ 0 grows with u to a bound, and F L_c grows without one, so R falls with u past its peak (taken concave).
+     * <ul>
+     * <li>B &gt; 0: one root. R = W ≥ 0 at the bubble-free speed F(u) L_c = B: a start from below. One step of the fixed point
+     * u = F⁻¹((B + W(u)) / L_c), then the secant up.</li>
+     * <li>B ≤ 0 (the feed under the pressure that holds a bubble-free column to the vent): none, or the largest of two, the
+     * gassy branch. W is at most φ / (1 − φ) of the pressure span over which the gas exsolves, so R &lt; 0 at F(u) L_c = B + that
+     * bound: a start from above, then the secant down (the chord of a concave R never passes the root). Where R turns to rise
+     * with u before a root, no root lies above its peak: the branch has ended and nothing flows (0).</li>
+     * <li>Where a step passes the root, Illinois' regula falsi closes on it.</li>
+     * </ul>
+     * Where the melt's gas is all dissolved at {@code topPa}, W is 0 and this is {@link #speed} under B / L_c, as before the bubbles
+     * were weighed.
+     */
+    private static double riseSpeed(ConduitConfig c, Shape shape, double eta, double rho, double basePa, double coherentM, double topPa, double waterWt,
+                                     double rt, double slug, double bubbleRise, double coalesced) {
+        double saturation = Magma.waterSaturationPa(waterWt);
+        if (!(saturation > topPa) || !(coherentM > 0)) return speed(c, shape, eta, rho, basePa / coherentM);
+        double lo, rLo, hi, rHi;
+        int pass;
+        if (basePa > 0) {
+            // R(u₀) = W(u₀) ≥ 0 at the bubble-free speed; the root lies above. The fixed point u = F⁻¹((B + W(u)) / L_c) once,
+            // then the secant up from those two (it rises from below while R falls with u)
+            lo = speed(c, shape, eta, rho, basePa / coherentM);
+            rLo = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, lo);
+            if (!(rLo > 0)) return lo;
+            double u = speed(c, shape, eta, rho, rLo / coherentM + friction(c, shape, eta, rho, lo));
+            double r = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, u);
+            for (pass = 2; r > 0; pass++) {
+                if (pass >= RISE_PASSES || close(c, shape, eta, rho, coherentM, u, r)) return u;
+                double slope = (r - rLo) / (u - lo);
+                // where R still rises with u, the fixed point's step (W(u) = r − B + F(u) L_c)
+                double next = slope < 0 ? u - r / slope : speed(c, shape, eta, rho, r / coherentM + friction(c, shape, eta, rho, u));
+                if (!(next > u)) return u;
+                if (next - u <= RISE_TOLERANCE * u) return next;
+                lo = u;
+                rLo = r;
+                u = next;
+                r = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, u);
+            }
+            if (close(c, shape, eta, rho, coherentM, u, r)) return u;
+            hi = u;
+            rHi = r;
+        } else {
+            // from above: W is at most φ / (1 − φ) of the pressure span over which the gas exsolves, so R < 0 where
+            // F(u) L_c = B + that bound; one fixed-point pass, then the secant down
+            double cap = c.fragmentationPorosity / (1 - c.fragmentationPorosity) * (saturation - topPa);
+            hi = speed(c, shape, eta, rho, (basePa + cap) / coherentM);
+            if (!(hi > 0)) return 0;
+            rHi = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, hi);
+            if (rHi >= 0) return hi;
+            double u = speed(c, shape, eta, rho, rHi / coherentM + friction(c, shape, eta, rho, hi));
+            if (!(u > 0)) return 0;
+            double r = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, u);
+            for (pass = 2; r < 0; pass++) {
+                if (close(c, shape, eta, rho, coherentM, u, r)) return u;
+                double slope = (rHi - r) / (hi - u);
+                if (!(slope < 0)) return 0; // R rises with u here: past its peak, and no root above it
+                if (pass >= RISE_PASSES) return u;
+                double next = u - r / slope;
+                if (!(next > 0)) next = 0.5 * u;
+                if (Math.abs(u - next) <= RISE_TOLERANCE * u) return next;
+                hi = u;
+                rHi = r;
+                u = next;
+                r = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, u);
+            }
+            lo = u;
+            rLo = r;
+        }
+        // the root lies between lo (R ≥ 0) and hi (R < 0): Illinois' regula falsi
+        int side = 0;
+        for (; pass < RISE_PASSES && hi - lo > RISE_TOLERANCE * hi; pass++) {
+            double x = (lo * rHi - hi * rLo) / (rHi - rLo);
+            if (!(x > lo && x < hi)) x = 0.5 * (lo + hi);
+            double rx = residualPa(c, shape, eta, rho, basePa, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, x);
+            if (close(c, shape, eta, rho, coherentM, x, rx)) return x;
+            if (rx >= 0) {
+                lo = x;
+                rLo = rx;
+                if (side == 1) rHi *= 0.5;
+                side = 1;
+            } else {
+                hi = x;
+                rHi = rx;
+                if (side == -1) rLo *= 0.5;
+                side = -1;
+            }
+        }
+        return lo;
+    }
+
+    /** Whether R(u) = {@code r} is within {@link #RISE_TOLERANCE} of the wall friction over the coherent length. */
+    private static boolean close(ConduitConfig c, Shape shape, double eta, double rho, double coherentM, double u, double r) {
+        return Math.abs(r) <= RISE_TOLERANCE * friction(c, shape, eta, rho, u) * coherentM;
+    }
+
+    /** R(u) of {@link #riseSpeed} (Pa). */
+    private static double residualPa(ConduitConfig c, Shape shape, double eta, double rho, double basePa, double coherentM, double topPa, double waterWt,
+                                     double rt, double slug, double bubbleRise, double coalesced, double u) {
+        return basePa + weightPa(c, shape, eta, rho, coherentM, topPa, waterWt, rt, slug, bubbleRise, coalesced, u)
+                - friction(c, shape, eta, rho, u) * coherentM;
+    }
+
+    /** W(u) of {@link #riseSpeed} (Pa). */
+    private static double weightPa(ConduitConfig c, Shape shape, double eta, double rho, double coherentM, double topPa, double waterWt, double rt,
+                                   double slug, double bubbleRise, double coalesced, double u) {
+        return ConduitPressure.bubbleWeightPa(topPa, coherentM, friction(c, shape, eta, rho, u), rho, waterWt, rt, c.fragmentationPorosity, u,
+                peakOverMean(c, shape, eta, rho, u), slug, bubbleRise, coalesced);
     }
 
     /**

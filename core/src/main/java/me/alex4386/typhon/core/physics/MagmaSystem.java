@@ -230,8 +230,8 @@ public final class MagmaSystem {
      * <li>the freezing speed, taken as proportional to the flow;</li>
      * <li>the age from which the freezing speed is the steady one ({@link ConduitInput#freezingAgeS}), where the
      * flow is slower than that already;</li>
-     * <li>the pressure at which the coherent magma no longer rises at all, P_end = −(ρ_crust − ρ) g L: below it nothing
-     * drains, whatever the conduit. Where the line Q is taken on would carry the pressure past it (the flow falls off a
+     * <li>the pressure at which bubble-free coherent magma no longer rises at all, P_end = −(ρ_crust − ρ) g L, where the flow
+     * ends there (magma whose bubbles carry it below P_end ends further down, on a steep branch the fall's limit takes). Where the line Q is taken on would carry the pressure past it (the flow falls off a
      * steep branch, as where the magma stops fragmenting), the sub-step goes half way there and the conduit is solved
      * again (where the free surface ends the flow, which it then reaches in a few). A step past it would end the eruption
      * at a time the step size sets.</li>
@@ -259,7 +259,10 @@ public final class MagmaSystem {
         double over = feed.overpressurePa() - floor;
         // only where the flow has an end above the floor to reach in a few halvings: the free surface's freezing flux, or, in a
         // conduit held open, the supply it relaxes to (with no supply it would halve towards the floor without end)
-        if ((surface > 0 || !free && supply > 0) && over > 0 && gap > over) until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
+        // and only where the flow ends there: where the magma's bubbles carry it below the floor it ends further down, on the
+        // steep end of that branch, which the fall's limit above takes as any steep branch
+        if ((surface > 0 || !free && supply > 0) && over > 0 && gap > over && !(Conduit.drain(in, m, floor, env).drainM3PerS > 0))
+            until = Math.min(until, -relaxationS * Math.log(1 - 0.5 * over / gap));
         return until;
     }
 

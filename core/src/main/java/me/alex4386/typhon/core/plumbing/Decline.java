@@ -27,10 +27,11 @@ import me.alex4386.typhon.core.physics.VentSurface;
  */
 public final class Decline {
     /**
-     * Samples of Q over the decline, taken evenly in x = ln(P − P₀), P₀ = −(ρ_crust − ρ) g L the pressure below which no
-     * magma rises. Near P₀ the coherent magma's flow is linear in P − P₀, so the integrand (P − P₀) / Q stays even there,
-     * where a waning conduit spends most of its time; where the flow steps up (the magma starts to fragment) it is a step
-     * the midpoint rule takes to within a sample. The midpoint rule.
+     * Samples of Q over the decline, taken evenly in x = ln(P − P₀), P₀ = −(ρ_crust − ρ) g L the pressure at which a
+     * bubble-free column stands at the vent. Near P₀ such a flow is linear in P − P₀, so the integrand (P − P₀) / Q stays even
+     * there; where the flow steps up (the magma starts to fragment) it is a step the midpoint rule takes to within a sample.
+     * Where the magma's bubbles carry the flow below P₀ to an end of its own, the samples are taken over another base
+     * ({@link Build#basePa}). The midpoint rule.
      */
     static final int SAMPLES = 128;
 
@@ -38,6 +39,8 @@ public final class Decline {
     private final Magma magma;
     private final VentEnvironment env;
     private final double startPa, endPa, lowestPa, startFlow, endFlow, ageS, surfaceM3PerS;
+    /** The pressure the samples are even in the logarithm over ({@link Build#basePa}; Pa). */
+    private final double basePa;
     /**
      * The overpressure below which the steady vent no longer shows the style the decline was built for (Pa); NaN where none
      * was asked, the start does not show it, or it holds down to the lowest sample.
@@ -87,6 +90,7 @@ public final class Decline {
         this.heldEndS = Double.NaN;
         this.endPa = b.openEnd;
         this.lowestPa = b.lowest;
+        this.basePa = b.basePa;
         this.styleEndPa = b.styleEnd;
         System.arraycopy(b.p, 0, p, 0, SAMPLES);
         System.arraycopy(b.w, 0, w, 0, SAMPLES);
@@ -107,6 +111,12 @@ public final class Decline {
         private final Magma magma;
         private final VentEnvironment env;
         private final double startPa, ageS, surfaceM3PerS, floorPa;
+        /**
+         * The pressure the samples are even in ln(P − base) over: P₀ where the decline ends above it. Where it ends below (the
+         * magma's bubbles carry it there, {@link Conduit}), the flow does not fall towards P₀ and the samples are near even
+         * in P: the base lies as far under the lowest end as the start lies over it.
+         */
+        private double basePa;
         private final Style style;
         private double lo, hi, lowest, openEnd, x0, dx, startFlow;
         /** The style's search: -1 the start not tried; then the bisection over the samples; then that of the pressure. */
@@ -205,16 +215,17 @@ public final class Decline {
             }
             if (!grid) {
                 grid = true;
-                double top = startPa - floorPa;
+                basePa = lowest > floorPa ? floorPa : lowest - (startPa - lowest);
+                double top = startPa - basePa;
                 if (top > 0 && startPa > lowest) {
-                    x0 = Math.log(Math.max(lowest - floorPa, 1e-12 * top));
+                    x0 = Math.log(Math.max(lowest - basePa, 1e-12 * top));
                     dx = (Math.log(top) - x0) / SAMPLES;
                 }
             }
             int i = at - SAMPLING;
             if (i < SAMPLES) {
                 double over = Math.exp(x0 + (i + 0.5) * dx);
-                p[i] = floorPa + over;
+                p[i] = basePa + over;
                 w[i] = over * dx;
                 q[i] = dx > 0 ? flow(in, magma, env, p[i], ageS, 0) : 0;
                 at++;
@@ -273,7 +284,7 @@ public final class Decline {
     /** Bisection steps of the style's end (numerical): 2^-24 of a sample's span. */
     private static final int STYLE_BISECTIONS = 24;
 
-    /** The overpressure below which no magma rises through the conduit, whatever it is (Pa): −(ρ_crust − ρ) g L. */
+    /** The overpressure at which a bubble-free column stands with its top at the vent (Pa): −(ρ_crust − ρ) g L. */
     static double floorPa(ConduitInput in, Magma magma) {
         return -(in.crustDensityKgPerM3() - magma.density()) * Magma.GRAVITY * in.lengthM();
     }
@@ -363,7 +374,7 @@ public final class Decline {
      * @param crustAgeS the age of the crust at the start (s), 0 for an uncrusted surface
      */
     public End end(double capacityM3PerPa, double rechargeM3PerS, double crustAgeS) {
-        double floor = floorPa(in, magma), skin = VentSurface.skinAgeS(magma);
+        double floor = basePa, skin = VentSurface.skinAgeS(magma);
         double t = 0, onset = crustAgeS > 0 ? -crustAgeS : Double.NaN;
         boolean crusting = crustAgeS > 0;
         double prevMid = Double.NaN, prevQ = Double.NaN, prevX = Double.NaN, prevG = Double.NaN;
@@ -390,7 +401,7 @@ public final class Decline {
                                 double f = -prevG / (g - prevG);
                                 return new End(prevMid + f * (mid - prevMid), floor + Math.exp(prevX + f * (x - prevX)), true, i);
                             }
-                            // its upper edge: the samples are even in ln(P − P₀), each w = (P − P₀) dx wide
+                            // its upper edge: the samples are even in ln(P − base), each w = (P − base) dx wide
                             return new End(t, floor + over * Math.exp(0.5 * w[i] / over), true, i);
                         }
                         prevG = g;
@@ -440,12 +451,12 @@ public final class Decline {
      * that holds it by its share above it; infinite where the recharge holds the flow up before.
      */
     private double timeDownToS(double pa, double capacityM3PerPa, double rechargeM3PerS) {
-        double floor = floorPa(in, magma), t = 0;
+        double floor = basePa, t = 0;
         for (int i = SAMPLES - 1; i >= 0; i--) {
             if (!(w[i] > 0)) continue;
             double net = q[i] - rechargeM3PerS;
             if (!(net > 0)) return Double.POSITIVE_INFINITY;
-            // the samples are even in ln(P − P₀), each w = (P − P₀) dx wide about its pressure
+            // the samples are even in ln(P − base), each w = (P − base) dx wide about its pressure
             double over = p[i] - floor, half = 0.5 * w[i] / over;
             double upper = floor + over * Math.exp(half), lower = floor + over * Math.exp(-half);
             double share = lower >= pa ? 1 : Math.clamp((upper - pa) / (upper - lower), 0, 1);
@@ -700,11 +711,11 @@ public final class Decline {
         for (int i = SAMPLES - 1; i >= 0; i--) {
             if (!(young.w[i] > 0)) continue;
             double net = young.q[i] - rechargeM3PerS;
-            double over = young.p[i] - floorPa(young.in, young.magma);
+            double over = young.p[i] - young.basePa;
             if (!(net > 0)) return new Decline(young, young.p[i], coolsS); // the recharge holds it up there until it has cooled
             t += capacityM3PerPa * young.w[i] / net;
             if (t >= coolsS) {
-                // the sample's lower edge: the samples are even in ln(P − P₀), each w = (P − P₀) dx wide
+                // the sample's lower edge: the samples are even in ln(P − base), each w = (P − base) dx wide
                 return new Decline(young, young.p[i] - over * -Math.expm1(-0.5 * young.w[i] / over), Double.NaN);
             }
         }
@@ -721,6 +732,7 @@ public final class Decline {
         this.ageS = d.ageS;
         this.surfaceM3PerS = d.surfaceM3PerS;
         this.lowestPa = Math.max(d.lowestPa, endPa);
+        this.basePa = d.basePa;
         this.endPa = Math.max(d.endPa, endPa);
         this.styleEndPa = d.styleEndPa;
         double least = Double.POSITIVE_INFINITY;

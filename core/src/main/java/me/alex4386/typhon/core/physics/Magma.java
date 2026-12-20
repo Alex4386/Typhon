@@ -103,6 +103,12 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
         return 0.411 * Math.sqrt(Math.max(0, pressurePa) / 1e6);
     }
 
+    /** The pressure at which the melt holds {@code waterWt} dissolved (Pa): the inverse of {@link #waterSolubilityWt}. */
+    public static double waterSaturationPa(double waterWt) {
+        double r = Math.max(0, waterWt) / 0.411;
+        return r * r * 1e6;
+    }
+
     /**
      * Crystal-free melt viscosity (Pa·s) holding {@code dissolvedWaterWt}. VFT form
      * log10 η = A + B/(T − C) with the Giordano et al. (2008) high-temperature limit A = −4.55;

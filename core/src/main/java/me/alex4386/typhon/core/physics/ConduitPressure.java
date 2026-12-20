@@ -28,8 +28,9 @@ package me.alex4386.typhon.core.physics;
  * mixture viscosity η / (1 − α) of eq. 78).</li>
  * <li>Which share has coalesced is {@link Conduit}'s own closure for slugs, 1 / (1 + η / ηc) (flag).</li>
  * </ul>
- * The lumped balance takes the coherent magma bubble-free; with its bubbles the profile hung from the vent stays under the
- * feed's pressure at the base (flag). Below the last point it is the feed's pressure.
+ * The lumped balance weighs the coherent magma with these bubbles ({@link #bubbleWeightPa}): the profile hung from the vent
+ * reaches the feed's pressure at the base, to within the steps of the two integrations. Below the last point it is the feed's
+ * pressure.
  *
  * <p>The magma's level, the top of its column, comes from the head balance: the feed holds a column whose weight and wall
  * friction take up its pressure over the vent's. A flowing conduit's lumped balance has that column reach the vent: its
@@ -171,30 +172,77 @@ public final class ConduitPressure {
         return (1 - Math.min(maxPorosity, voidFraction(pressurePa, density, waterWt, rt, gas))) * density * g + friction;
     }
 
-    /** Bisection steps on the gas share (numerical): 2^-40 of the section. */
-    private static final int VOID_STEPS = 40;
+    /** The gas share's root is found to this (numerical): Newton's steps kept within a bisection's bracket, at most this many. */
+    private static final double VOID_TOLERANCE = 1e-13;
+    private static final int VOID_STEPS = 60;
 
     /**
      * The gas's share of the section where the magma is at {@code pressurePa}, by drift flux (see the class): the root of
-     * α = c jg / (C0 j + Vs) + (1 − c) jg / (C0 j + (1 − α)² Vb) on [0, 1], found by bisection.
+     * α = c jg / (C0 j + Vs) + (1 − c) jg / (C0 j + (1 − α)² Vb) on [0, 1].
      */
     static double voidFraction(double pressurePa, double density, double waterWt, double rt, Gas gas) {
+        return voidFraction(pressurePa, density, waterWt, rt, gas.speedMPerS(), gas.peakOverMean(), gas.slugMPerS(), gas.bubbleMPerS(),
+                gas.coalesced());
+    }
+
+    /** {@link #voidFraction(double, double, double, double, Gas)} with the gas's motion given by its parts. */
+    static double voidFraction(double pressurePa, double density, double waterWt, double rt, double speed, double peakOverMean, double slugMPerS,
+                               double bubbleMPerS, double coalesced) {
         double x = Math.max(0, waterWt - Magma.waterSolubilityWt(pressurePa)) / 100;
-        if (!(x > 0) || !(gas.speedMPerS() > 0)) return 0;
-        double rhoGas = Math.max(1, pressurePa) / rt, flux = density * gas.speedMPerS();
+        if (!(x > 0) || !(speed > 0)) return 0;
+        double rhoGas = Math.max(1, pressurePa) / rt, flux = density * speed;
         double jg = flux * x / rhoGas, j = flux * (1 - x) / density + jg;
         double lighter = Math.max(0, 1 - rhoGas / density);
-        double c0 = gas.peakOverMean() - (gas.peakOverMean() - 1) * Math.sqrt(Math.min(1, rhoGas / density));
-        double carried = c0 * j, c = gas.coalesced();
-        double slugs = c * jg / (carried + gas.slugMPerS() * Math.sqrt(lighter)), bubble = gas.bubbleMPerS() * lighter;
-        double lo = 0, hi = 1;
+        double c0 = peakOverMean - (peakOverMean - 1) * Math.sqrt(Math.min(1, rhoGas / density));
+        double carried = c0 * j, c = coalesced;
+        double slugs = c * jg / (carried + slugMPerS * Math.sqrt(lighter)), bubble = bubbleMPerS * lighter, loose = (1 - c) * jg;
+        if (!(loose > 0) || !(bubble > 0)) return Math.min(1, slugs + loose / carried);
+        // g(α) = share(α) − α: positive at 0, negative at 1 (C0 j > jg); Newton's step where it stays in the bracket
+        double lo = 0, hi = 1, a = Math.min(1, slugs + loose / (carried + bubble));
         for (int i = 0; i < VOID_STEPS; i++) {
-            double a = 0.5 * (lo + hi), free = 1 - a;
-            double share = slugs + (1 - c) * jg / (carried + free * free * bubble);
-            if (share > a) lo = a;
+            double free = 1 - a, d = carried + free * free * bubble;
+            double g = slugs + loose / d - a;
+            if (g > 0) lo = a;
             else hi = a;
+            double slope = 2 * loose * free * bubble / (d * d) - 1;
+            double next = slope < 0 ? a - g / slope : Double.NaN;
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+            if (Math.abs(next - a) <= VOID_TOLERANCE) return next;
+            a = next;
         }
-        return 0.5 * (lo + hi);
+        return a;
+    }
+
+    /**
+     * Steps of ln P the bubbles' weight is integrated in ({@link #bubbleWeightPa}; numerical, flagged).
+     */
+    static final int WEIGHT_STEPS = 16;
+
+    /**
+     * What the bubbles take off the coherent column's weight (Pa): ∫ α ρ g dz over the coherent magma, its profile hung from
+     * its top at {@code topPa} with dP/dz = (1 − α) ρ g + f (the class). Integrated in the pressure, dz = dP / ((1 − α) ρ g + f),
+     * by the midpoint rule in steps even in ln P, from the top down to where the melt holds all its water dissolved (no gas
+     * below) or to the conduit's base, whichever comes first. α is at most {@code maxPorosity}, as in the profile.
+     *
+     * @param coherentM the coherent column's length (m)
+     * @param speed the melt's mean rise speed (m/s); the gas's motion as {@link Gas} has it
+     */
+    static double bubbleWeightPa(double topPa, double coherentM, double frictionPaPerM, double density, double waterWt, double rt,
+                                 double maxPorosity, double speed, double peakOverMean, double slugMPerS, double bubbleMPerS, double coalesced) {
+        double saturation = Magma.waterSaturationPa(waterWt), g = Magma.GRAVITY;
+        if (!(saturation > topPa) || !(coherentM > 0) || !(speed > 0)) return 0;
+        double from = Math.max(1, topPa), step = Math.log(saturation / from) / WEIGHT_STEPS, ratio = Math.exp(step);
+        double weight = 0, depth = 0, at = from;
+        for (int i = 0; i < WEIGHT_STEPS; i++) {
+            double next = i == WEIGHT_STEPS - 1 ? saturation : at * ratio, mid = Math.sqrt(at * next);
+            double alpha = Math.min(maxPorosity, voidFraction(mid, density, waterWt, rt, speed, peakOverMean, slugMPerS, bubbleMPerS, coalesced));
+            double dz = (next - at) / ((1 - alpha) * density * g + frictionPaPerM);
+            if (depth + dz >= coherentM) return weight + alpha * density * g * (coherentM - depth);
+            weight += alpha * density * g * dz;
+            depth += dz;
+            at = next;
+        }
+        return weight;
     }
 
     /**
