@@ -544,6 +544,94 @@ public final class WorldRuntime implements AutoCloseable {
                         return settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
                     }
                 }));
+        // rain the surface of fresh tephra cannot take in runs off as lahars, off the tick (products P26b)
+        products.lahars(new me.alex4386.typhon.core.products.lahar.Lahars(products.solvers, products.ledger,
+                new me.alex4386.typhon.core.products.lahar.Lahars.World() {
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public double rainPerDownfall() {
+                        return atmosphere.rainPerDownfall();
+                    }
+
+                    @Override
+                    public double downfall(int x, int z) {
+                        return surface.downfall(x, z);
+                    }
+
+                    @Override
+                    public void require(int x0, int z0, int x1, int z1) {
+                        terrain.require(x0, z0, x1, z1);
+                    }
+
+                    @Override
+                    public me.alex4386.typhon.core.terrain.TerrainView terrain() {
+                        return terrain.snapshot();
+                    }
+
+                    @Override
+                    public boolean onDisk(int x0, int z0, int x1, int z1) {
+                        int c = me.alex4386.typhon.core.field.SurfaceModel.CELL;
+                        return surface.onDisk(x0 - c, z0 - c) | surface.onDisk(x1 + c, z0 - c) | surface.onDisk(x0 - c, z1 + c)
+                                | surface.onDisk(x1 + c, z1 + c);
+                    }
+
+                    @Override
+                    public double surfaceY(int x, int z) {
+                        return terrain.surfaceY(x, z);
+                    }
+
+                    @Override
+                    public boolean wet(int x, int z) {
+                        return surface.wet(x, z);
+                    }
+
+                    @Override
+                    public int floorY(int x, int z) {
+                        if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                        double y = terrain.knownY(x, z);
+                        return y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+                    }
+
+                    @Override
+                    public double groundCapacity(int x, int z) {
+                        return reads.cached(x, z) ? me.alex4386.typhon.core.water.SurfaceInfiltration.ground(reads.surfaceKind(x, z)) : Double.NaN;
+                    }
+
+                    @Override
+                    public me.alex4386.typhon.core.settings.GeoScale scale(int x, int z) {
+                        ScaleDomain domain = domainAt(x, z);
+                        return domain == null ? null : domain.scale;
+                    }
+
+                    @Override
+                    public double airC(int x, int z) {
+                        return WorldRuntime.this.airC(x, z);
+                    }
+
+                    @Override
+                    public double displayM() {
+                        return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
+                    }
+
+                    @Override
+                    public int seaLevelY() {
+                        return world.seaLevel();
+                    }
+                }));
+        // the ledger tells the lahars where fine tephra came to rest
+        products.ledger.bookings = products.lahars();
+        // recharge takes no more than the surface's capacity, the rain beyond which runs off (products P26b)
+        water.surfaceCapacity((x, z) -> {
+            int floor = reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+            if (floor == HostWorld.UNKNOWN) return Double.NaN;
+            me.alex4386.typhon.core.deposit.DepositGround.Column g = products.ledger.storedIfLoaded(x, floor, z);
+            if (g == null || g.topY != floor || g.layers() == 0) return Double.NaN;
+            return me.alex4386.typhon.core.water.SurfaceInfiltration.capacity(g, lava.clockS(), Double.NaN);
+        });
         // the domes over the vents collapse by their sectors' stability; hot cores run as density currents (products P17c)
         products.dome(new me.alex4386.typhon.core.products.DomeCollapse(products.ledger, new me.alex4386.typhon.core.products.DomeCollapse.World() {
             @Override

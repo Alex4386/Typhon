@@ -64,6 +64,7 @@ public final class Succession {
                 case LAVA -> LAVA;
                 case PDC -> FINE_ASH;
                 case AVALANCHE -> DEBRIS;
+                case LAHAR -> g.kind(0) == BlockKind.ASH ? FINE_ASH : DEBRIS;
                 case BALLISTIC -> COARSE_TEPHRA;
                 case TEPHRA -> g.kind(0) == BlockKind.ASH ? FINE_ASH : COARSE_TEPHRA;
             };

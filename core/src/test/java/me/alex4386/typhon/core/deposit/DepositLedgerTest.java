@@ -858,4 +858,139 @@ class DepositLedgerTest {
         assertEquals("plants that are not a column's",
                 org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> layer.write(region, new ByteSink(256))).getMessage());
     }
+    // ---- erosion (products P26b) ----
+
+    /** A deposit of pumice under ash, three blocks of it written over the floor at 64. */
+    private static Rig layered() {
+        Rig r = new Rig(flat());
+        r.ledger.book(0, 0, 64, 2, 1, BlockKind.PUMICE, Source.TEPHRA, 72, 300, 0, false);
+        r.ledger.book(0, 0, 64, 1.5, 1, BlockKind.ASH, Source.TEPHRA, 72, 300, 1, false);
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(67, r.ledger.at(0, 67, 0).topY);
+        return r;
+    }
+
+    @Test
+    void erosionTakesTheTopLayersFirstAndKeepsTheirOrder() {
+        Rig r = layered();
+        Column c = r.ledger.at(0, 67, 0);
+        assertEquals(1.0, r.ledger.erode(0, 0, 67, 1.0, 1), 1e-6);
+        assertEquals(2, c.layers());
+        assertEquals(BlockKind.ASH, c.kind(0));
+        assertEquals(0.5, c.thicknessM(0), 1e-6, "the ash lost a metre");
+        assertEquals(BlockKind.PUMICE, c.kind(1));
+        assertEquals(2, c.thicknessM(1), 1e-6, "the pumice under it is untouched");
+        assertFalse(c.falling(), "the top block still holds half a block of ash: it stays, as a block shown ahead of its deposit");
+        // another metre: the ash is gone, and the top block with it
+        assertEquals(1.0, r.ledger.erode(0, 0, 67, 1.0, 1), 1e-6);
+        assertEquals(1, c.layers());
+        assertEquals(BlockKind.PUMICE, c.kind(0));
+        assertEquals(1.5, c.thicknessM(0), 1e-6);
+        assertTrue(c.falling());
+        r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(0, 67, 0), "the block is taken away by the deposit class");
+        assertEquals(BlockKind.PUMICE, r.world.kind(0, 66, 0));
+        assertEquals(66, c.topY);
+        assertFalse(c.falling());
+        assertTrue(r.moves.contains("0,0:66"), "the listeners hear the top come down");
+        assertEquals(c.totalM(), (c.topY - 64) * c.blockM + c.residualM, 1e-5, "the blocks and the residual hold all the layers list");
+        assertEquals(2.0, r.ledger.erodedM, 1e-6);
+        // more than is listed: only what is listed goes, and the column's blocks with it
+        assertEquals(1.5, r.ledger.erode(0, 0, 66, 5, 1), 1e-6);
+        assertEquals(0, c.layers());
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(0, 65, 0));
+        assertEquals(64, c.topY, "down to the ground the deposits lay on, no further");
+        assertEquals(BlockKind.ROCK, r.world.kind(0, 64, 0));
+        assertEquals(0, r.ledger.erode(0, 0, 64, 1, 1), 0, "nothing left to take");
+    }
+
+    @Test
+    void erosionCancelsOwedBlocksBeforeItTakesWrittenOnes() {
+        Rig r = new Rig(flat());
+        r.ledger.book(3, 3, 64, 3, 1, BlockKind.ASH, Source.TEPHRA, 60, 15, 0, false);
+        assertEquals(3, r.ledger.owedBlocks());
+        assertEquals(2, r.ledger.erode(3, 3, 64, 2, 1), 1e-6);
+        assertEquals(1, r.ledger.owedBlocks(), "two owed blocks are never written");
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.ASH, r.world.kind(3, 65, 3));
+        assertEquals(BlockKind.AIR, r.world.kind(3, 66, 3));
+        assertEquals(0, r.ledger.blocksRefused);
+    }
+
+    @Test
+    void erosionWaitsForAWriteOnItsWay() {
+        Rig r = new Rig(flat());
+        r.ledger.book(4, 4, 64, 1, 1, BlockKind.ASH, Source.TEPHRA, 60, 15, 0, false);
+        r.writer.newTick(800);
+        r.ledger.drain(StepBudget.unlimited());
+        assertTrue(r.ledger.writing(4, 4));
+        assertTrue(Double.isNaN(r.ledger.erode(4, 4, 64, 0.5, 1)), "asked again once the write is answered");
+        assertEquals(1, r.ledger.at(4, 64, 4).thicknessM(0), 1e-6, "nothing taken meanwhile");
+        r.writer.flushAll(r.world);
+        assertFalse(r.ledger.writing(4, 4));
+        assertEquals(0.5, r.ledger.erode(4, 4, 65, 0.5, 1), 1e-6);
+    }
+
+    @Test
+    void anErodedBlockRefusedInAClosedChunkIsTakenWhenItLoads() {
+        Rig r = layered();
+        r.world.unload(0, 4, 0);
+        r.ledger.erode(0, 0, 67, 2.5, 1);
+        Column c = r.ledger.at(0, 67, 0);
+        assertTrue(c.falling());
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.ASH, r.world.kind(0, 67, 0), "refused while the chunk is closed");
+        assertEquals(67, c.topY);
+        r.world.load(0, 4, 0);
+        r.ledger.columnLoaded(0, 0);
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(0, 67, 0));
+        assertEquals(BlockKind.AIR, r.world.kind(0, 66, 0));
+        assertEquals(BlockKind.PUMICE, r.world.kind(0, 65, 0));
+        assertEquals(65, c.topY);
+        assertEquals(c.totalM(), (c.topY - 64) * c.blockM + c.residualM, 1e-5);
+    }
+
+    @Test
+    void anErodedColumnComesDownAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        TestWorld world = flat();
+        me.alex4386.typhon.core.store.StoreIo io = me.alex4386.typhon.core.store.StoreIo.inline((level, message) -> {});
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            r.ledger.book(0, 0, 64, 3, 1, BlockKind.ASH, Source.TEPHRA, 60, 15, 0, false);
+            for (int i = 0; i < 3; i++) r.tick();
+            r.ledger.erode(0, 0, 67, 2, 1);
+            assertTrue(r.ledger.at(0, 67, 0).falling());
+            store.save();
+        }
+        assertEquals(BlockKind.ASH, world.kind(0, 67, 0), "nothing taken before the restart");
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            for (int i = 0; i < 4; i++) r.tick();
+            assertEquals(BlockKind.AIR, world.kind(0, 67, 0));
+            assertEquals(BlockKind.AIR, world.kind(0, 66, 0));
+            assertEquals(BlockKind.ASH, world.kind(0, 65, 0));
+            Column c = r.ledger.at(0, 65, 0);
+            assertNotNull(c);
+            assertEquals(1, c.thicknessM(0), 1e-6);
+            assertEquals(Source.TEPHRA, c.source(0));
+        }
+    }
+
+    @Test
+    void aDepositOnAColumnComingDownKeepsTheBlocksItFills() {
+        Rig r = layered();
+        r.ledger.erode(0, 0, 67, 2.5, 1);
+        Column c = r.ledger.at(0, 67, 0);
+        assertEquals(65, c.fallTo);
+        // a lahar lays 1.2 m back before the blocks are taken: one block fewer goes
+        r.ledger.book(0, 0, 67, 1.2, 1, BlockKind.DEBRIS, Source.LAHAR, 60, 15, 2, false);
+        assertEquals(66, c.fallTo);
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(0, 67, 0));
+        assertEquals(66, c.topY);
+        assertEquals(Source.LAHAR, c.source(0));
+        assertEquals(c.totalM(), (c.topY - 64) * c.blockM + c.residualM, 1e-5);
+    }
 }

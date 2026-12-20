@@ -104,6 +104,25 @@ class AtmosphereTest {
         assertEquals(0, at(12_000).rainMPerS, 0, "no rain above the tropopause");
     }
 
+    /** A thunderstorm with its rain fully in rains at the storm intensity, by downfall (products P26b). */
+    @Test
+    void aThunderstormRainsAtTheStormIntensity() {
+        surface.climate(0, 0, 14f, 0.8f);
+        double downfall = surface.downfall(0, 0), mean = settings.get(Settings.WATER_RAIN_MAX) / (365.25 * 86_400) / Atmosphere.RAINING_SHARE;
+        weather.set(new Weather(true, false, 1));
+        assertEquals(downfall * mean, at(0).rainMPerS, 1e-18, "plain rain keeps the mean");
+        weather.set(new Weather(true, true, 1));
+        double storm = settings.get(Settings.WATER_STORM_RAIN) / 3.6e6;
+        assertEquals(16 / 3.6e6, storm, 0, "16 mm/h: Mount St. Helens' 2-year 1-hour storm");
+        assertEquals(downfall * storm, at(0).rainMPerS, 1e-18);
+        assertEquals(storm, air.rainPerDownfall(), 0);
+        assertTrue(storm > 5 / 3.6e6, "over what fresh ash takes in");
+        // never less than the mean, and nothing above the tropopause
+        settings.set(Settings.WATER_STORM_RAIN, 0);
+        assertEquals(downfall * mean, at(0).rainMPerS, 1e-18);
+        assertEquals(0, at(12_000).rainMPerS, 0);
+    }
+
     @Test
     void aRegisteredInputOverridesWhatItKnowsAndLeavesTheRest() {
         Atmosphere.Sample before = at(5000);

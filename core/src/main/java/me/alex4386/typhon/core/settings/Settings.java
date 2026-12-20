@@ -217,6 +217,14 @@ public final class Settings {
             Apply.LIVE, Scope.WORLD, 0, 100, 2, "m/yr",
             "Precipitation of a biome with full downfall"));
 
+    /**
+     * Rain in a thunderstorm where the biome's downfall is 1 (products P26b): the 2-year 1-hour intensity at Mount St.
+     * Helens, 16 mm/h with 2.3 m of rain a year (Collins &amp; Dunne 2019, Table I).
+     */
+    public static final Setting WATER_STORM_RAIN = register(Setting.number("water.stormRain",
+            Apply.LIVE, Scope.WORLD, 0, 500, 16, "mm/h",
+            "Rain in a thunderstorm over a biome with full downfall"));
+
     /** Depth to which the kind of the surface block sets the permeability of the ground. */
     public static final Setting WATER_WEATHERED_DEPTH = register(Setting.number("water.weatheredDepth",
             Apply.LIVE, Scope.WORLD, 0, 100_000, 50, "m",

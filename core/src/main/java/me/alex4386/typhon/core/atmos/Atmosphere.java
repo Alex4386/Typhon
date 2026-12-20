@@ -162,10 +162,29 @@ public final class Atmosphere {
         if (!(downfall == downfall)) downfall = Groundwater.UNKNOWN_DOWNFALL;
         double level = w.level();
         double windFactor = 1 + RAIN_WIND * level + (w.thundering() ? THUNDER_WIND : 0);
-        double yearly = downfall * settings.get(Settings.WATER_RAIN_MAX) / YEAR_S;
         return new Column(surface.climateC(x, z) + KELVIN, downfall, settings.get(Settings.ATMOSPHERE_TROPOPAUSE),
                 settings.get(Settings.ATMOSPHERE_WIND_SPEED) * windFactor, Math.toRadians(settings.get(Settings.ATMOSPHERE_WIND_DIRECTION)),
-                yearly / RAINING_SHARE * level, w.thundering(), level);
+                downfall * rainPerDownfall(w), w.thundering(), level);
+    }
+
+    /**
+     * Rain at the ground now per unit of the biome's downfall (m/s): a column's rain is this times its downfall. Under the
+     * world lock.
+     */
+    public double rainPerDownfall() {
+        return rainPerDownfall(weather.get());
+    }
+
+    /**
+     * Rain per unit of downfall in this weather (products P26b): the yearly precipitation spread over the share of time it
+     * rains, faded in with the rain level. A thunderstorm, once the rain is full, rains at {@code water.stormRain} instead
+     * (a 1-hour storm intensity), never less than the mean (flag: every vanilla thunderstorm is taken as that storm).
+     */
+    private double rainPerDownfall(Weather w) {
+        double level = w.level();
+        double mean = settings.get(Settings.WATER_RAIN_MAX) / YEAR_S / RAINING_SHARE;
+        if (w.thundering() && level >= 1) return Math.max(mean, settings.get(Settings.WATER_STORM_RAIN) / 3.6e6);
+        return mean * level;
     }
 
     /** The atmosphere at a column, a height above the datum (m) and a time (s): Typhon's profile, then the input. Under the world lock. */

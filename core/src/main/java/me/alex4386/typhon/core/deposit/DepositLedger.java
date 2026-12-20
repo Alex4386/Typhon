@@ -68,6 +68,14 @@ public final class DepositLedger {
         void topMoved(int x, int z, int topY, boolean belowWater);
     }
 
+    /** Told of every thickness booked ({@link #book}), after the column took it: the lahars look for fresh tephra (P26b). */
+    public interface Bookings {
+        void booked(int x, int z, Column g, Source source, double thicknessM);
+    }
+
+    /** Who is told of the bookings; null: nobody. */
+    public Bookings bookings;
+
     /** Says that a lookup met a section whose stored data cannot be used yet. */
     public static final Column UNVERIFIED = new Column();
 
@@ -444,12 +452,23 @@ public final class DepositLedger {
         g.residualM += th;
         // the thickness at which the next block shows, in the column's lengths
         float first = displayM > 0 ? (float) Math.min(g.blockM, displayM / blockM * g.blockM) : g.blockM;
+        // a column coming down (a fallen roof, erosion: P26b) keeps the blocks this deposit fills, unless their writes are on their way
+        if (g.fallTo != DepositGround.NO_Y && !fallFlight.containsKey(Keys.column(x, z))) {
+            boolean before = DepositGround.Region.owing(g);
+            while (g.fallTo != DepositGround.NO_Y && g.residualM + (g.topY - g.fallTo) * g.blockM >= first) {
+                g.fallTo++;
+                if (g.fallTo >= g.topY) g.fallTo = DepositGround.NO_Y;
+            }
+            region.changed(g, before);
+        }
         int raised = 0;
         while (g.residualM >= first) {
             g.residualM -= g.blockM;
             raised++;
         }
-        if (first >= g.blockM && g.residualM < 0) g.residualM = 0; // rounding
+        // rounding; a column coming down is below its top block by the blocks still to go (P26b)
+        float ahead = g.fallTo != DepositGround.NO_Y ? (g.topY - g.fallTo) * g.blockM : 0;
+        if (first >= g.blockM && g.residualM + ahead < 0) g.residualM = -ahead;
         hot(x, z, g, kind);
         if (raised > 0) {
             region.owe(g, raised);
@@ -457,7 +476,73 @@ public final class DepositLedger {
         }
         dirty(regionKey, region);
         loaded(x, z, g);
+        if (bookings != null) bookings.booked(x, z, g, source, thicknessM);
         return raised;
+    }
+
+    /** Thickness taken off deposits by {@link #erode} (m, at the eroding product's block length) since this object was made. */
+    public double erodedM;
+
+    /** Whether a block write of a column is on its way: its deposit or a block it is losing. {@link #erode} waits for the answer. */
+    public boolean writing(int x, int z) {
+        long col = Keys.column(x, z);
+        return inFlight.contains(col) || fallFlight.containsKey(col);
+    }
+
+    /**
+     * Takes {@code thicknessM} off the top of the deposit of the column whose floor is at {@code floorY} (products P26b,
+     * shared with the scars of P23): the top layers lose it in order, and no more than they list. Blocks owed and not
+     * written yet go first; then the deposit's own blocks are taken away a block at a time by {@link #drain}, as a fallen
+     * roof's top (air, or water under water; never a player's block, G6), and the column's top comes down as each goes. A
+     * block goes once the deposit under its top lacks a whole block, as {@link #book} raises one.
+     *
+     * @param blockM the eroding product's block length (m)
+     * @return the thickness taken (true metres at {@code blockM}); 0 where nothing is listed on that floor; NaN where a
+     *     write of the column is on its way ({@link #writing}): nothing was taken, ask again once it is answered
+     */
+    public double erode(int x, int z, int floorY, double thicknessM, double blockM) {
+        if (!(thicknessM > 0) || !(blockM > 0) || floorY == HostWorld.UNKNOWN) return 0;
+        long regionKey = Keys.regionOf(x, floorY, z), col = Keys.column(x, z);
+        DepositGround.Region region = ground.region(regionKey);
+        Column g = region.columns.get(DepositGround.local(x, z));
+        if (g == null || g.topY != floorY || g.layers() == 0) return 0;
+        if (writing(x, z)) return Double.NaN;
+        boolean before = DepositGround.Region.owing(g);
+        float th = g.take((float) (thicknessM / blockM * g.blockM));
+        if (!(th > 0)) return 0;
+        double block = g.blockM;
+        // the top the column is coming down to, and the deposit over it
+        int top = g.fallTo != DepositGround.NO_Y ? g.fallTo : g.topY;
+        double residual = g.residualM + (g.topY - top) * block - th;
+        while (residual <= -block && g.owed > 0) {
+            g.owed--;
+            residual += block;
+        }
+        while (residual <= -block && top > g.baseY) {
+            top--;
+            residual += block;
+        }
+        // nothing left to take away: what the layers no longer list was never shown (rounding)
+        if (residual < 0 && g.owed == 0 && top == g.baseY) residual = 0;
+        g.fallTo = top < g.topY ? top : DepositGround.NO_Y;
+        g.residualM = (float) (residual - (g.topY - top) * block);
+        g.slabM = Math.max(0, g.slabM - th);
+        if (g.voidOverM > 0) g.voidOverM = Math.max(0, g.voidOverM - th);
+        region.changed(g, before);
+        dirty(regionKey, region);
+        double taken = th / block * blockM;
+        erodedM += taken;
+        if (g.owed == 0 && !g.falling()) {
+            owing.remove(col);
+            owingTop.remove(col);
+            unpark(col);
+        }
+        if (g.falling() && falling.get(col) != g) {
+            falling.put(col, g);
+            owing.remove(col); // its deposit blocks wait for its top to come down ({@link #queue})
+            fallQueue.add(col);
+        }
+        return taken;
     }
 
     /**

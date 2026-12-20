@@ -102,6 +102,23 @@ class GroundwaterTest {
         return p.yield[c] * length * length / (Math.PI * Math.PI * transmissivity(rig, p, c, 375));
     }
 
+    /** Recharge takes no more than the surface's infiltration capacity where one is known (products P26b). */
+    @Test
+    void rechargeTakesNoMoreThanTheSurfacesCapacity() {
+        Rig rig = strip(1, 6);
+        rig.run(1e-3);
+        WaterPatch p = rig.water.patch(0, 0);
+        int c = 8 * 16 + 8, x = p.x(c), z = p.z(c);
+        double kTop = p.kTop[c], full = rig.water.recharge(x, z, kTop);
+        assertTrue(full > 0 && full < kTop, "all of the rain infiltrates");
+        rig.water.surfaceCapacity((cx, cz) -> full / 4);
+        assertEquals(full / 4, rig.water.recharge(x, z, kTop), 1e-12 * full, "a sealed surface takes in only its capacity");
+        rig.water.surfaceCapacity((cx, cz) -> 10 * full);
+        assertEquals(full, rig.water.recharge(x, z, kTop), 0, "a capacity over the rain changes nothing");
+        rig.water.surfaceCapacity((cx, cz) -> Double.NaN);
+        assertEquals(full, rig.water.recharge(x, z, kTop), 0, "none known: the ground's conductivity alone");
+    }
+
     @Test
     void betweenTwoFixedHeadsTheTableIsTheAnalyticParabola() {
         Rig rig = strip(1, 6);

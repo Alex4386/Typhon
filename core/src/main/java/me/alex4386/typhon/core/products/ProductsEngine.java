@@ -177,6 +177,18 @@ public final class ProductsEngine implements Engine {
         return pdc;
     }
 
+    /** Rain-made lahars (P26b); null until the world sets them. */
+    private me.alex4386.typhon.core.products.lahar.Lahars lahars;
+
+    /** Sets the lahars: their spells, solvers and booking run in the apply phase, after the density currents. */
+    public void lahars(me.alex4386.typhon.core.products.lahar.Lahars lahars) {
+        this.lahars = lahars;
+    }
+
+    public me.alex4386.typhon.core.products.lahar.Lahars lahars() {
+        return lahars;
+    }
+
     /** The domes' collapses (P17c); null until the world sets them. */
     private DomeCollapse dome;
 
@@ -235,6 +247,8 @@ public final class ProductsEngine implements Engine {
                 blasts.step(part);
                 // the density currents' phases go to their solvers, and their cells are booked as they arrive (P11)
                 if (pdc != null) pdc.step(clockS, part);
+                // rain spells go to the lahars' solver, and their cells are booked as they arrive (P26b)
+                if (lahars != null) lahars.step(clockS, part);
                 ledger.drain(part);
             } else {
                 phases[p].step(clockS, part);

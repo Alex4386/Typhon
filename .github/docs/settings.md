@@ -62,6 +62,7 @@ Every setting is looked up through four layers:
 | `rock.deepCrustSilica` | 58 | wt% | live | world | SiO2 of deepslate: a more mafic lower crust. It works as `rock.crustSilica` does. |
 | `water.initialDepth` | 20 | m | live | world | How far under the ground the water table lies before it has been simulated. Under permeable ground the table starts near the datum instead, however high the terrain is. |
 | `water.rainMax` | 2 | m/yr | live | world | Precipitation of a biome whose downfall is 1. A biome with downfall 0.5 gets half. 2 m/yr is a wet temperate climate. Rain is what refills the groundwater. The year's precipitation falls while it rains in the game, so it also sets how hard it rains then. |
+| `water.stormRain` | 16 | mm/h | live | world | How hard it rains in a thunderstorm over a biome whose downfall is 1, once the rain has fully set in. A biome with downfall 0.5 gets half. 16 mm/h is the storm that comes every two years at Mount St. Helens, in a climate of about 2.3 m of rain a year. Fresh ash takes in only 2 to 5 mm/h, so storms make water run off it and start lahars. |
 | `water.weatheredDepth` | 50 | m | live | world | Down to this depth the surface block decides how permeable the ground is (sand and gravel let water through, clay does not). Below it the ground is treated as ordinary crust, which gets tighter with depth. Lava flows, rock broken by quakes, old conduits and frozen dikes change this where they are. |
 | `water.scanSectionsPerTick` | 4 | sections | live | world | The most 16-block sections Typhon reads from the world per tick to find flooded caves, lava pockets and rock kinds. Once a chunk is being read, the rest of what is asked of it is read in the same tick. One read costs about 0.1 ms. |
 | `water.minBodyCells` | 4 | cells | live | world | The smallest patch of surface water that holds the water table at its level, counted in cells of 4 × 4 blocks. A bucket of water or a puddle does not count; a pond does. |
@@ -253,6 +254,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `gaia.siteAge` | 0 to 1e9 |
 | `water.initialDepth` | 0 to 10000 |
 | `water.rainMax` | 0 to 100 |
+| `water.stormRain` | 0 to 500 |
 | `water.weatheredDepth` | 0 to 100000 |
 | `water.scanSectionsPerTick` | 0 to 4096. `0` stops all bulk reads: rock kinds, flooded caves and lava pockets are then never read. |
 | `water.minBodyCells` | 1 to 4096 |

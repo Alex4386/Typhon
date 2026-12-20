@@ -237,6 +237,23 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         this.deposits = deposits;
     }
 
+    /** The surface's infiltration capacity at a column (m/s), {@link SurfaceInfiltration}; NaN where none is known. */
+    @FunctionalInterface
+    public interface SurfaceCapacity {
+        double mPerS(int x, int z);
+    }
+
+    private SurfaceCapacity surfaceCapacity = (x, z) -> Double.NaN;
+
+    /**
+     * Where the surface's infiltration capacity is read from (products P26b): recharge takes no more than it, as the
+     * lahars' runoff takes the rain beyond it. Read when a cell's recharge is worked out, not followed as the surface ages
+     * (flag).
+     */
+    public void surfaceCapacity(SurfaceCapacity capacity) {
+        this.surfaceCapacity = capacity == null ? (x, z) -> Double.NaN : capacity;
+    }
+
     /**
      * The failed cells fractures are projected from: a column is projected again whenever a cell of
      * it changes, at the next step.
@@ -665,11 +682,16 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return over + (harmonic - over) * GroundStructure.damFactor(dam, k, dxM);
     }
 
-    /** Recharge (m/s, unscaled): the biome's precipitation, as much of it as the ground takes in. */
-    private double recharge(int x, int z, double kTop) {
+    /**
+     * Recharge (m/s, unscaled): the biome's precipitation, as much of it as the ground takes in: no more than the ground's
+     * conductivity, nor than the surface's infiltration capacity where one is known ({@link #surfaceCapacity}).
+     */
+    double recharge(int x, int z, double kTop) {
         double downfall = surface.downfall(x, z);
         double rain = (downfall == downfall ? downfall : UNKNOWN_DOWNFALL) * rainMPerS;
-        return rain > 0 ? rain * Math.min(1, kTop / rain) : 0;
+        double cap = surfaceCapacity.mPerS(x, z);
+        double k = cap >= 0 ? Math.min(kTop, cap) : kTop;
+        return rain > 0 ? rain * Math.min(1, k / rain) : 0;
     }
 
     /**

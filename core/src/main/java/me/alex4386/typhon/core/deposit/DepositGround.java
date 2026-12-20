@@ -22,7 +22,9 @@ import java.util.Arrays;
 public final class DepositGround implements RegionLayer<DepositGround.Region> {
     /** What left a layer. */
     public enum Source {
-        LAVA, TEPHRA, PDC, AVALANCHE, BALLISTIC;
+        LAVA, TEPHRA, PDC, AVALANCHE, BALLISTIC,
+        /** Laid by a lahar or a flood (products P26b). */
+        LAHAR;
 
         private static final Source[] ALL = values();
 
@@ -247,6 +249,32 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             }
         }
 
+        /**
+         * Takes {@code th} (the column's lengths) off the top of the layers, keeping their order: the top ones go first, and
+         * the one it ends in keeps the rest of its thickness. Answers what was taken: at most what is listed.
+         */
+        float take(float th) {
+            float taken = 0;
+            while (th > 0 && layers > 0) {
+                float t = thicknessM[0];
+                if (t > th + SPLIT_M) {
+                    thicknessM[0] = t - th;
+                    return taken + th;
+                }
+                taken += t;
+                th -= t;
+                int n = layers - 1;
+                System.arraycopy(thicknessM, 1, thicknessM, 0, n);
+                System.arraycopy(layerSilica, 1, layerSilica, 0, n);
+                System.arraycopy(layerC, 1, layerC, 0, n);
+                System.arraycopy(kind, 1, kind, 0, n);
+                System.arraycopy(source, 1, source, 0, n);
+                System.arraycopy(layerAtS, 1, layerAtS, 0, n);
+                layers = n;
+            }
+            return taken;
+        }
+
         /** Whether the top listed layer is lava rock. */
         public boolean lavaOnTop() {
             return layers > 0 && source[0] == Source.LAVA.ordinal();
@@ -420,7 +448,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 6;
+        return 7;
     }
 
     @Override
