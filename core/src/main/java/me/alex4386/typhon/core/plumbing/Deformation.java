@@ -378,6 +378,66 @@ public final class Deformation {
         });
     }
 
+    /**
+     * About what a caldera floor costs (ns, flagged: an estimate): a cell's share; a column looked at
+     * and passed by; a column near the ring, with its four cell centres and the writer's books.
+     */
+    static final int FLOOR_CELL_NS = 60, FLOOR_PASS_NS = 10, FLOOR_EDGE_NS = 400;
+
+    /**
+     * A caldera's block dropped by {@code dropM} (products P21.3): the ground inside its ring comes
+     * down by its share of the drop ({@link Caldera.Floor#share}), outside it stays. The cells take the
+     * share at their centres; the columns near the ring then book, as a trace's step, their own share
+     * less what the writer's interpolation of the cell centres gives there, so the column field has
+     * the ring's sharp edge: a scarp. Away from the edge the cells alone hold it (a trapdoor's share is
+     * linear, which the interpolation keeps). The cell rows come first in the queue, so a scan never
+     * sees the edge without the field.
+     *
+     * <p>Not a source at depth: the block is rigid, so the ground over it drops by the slip itself, as
+     * Segall &amp; Anderson's (2021) cylinder does. What the drop pressed out of the body is stored
+     * elastically ({@code Plumbing.press}) and books no Mogi source of its own.
+     */
+    void caldera(Caldera.Floor floor, double dropM) {
+        if (dropM == 0 || floor == null || !floor.valid()) return;
+        sources++;
+        double mpb = floor.metresPerBlock(), outer = floor.maxRadiusM() / mpb, cellBlocks = 1 << CELL_SHIFT;
+        int cx0 = (int) Math.floor((floor.axisX() - outer) / cellBlocks), cx1 = (int) Math.floor((floor.axisX() + outer) / cellBlocks);
+        int cz0 = (int) Math.floor((floor.axisZ() - outer) / cellBlocks), cz1 = (int) Math.floor((floor.axisZ() + outer) / cellBlocks);
+        int half = 1 << CELL_SHIFT - 1;
+        queue(cz0, cz1, (cx1 - cx0 + 1) * FLOOR_CELL_NS, cz -> {
+            for (int cx = cx0; cx <= cx1; cx++) {
+                double share = floor.share((cx << CELL_SHIFT) + half, (cz << CELL_SHIFT) + half);
+                if (share != 0) add(cx, cz, 0, 0, -dropM * share);
+            }
+        });
+        if (writer == null) return;
+        // the columns whose cell centres the edge can run between: within a cell's diagonal of the outline
+        double reach = Math.sqrt(2) * cellBlocks;
+        double inner = Math.max(0, floor.minRadiusM() / mpb - reach), out = outer + reach;
+        int bx0 = (int) Math.floor(floor.axisX() - out), bx1 = (int) Math.ceil(floor.axisX() + out);
+        int bz0 = (int) Math.floor(floor.axisZ() - out), bz1 = (int) Math.ceil(floor.axisZ() + out);
+        long rowNs = (long) (bx1 - bx0 + 1) * FLOOR_PASS_NS + (long) Math.ceil(2 * (out - inner + 1)) * FLOOR_EDGE_NS;
+        DeformationWriter w = writer;
+        queue(bz0, bz1, (int) Math.min(Integer.MAX_VALUE, rowNs), bz -> {
+            double dz = bz + 0.5 - floor.axisZ();
+            for (int bx = bx0; bx <= bx1; bx++) {
+                double h = Math.hypot(bx + 0.5 - floor.axisX(), dz);
+                if (h < inner || h > out) continue;
+                double f = floor.share(bx + 0.5, bz + 0.5);
+                // the cell centres round the column, as the writer interpolates them
+                double fx = (bx + 0.5 - half) / cellBlocks, fz = (bz + 0.5 - half) / cellBlocks;
+                int cx = (int) Math.floor(fx), cz = (int) Math.floor(fz);
+                double tx = fx - cx, tz = fz - cz;
+                for (int c = 0; c < 4; c++) {
+                    int ix = cx + (c & 1), iz = cz + (c >> 1);
+                    double weight = ((c & 1) == 0 ? 1 - tx : tx) * ((c >> 1) == 0 ? 1 - tz : tz);
+                    if (weight != 0) f -= weight * floor.share((ix << CELL_SHIFT) + half, (iz << CELL_SHIFT) + half);
+                }
+                if (Math.abs(f) > 1e-9) w.step(bx, bz, 0, 0, -dropM * f, 0);
+            }
+        });
+    }
+
     /** The share of the jump a point holds at a trace: ± 1/2 on either side, fading to 0 a cell away and beyond the ends. */
     private static double half(double px, double pz, double x, double z, double se, double sn, double l1, double l2, double yt, double fade,
                                double metresPerBlock) {

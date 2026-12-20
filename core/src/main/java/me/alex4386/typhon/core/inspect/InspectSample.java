@@ -48,6 +48,12 @@ public final class InspectSample {
      * roof over it (m). NaN where there is none.
      */
     public double tubeVoidM = Double.NaN, tubeRoofM = Double.NaN;
+    /**
+     * The caldera whose ring holds the column (products P21.3): the drop of its block (m), the drop booked at the column
+     * (m), and the sectors of its ring linked and in all. NaN and 0 where the column is on no caldera's floor.
+     */
+    public double calderaDropM = Double.NaN, calderaFloorM = Double.NaN;
+    public int calderaLinked, calderaSectors;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
@@ -97,7 +103,8 @@ public final class InspectSample {
             CRACK_DEPTH = 63, RIDGE = 64, PLANT_SHOWN = 65, PLANT_COMPUTED = 66, PLANT_CRYPTOGAM = 67, PLANT_HERB = 68, PLANT_SHRUB = 69,
             PLANT_TREE = 70, PLANT_AGE = 71, PLANT_SOURCE = 72, PLANT_TREELINE = 73, PLANT_HOLD = 74, PUNISHING_ODDS = 75, BOMB_REACH = 76,
             PILE_HEIGHT = 77, PILE_RADIUS = 78, PILE_VOLUME = 79, TUBE_VOID = 80, TUBE_ROOF = 81,
-            SLOTS = 82;
+            CALDERA_DROP = 82, CALDERA_FLOOR = 83, CALDERA_LINKED = 84, CALDERA_SECTORS = 85,
+            SLOTS = 86;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -109,7 +116,8 @@ public final class InspectSample {
             "forecastPdcLowM", "forecastPdcHighM", "writtenUp", "writtenEast", "writtenNorth", "owedUp", "stepUpM", "stepSideM", "crackDepth",
             "ridge", "plantShown", "plantComputed", "plantCryptogam", "plantHerb", "plantShrub", "plantTree", "plantAgeYears", "plantSourceM",
             "plantTreelineK", "plantHold", "punishingOdds", "bombReachM",
-            "pileHeightM", "pileRadiusM", "pileVolumeM3", "tubeVoidM", "tubeRoofM"};
+            "pileHeightM", "pileRadiusM", "pileVolumeM3", "tubeVoidM", "tubeRoofM",
+            "calderaDropM", "calderaFloorM", "calderaLinked", "calderaSectors"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -196,6 +204,10 @@ public final class InspectSample {
         v[PILE_VOLUME] = (float) pileVolumeM3;
         v[TUBE_VOID] = (float) tubeVoidM;
         v[TUBE_ROOF] = (float) tubeRoofM;
+        v[CALDERA_DROP] = (float) calderaDropM;
+        v[CALDERA_FLOOR] = (float) calderaFloorM;
+        v[CALDERA_LINKED] = calderaLinked;
+        v[CALDERA_SECTORS] = calderaSectors;
         return v;
     }
 
@@ -292,6 +304,10 @@ public final class InspectSample {
         pileVolumeM3 = at(v, PILE_VOLUME);
         tubeVoidM = at(v, TUBE_VOID);
         tubeRoofM = at(v, TUBE_ROOF);
+        calderaDropM = at(v, CALDERA_DROP);
+        calderaFloorM = at(v, CALDERA_FLOOR);
+        calderaLinked = whole(v, CALDERA_LINKED);
+        calderaSectors = whole(v, CALDERA_SECTORS);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

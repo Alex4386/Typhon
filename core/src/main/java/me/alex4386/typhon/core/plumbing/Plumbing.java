@@ -2663,9 +2663,19 @@ public final class Plumbing {
         slips.clear();
         double drop = c.advance(spanS, roofPa(r, roofM), block, work, slips::add);
         if (drop != 0) {
-            double left = press(r, block.areaM2() * drop, domain);
-            if (left != 0) c.pressedShort(left / block.areaM2(), left / block.capacityM3PerPa());
+            // the ground over the block drops with it (floor, below): the cells it presses out book no point source
+            boolean was = world.bookDisplaced;
+            world.bookDisplaced = false;
+            try {
+                double left = press(r, block.areaM2() * drop, domain);
+                if (left != 0) c.pressedShort(left / block.areaM2(), left / block.capacityM3PerPa());
+            } finally {
+                world.bookDisplaced = was;
+            }
         }
+        floor(c, r, domain);
+        double quiet = c.quietDrop(domain.scale.horizontalMetresPerBlock());
+        if (quiet > 0 && campaign != null) campaign.collapsed(block.areaM2() * quiet);
         for (Caldera.Slip s : slips) {
             double volume = block.areaM2() * s.slipM();
             event(new PlumbingEvent.CalderaSlip(r.id, (int) Math.floor(r.centreX), (int) Math.floor(r.centreZ), radius, height, share, s.slipM(),
@@ -2679,6 +2689,27 @@ public final class Plumbing {
             stepFailures++;
             if (campaign != null) campaign.collapsed(volume);
         }
+    }
+
+    /**
+     * How far the floor may lag the block (blocks of the surface): the drop is booked into the ground's
+     * deformation once it is this far from what was booked (flagged: a cost limit; the stick phase
+     * creeps by fractions of a millimetre, which a floor of whole blocks cannot show, and each booking
+     * goes over the whole ring).
+     */
+    static final double FLOOR_LAG_BLOCKS = 0.25;
+
+    /**
+     * Books the drop of a caldera's block not booked yet into the ground's deformation, on the ring as
+     * it is now ({@link Deformation#caldera}); the writer writes it to blocks by the whole-block rule.
+     */
+    private void floor(Caldera c, Reservoir r, ScaleDomain domain) {
+        double mpb = domain.scale.horizontalMetresPerBlock(), owed = c.dropM - c.bookedM;
+        if (!(Math.abs(owed) >= FLOOR_LAG_BLOCKS * mpb)) return;
+        Caldera.Floor floor = c.floor(r.centreX, r.centreZ, mpb);
+        if (floor == null || !floor.valid()) return;
+        world.deformation.caldera(floor, owed);
+        c.bookedM = c.dropM;
     }
 
     /**
@@ -2763,6 +2794,26 @@ public final class Plumbing {
     /** The calderas' part of a step alone, over a span of the body's time: for tests. */
     void stepCalderas(double spanS, StepBudget work) {
         calderas(work, domainOf.get(), spanS);
+    }
+
+    /**
+     * The caldera whose ring holds a column and whose block has dropped, or null. {@code floorM[0]}
+     * takes the drop booked at the column (m): the block's booked drop times its share there. For the
+     * inspect tool and reports, not for a tick.
+     */
+    public Caldera calderaAt(int x, int z, double[] floorM) {
+        ScaleDomain domain = domainOf.get();
+        if (domain == null) return null;
+        double mpb = domain.scale.horizontalMetresPerBlock();
+        for (Caldera c : calderas.values()) {
+            if (c.bookedM == 0) continue;
+            Reservoir r = world.finder.byId(c.reservoirId);
+            Caldera.Floor floor = r == null ? null : c.floor(r.centreX, r.centreZ, mpb);
+            if (floor == null || !floor.inside(x + 0.5, z + 0.5)) continue;
+            if (floorM != null) floorM[0] = c.bookedM * floor.share(x + 0.5, z + 0.5);
+            return c;
+        }
+        return null;
     }
 
     /** The ring fault the cascade broke over a reservoir, or null where it broke none near it yet. */
@@ -3925,15 +3976,70 @@ public final class Plumbing {
             d.baseZ = d.tipZ = r.roofZ + 0.5;
         }
         d.baseM = d.tipM = from.topM();
+        boolean ring = from instanceof Reservoir r && ringRoot(r, d, domain, ringRoot);
+        if (ring) {
+            d.baseX = d.tipX = ringRoot[0];
+            d.baseZ = d.tipZ = ringRoot[1];
+            d.baseM = d.tipM = Math.min(from.topM(), ringRoot[2]);
+        }
         // a blade is taken no broader than it can grow tall (flagged closure: breadth is not solved for)
         d.breadthM = Math.max(domain.grid.dxM(), Math.min(from.breadthM(), surfaceM(d.baseX, d.baseZ, domain) - d.baseM));
-        // the plane normal to σ3 just above the body (or a failed plane there); where σ3 is not resolved, the regional strike
+        // the plane normal to σ3 just above the body (or a failed plane there; on a ring, the ring's own plane at its root);
+        // where σ3 is not resolved, the regional strike
         d.strikeRad = d.tipStrikeRad = site.stressAzimuthRad;
         d.dipRad = Math.PI / 2;
-        double above = d.tipM + domain.grid.dyM((int) Math.floor(domain.scale.yAtElevation(d.tipM))) / 2;
+        double above = ring ? ringRoot[2] : d.tipM + domain.grid.dyM((int) Math.floor(domain.scale.yAtElevation(d.tipM))) / 2;
         steer(d, d.tipX, above, d.tipZ, Math.max(0, from.overpressurePa()), domain);
         dikes.add(d);
         everHeld = true;
+    }
+
+    private final double[] ringRoot = new double[3];
+
+    /**
+     * Where a dike leaving a body starts when the cascade broke a ring fault over it (products P21.3):
+     * at the ring's root, where it leaves the body, in the linked sector whose failed plane the magma
+     * opens by the most (its pressure over the plane's normal stress, {@link DikePlane#openingMarginPa};
+     * Delaney et al. 1986, as a tip takes a failed plane on its way). A failed plane has no tensile
+     * strength left, so the magma goes there before it breaks the intact rock over the body's top:
+     * ring dikes and ring-fault vents (Anderson 1936). Per sector the failed cell is looked for at the
+     * root and then in the cells round it at its level (the ring keeps the root's radius per sector,
+     * not its cell). False where no ring plane opens: the dike starts at the top.
+     *
+     * @param out block x, z and the elevation (m) of the root taken
+     */
+    private boolean ringRoot(Reservoir r, Dike d, ScaleDomain domain, double[] out) {
+        Caldera c = calderas.get(r.id);
+        if (c == null || c.shape() == Caldera.Shape.NONE) return false;
+        Seismicity s = seismicity(domain);
+        StressField.Sample sample = new StressField.Sample();
+        double mpb = domain.scale.horizontalMetresPerBlock(), best = 0, pressure = Math.max(0, r.overpressurePa());
+        int size = 1 << domain.grid.shift, n = c.sectors();
+        boolean found = false;
+        for (int k = 0; k < n; k++) {
+            if (!c.linked(k)) continue;
+            double az = (k + 0.5) / n * 2 * Math.PI, el = c.roofM[k];
+            double x = r.centreX + c.roofRadiusM[k] * Math.cos(az) / mpb, z = r.centreZ + c.roofRadiusM[k] * Math.sin(az) / mpb;
+            int y = (int) Math.floor(domain.scale.yAtElevation(el));
+            me.alex4386.typhon.core.stress.StressCells.Cell cell = null;
+            double cx = x, cz = z;
+            for (int i = 0; i < 9 && cell == null; i++) {
+                int j = (i + 4) % 9; // the root's own cell first
+                cx = x + (j % 3 - 1) * size;
+                cz = z + (j / 3 - 1) * size;
+                cell = s.failedAt((int) Math.floor(cx), y, (int) Math.floor(cz));
+            }
+            if (cell == null) continue;
+            s.stressWithout(SHEET_IDS + d.id, cx, el, cz, sample);
+            double margin = DikePlane.openingMarginPa(sample.stress, s.field.lithostaticPa(cx, el, cz) + pressure, cell);
+            if (!(margin > best)) continue;
+            best = margin;
+            out[0] = cx;
+            out[1] = cz;
+            out[2] = el;
+            found = true;
+        }
+        return found;
     }
 
     /**
@@ -4561,6 +4667,31 @@ public final class Plumbing {
         PlumbingEvent.FissureFocused e = new PlumbingEvent.FissureFocused(c.vent, c.ventX, c.ventY, c.ventZ);
         onFocused.accept(e);
         event(e);
+    }
+
+    /**
+     * The ground's deformation moved a block column (products P20c): the blocks from {@code fromY} up
+     * rose or sank by {@code dy}. A vent on that column moves with its ground (a caldera floor takes
+     * the vents on it down, P21.3), and a conduit opening there keeps its base: its length takes the
+     * move. Under the world lock, on the thread that flushed the move.
+     */
+    public void columnMoved(int x, int z, int fromY, int dy) {
+        if (dy == 0) return;
+        if (ventX == x && ventZ == z && ventY >= fromY) ventY += dy;
+        ScaleDomain domain = domainOf.get();
+        for (ConduitState c : conduits) {
+            if (c.ventX != x || c.ventZ != z || c.ventY < fromY) continue;
+            if (domain == null) {
+                c.ventY += dy;
+                continue;
+            }
+            boolean marked = c.marked;
+            if (marked) world.mark(c, domain, false);
+            double base = domain.scale.elevationM(c.ventY + 1) - c.lengthM;
+            c.ventY += dy;
+            c.lengthM = Math.max(0, domain.scale.elevationM(c.ventY + 1) - base);
+            if (marked) world.mark(c, domain, true);
+        }
     }
 
     /** A flank vent was retired by its volcano: the hosts are told. */

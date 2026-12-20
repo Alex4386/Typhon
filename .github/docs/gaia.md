@@ -58,7 +58,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
   freezes shut and no reservoir lies under it, the vent is removed; its lava stays.
 - **Caldera.** When magma leaves a reservoir, the rock over it can break along a ring fault. The
   block inside the ring then sinks into the reservoir as friction on the ring lets it: in sudden
-  drops with a quake each, or slowly.
+  drops with a quake each, or slowly. The ground inside the ring goes down with it in whole blocks,
+  with players, builds and vents on it; the ring becomes a scarp. A dike leaving the reservoir later
+  starts on the ring fault.
 
 Time at real pace is slow: a new site may take years of simulated time before its first eruption.
 `/volcano <v> sprint <years>` runs a volcano's history ahead and stops when a dike reaches the

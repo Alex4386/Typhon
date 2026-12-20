@@ -1122,7 +1122,7 @@ public final class WorldRuntime implements AutoCloseable {
      * The ground's deformation moves block columns (products P20c): a column waits while lava lies on
      * it or the deposit ledger owes it blocks; a move starts under the deposits, never through a drawn
      * magma body; after it the ledger's entry, the floor the reads hold (and so the surface model,
-     * the terrain and the groundwater) and the campaigns near it follow.
+     * the terrain and the groundwater), the vents on it and the campaigns near it follow.
      */
     private void moveColumns() {
         me.alex4386.typhon.core.plumbing.DeformationWriter moves = plumbing.written;
@@ -1164,6 +1164,8 @@ public final class WorldRuntime implements AutoCloseable {
             @Override
             public void moved(int x, int z, int fromY, int dy) {
                 lava.deposits.moved(x, z, fromY, dy);
+                // a vent on the column goes with its ground
+                for (WorldVolcano v : volcanoOrder) v.columnMoved(x, z, fromY, dy);
                 if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) {
                     reads.invalidate(x, z);
                     return;

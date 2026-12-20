@@ -346,8 +346,10 @@ public final class Reports {
         geometry.addProperty("lowestCoreY", vent.y());
         geometry.addProperty("averageVentHeight", vent.y());
         geometry.addProperty("craterRadius", c == null ? 0 : v.scale().metresToBlocks(c.radiusM));
-        geometry.addProperty("calderaRadius", -1);
-        geometry.addProperty("caldera", false);
+        // the caldera whose floor the vent stands on (products P21.3): its ring at the ground
+        me.alex4386.typhon.core.plumbing.Caldera caldera = p.calderaAt(vent.x(), vent.z(), null);
+        geometry.addProperty("calderaRadius", caldera == null ? -1 : v.scale().metresToBlocks(caldera.surfaceRadiusM()));
+        geometry.addProperty("caldera", caldera != null);
         o.add("geometry", geometry);
         JsonObject lava = new JsonObject();
         LavaField field = v.lava(vent.name());

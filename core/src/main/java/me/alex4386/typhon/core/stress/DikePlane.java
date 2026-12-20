@@ -35,11 +35,7 @@ public final class DikePlane {
     public static double[] choose(StressTensor stress, double magmaPa, StressCells.Cell failed, double strikeRad, double dipRad) {
         double[] n = new double[3];
         if (failed != null && failed.damage > 0) {
-            Seismicity.normal(failed.strikeRad(), failed.dipRad(), n);
-            double[] t = new double[3];
-            stress.traction(n, t);
-            double normalPa = -(t[0] * n[0] + t[1] * n[1] + t[2] * n[2]);
-            if (magmaPa > normalPa) return new double[] {failed.strikeRad(), failed.dipRad(), 1};
+            if (openingMarginPa(stress, magmaPa, failed) > 0) return new double[] {failed.strikeRad(), failed.dipRad(), 1};
         }
         double[] values = new double[3], vectors = new double[9];
         stress.principal(values, vectors);
@@ -68,6 +64,20 @@ public final class DikePlane {
         }
         double[] sd = Failure.strikeDip(n);
         return new double[] {sd[0], sd[1], 0};
+    }
+
+    /**
+     * How far the magma's pressure is over the normal stress on a failed plane (Pa): above 0 the magma
+     * opens it (Delaney et al. 1986). NaN where the cell has not failed.
+     *
+     * @param stress total stress at the plane, tension positive; {@code magmaPa} compression positive
+     */
+    public static double openingMarginPa(StressTensor stress, double magmaPa, StressCells.Cell failed) {
+        if (failed == null || failed.damage <= 0) return Double.NaN;
+        double[] n = new double[3], t = new double[3];
+        Seismicity.normal(failed.strikeRad(), failed.dipRad(), n);
+        stress.traction(n, t);
+        return magmaPa + (t[0] * n[0] + t[1] * n[1] + t[2] * n[2]);
     }
 
     /**

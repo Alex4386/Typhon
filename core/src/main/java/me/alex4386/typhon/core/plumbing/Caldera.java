@@ -332,6 +332,105 @@ public final class Caldera {
         return Math.copySign(Math.log(a + Math.sqrt(a * a + 1)), x);
     }
 
+    // ---- the floor (P21.3) ----
+
+    /** Drop of the block booked into the ground's deformation so far (m): the floor follows {@link #dropM} by what is booked. */
+    double bookedM;
+
+    /**
+     * Drop the block made outside events since the last event or the last call, once it is a whole
+     * block or more (m), else 0: smooth sinking, which raises no {@link Slip}, counts by whole blocks
+     * (owner question of P21.2, recommended answer). The next event's slip is measured from here.
+     */
+    double quietDrop(double blockM) {
+        if (slipping || !(dropM - markM >= blockM)) return 0;
+        double d = dropM - markM;
+        markM = dropM;
+        return d;
+    }
+
+    /** Drop booked into the ground's deformation (m). */
+    public double bookedM() {
+        return bookedM;
+    }
+
+    /**
+     * Where the block's drop shows at the ground, for the ring as it is now: its outline round the
+     * body's axis, and for an arc, the direction it tilts to. Null where nothing linked.
+     *
+     * @param axisX the body's axis (blocks)
+     */
+    Floor floor(double axisX, double axisZ, double metresPerBlock) {
+        int n = linked.length;
+        if (shape() == Shape.NONE || !(metresPerBlock > 0)) return null;
+        double mean = surfaceRadiusM(), dx = 0, dz = 0;
+        double[] radius = new double[n];
+        for (int s = 0; s < n; s++) {
+            radius[s] = linked[s] ? surfaceRadiusM[s] : mean;
+            if (!linked[s]) continue;
+            double az = (s + 0.5) / n * 2 * Math.PI;
+            dx += Math.cos(az);
+            dz += Math.sin(az);
+        }
+        double size = Math.hypot(dx, dz);
+        boolean arc = shape() == Shape.ARC && size > 1e-9;
+        return new Floor(axisX, axisZ, radius, arc ? dx / size : 0, arc ? dz / size : 0, mean, metresPerBlock);
+    }
+
+    /**
+     * The block's drop at the ground, as a share of {@link #dropM} per column: 1 inside a closed ring
+     * (a rigid piston), 0 outside it. For an arc (a trapdoor) the share falls linearly across the
+     * block, from 2 at the arc's side to 0 at the hinge on the far side, 1 + s / R̄ with s the distance
+     * toward the arc and R̄ the mean radius, so that its mean over the block is still 1 (flagged: the
+     * hinge is a straight line at R̄ from the axis).
+     *
+     * <p>The outline is the ring at the ground, per sector, taken between sector centres by azimuth;
+     * a sector that did not link has the mean radius. Azimuths as the trace's: from +x toward +z.
+     *
+     * @param dirX unit vector toward the arc, in blocks (x, z); 0, 0 for a closed ring
+     */
+    record Floor(double axisX, double axisZ, double[] radiusM, double dirX, double dirZ, double meanRadiusM, double metresPerBlock) {
+        double maxRadiusM() {
+            double m = 0;
+            for (double r : radiusM) m = Math.max(m, r);
+            return m;
+        }
+
+        double minRadiusM() {
+            double m = Double.MAX_VALUE;
+            for (double r : radiusM) m = Math.min(m, r);
+            return m;
+        }
+
+        boolean valid() {
+            return radiusM.length >= 3 && meanRadiusM > 0 && metresPerBlock > 0;
+        }
+
+        /** The outline's radius at an azimuth (m). */
+        double radiusAt(double azimuthRad) {
+            int n = radiusM.length;
+            double a = azimuthRad < 0 ? azimuthRad + 2 * Math.PI : azimuthRad;
+            double f = a / (2 * Math.PI) * n - 0.5;
+            int i = (int) Math.floor(f);
+            double t = f - i;
+            return (1 - t) * radiusM[Math.floorMod(i, n)] + t * radiusM[Math.floorMod(i + 1, n)];
+        }
+
+        /** Whether a point in blocks (x, z) is inside the outline. */
+        boolean inside(double x, double z) {
+            double e = (x - axisX) * metresPerBlock, s = (z - axisZ) * metresPerBlock;
+            return Math.hypot(e, s) < radiusAt(Math.atan2(s, e));
+        }
+
+        /** The share of the drop at a point in blocks (x, z). */
+        double share(double x, double z) {
+            double e = (x - axisX) * metresPerBlock, s = (z - axisZ) * metresPerBlock;
+            if (!inside(x, z)) return 0;
+            if (dirX == 0 && dirZ == 0) return 1;
+            return Math.clamp(1 + (e * dirX + s * dirZ) / meanRadiusM, 0, 2);
+        }
+    }
+
     /** Takes a finished trace's ring. */
     void take(Trace t) {
         linked = t.linked;
@@ -380,6 +479,7 @@ public final class Caldera {
         piston.addProperty("markM", markM);
         piston.addProperty("eventStartPa", eventStartPa);
         piston.addProperty("eventS", eventS);
+        piston.addProperty("bookedM", bookedM);
         o.add("piston", piston);
         return o;
     }
@@ -390,7 +490,7 @@ public final class Caldera {
         double sigma = Json.number(o, "sigmaPa");
         c.sigmaPa = sigma < 0 ? Double.NaN : sigma;
         JsonObject piston = Json.object(o, "piston");
-        Json.keys(piston, "caldera piston", "dropM", "vMPerS", "started", "psi", "lastPa", "owedS", "slipping", "markM", "eventStartPa", "eventS");
+        Json.keys(piston, "caldera piston", "dropM", "vMPerS", "started", "psi", "lastPa", "owedS", "slipping", "markM", "eventStartPa", "eventS", "bookedM");
         c.dropM = Json.number(piston, "dropM");
         c.vMPerS = Json.number(piston, "vMPerS");
         boolean started = Json.bool(piston, "started");
@@ -401,6 +501,7 @@ public final class Caldera {
         c.markM = Json.number(piston, "markM");
         c.eventStartPa = Json.number(piston, "eventStartPa");
         c.eventS = Json.number(piston, "eventS");
+        c.bookedM = Json.number(piston, "bookedM");
         JsonArray sectors = Json.array(o, "sectors");
         int n = sectors.size();
         c.linked = new boolean[n];

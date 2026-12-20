@@ -216,6 +216,22 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
     }
 
     /**
+     * The ground's deformation moved a block column: the blocks from {@code fromY} up by {@code dy}. A
+     * vent standing on it moves with its ground, in the record and in the plumbing (a caldera floor
+     * takes its vents down, products P21.3).
+     */
+    public void columnMoved(int x, int z, int fromY, int dy) {
+        if (dy == 0) return;
+        if (record.ventX == x && record.ventZ == z && record.ventY >= fromY) record.ventY += dy;
+        for (int i = 0; i < record.vents.size(); i++) {
+            VolcanoRecord.Vent v = record.vents.get(i);
+            if (v.x() != x || v.z() != z || v.y() < fromY) continue;
+            record.vents.set(i, new VolcanoRecord.Vent(v.name(), v.x(), v.y() + dy, v.z(), v.shape(), v.angle(), v.length(), v.origin()));
+        }
+        plumbing.columnMoved(x, z, fromY, dy);
+    }
+
+    /**
      * The floor at a vent's column: what the world reads say, else the vent's own height. A column
      * that is not open (lava stands on the vent) has no floor in the reads: the vent's own height then
      * too, never {@link me.alex4386.typhon.core.platform.HostWorld#UNKNOWN}.

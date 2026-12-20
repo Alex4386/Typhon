@@ -283,6 +283,7 @@ public final class Inspector {
         punishing(v, out);
         pile(v, x, z, out);
         tube(x, z, out);
+        caldera(p, x, z, out);
         out.probeDepth = 0;
         out.probeM = 0;
         return out;
@@ -312,6 +313,20 @@ public final class Inspector {
     }
 
     private final double[] tube = new double[2];
+
+    /** The caldera floor the column is on (products P21.3): its block's drop, the drop booked here, its ring; NaN and 0 where none. */
+    private void caldera(Plumbing p, int x, int z, InspectSample out) {
+        out.calderaDropM = out.calderaFloorM = Double.NaN;
+        out.calderaLinked = out.calderaSectors = 0;
+        me.alex4386.typhon.core.plumbing.Caldera c = p == null ? null : p.calderaAt(x, z, floor);
+        if (c == null) return;
+        out.calderaDropM = c.dropM();
+        out.calderaFloorM = floor[0];
+        out.calderaLinked = c.linkedSectors();
+        out.calderaSectors = c.sectors();
+    }
+
+    private final double[] floor = new double[1];
 
     /** The stress layer of a sample: the rock of the stress field of the volcano whose ground it is. */
     private void stress(int x, int y, int z, InspectSample out) {
@@ -892,6 +907,9 @@ public final class Inspector {
             b.append(f(" | trace step %+.2f m up, %.2f m sideways", s.f.stepUpM, s.f.stepSideM));
         if (s.f.crackDepth > 0) b.append(f(" | crack %d blocks deep", s.f.crackDepth));
         if (s.f.ridge != 0) b.append(f(" | ridge %+d blocks", s.f.ridge));
+        if (s.calderaSectors > 0)
+            b.append(f(" | caldera floor: %.2f m of the block's %.2f m drop, ring %d of %d sectors linked", s.calderaFloorM, s.calderaDropM,
+                    s.calderaLinked, s.calderaSectors));
         return b.toString();
     }
 
