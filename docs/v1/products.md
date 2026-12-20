@@ -7504,6 +7504,37 @@ Step review-fixes (2026-12-20): findings of the review of the steps above.
     the style.
   - Test: `CommandTreeTest` checks the three texts.
 
+Fix round 1 after the build (2026-12-20): the failures of the steps after products-5e.
+
+- Each new failure was traced to its commit by running the tests at the commits before and
+  after it.
+- `CampaignTest.aSaveMidCampaignResumes` (step fountain-duration, `222a345b`): the campaign's
+  `duration` goal counted the whole eruption. The first guided phase asks 2 h of fountain; its
+  vent then wanes for hours, and the goal of 3 h was reached in that tail, before the repose.
+  - Fixed: the goal counts a guided eruption with a time asked up to that time
+    (`Campaign.counted`, by `guidedTargetS`), as the time asked counts it (owner decision 11).
+    The waning after it and any other eruption count whole.
+  - `CampaignTest`: 8 tests pass.
+- Left, each already reported by its step and waiting on the owner:
+  - `ConduitTest.aDryVentsOutputIsBitIdenticalToBefore` (step jet-speed, `f8d09ba2`): the
+    fingerprint file from before P14a is not regenerated.
+  - `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` (long; step
+    jet-speed, `f8d09ba2`, checked against its parent): the sparse fissure's lower fountain
+    coalesces more, 0.627 against 0.615 at that step.
+  - `PlumbingBombsTest.aVentInItsCrustingTailDrainsNothingBack`,
+    `PlumbingPdcTest.aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad` and
+    `PlumbingTephraTest.theThinningIsExponentialFromSubPlinianToPlinianRates` (step
+    fountain-duration): each runs only the time asked, and the eruption goes on past it. The PDC
+    case now collapses 6.2e8 kg (2.0e8 before) and books none of it as the dense layer (2.3e6 kg
+    before), all from the surge.
+  - `PlumbingBombsTest.looseBombsBuildAConeNoSteeperThanItsAngleOfRepose` (step cone-test): no
+    Strombolian case at Cerro Negro's rate.
+  - `MaarLandformTest` and the tick guard's "maar" (step wet-fill): the crater is dug, then the
+    tuff fill takes its floor back to 1 m from the old ground; the guard's run had 1 crater and
+    4 contained.
+- Pre-existing: Mauna Ulu's ratio (18.3 along against 1.9 across) and its coalescing reach
+  (80 m).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.

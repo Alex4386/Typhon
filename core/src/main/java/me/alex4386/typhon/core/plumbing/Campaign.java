@@ -46,7 +46,10 @@ public final class Campaign {
         VOLUME,
         /** An eruption of the campaign of at least this VEI (value: 0 to 8). */
         VEI,
-        /** Time the campaign's eruptions ran, on the eruption clock (value: s). */
+        /**
+         * Time the campaign's eruptions ran, on the eruption clock (value: s); a guided eruption's while its vent showed the style
+         * asked, as the time asked counts it (owner decision 11), not the waning after it.
+         */
         DURATION,
         /** The vent's lava reaching a column (x, z). */
         REACH
@@ -355,7 +358,7 @@ public final class Campaign {
         };
         if (!over) return;
         if (phase.kind != PhaseKind.REPOSE && c != null) {
-            eruptedS += c.system.eruptionElapsedS;
+            eruptedS += counted(c);
             vei = Math.max(vei, c.system.classifier.vei());
         }
         check = true;
@@ -509,9 +512,18 @@ public final class Campaign {
         return p.budget().get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME) - eruptedAtStartM3;
     }
 
-    /** Eruption time of the campaign so far (s), with the running eruption's. */
+    /** Eruption time of the campaign so far (s), with the running eruption's, as {@link GoalKind#DURATION} counts it. */
     public double eruptionS(ConduitState running) {
-        return eruptedS + (running != null && running.system.erupting ? running.system.eruptionElapsedS : 0);
+        return eruptedS + (running != null && running.system.erupting ? counted(running) : 0);
+    }
+
+    /**
+     * The time of an eruption a duration goal counts (s): a guided eruption with a time asked, up to that time (the plumbing's
+     * clock of the style shown, {@link ConduitState#guidedTargetS}); what it wanes on after it, and any other eruption, all.
+     */
+    private static double counted(ConduitState c) {
+        double elapsed = c.system.eruptionElapsedS;
+        return c.guidedStyle != null && Double.isFinite(c.guidedTargetS) ? Math.min(elapsed, c.guidedTargetS) : elapsed;
     }
 
     /** The highest ground seen near the vent (block Y; NaN before it is read). */
@@ -572,7 +584,7 @@ public final class Campaign {
             Phase first = plan.get(0);
             boolean same = first.kind == was.kind && (first.kind != PhaseKind.GUIDED || first.style == was.style);
             if (!same) {
-                eruptedS += c.system.eruptionElapsedS; // what it runs on while it wanes is not the new plan's
+                eruptedS += counted(c); // what it runs on while it wanes is not the new plan's
                 if (was.kind == PhaseKind.GUIDED && c.guidedStyle != null) p.wane(vent);
                 else if (was.kind == PhaseKind.MANUAL && c.manual != null) p.close(vent);
             }

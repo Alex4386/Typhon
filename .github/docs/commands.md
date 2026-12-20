@@ -35,6 +35,7 @@ close as the conduit allows.
 
 The duration counts the time the vent shows the style you asked for: a Hawaiian eruption's is its
 fountain's. After that the vent may still wane for a while before physics ends it.
+A campaign's `duration` goal counts a guided eruption's time the same way.
 
 ## Forecast
 `/volcano <v> forecast [vent]` says what the volcano is expected to do. It changes nothing.
