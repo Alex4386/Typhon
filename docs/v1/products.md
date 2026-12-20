@@ -9221,6 +9221,81 @@ Owner decisions:
 Thresholds: the ring-trace rows and the `rock.roofStrength` row in `docs/ai/subsurface-design.md`
 2.12.
 
+#### As built, P21.2
+
+The block inside a linked ring is a piston, moved by Segall & Anderson's (2021) equations.
+
+- New `physics/RateStateFriction`: regularised rate-and-state friction (their eq. 3) with the
+  aging law. The state is kept as ln θ.
+- `Caldera.advance`, each plumbing step, after the conduits drained the body:
+  - momentum per unit ring area: (R ρc / 2) dv/dt = −R p / (2L) − s τ. p is the body's
+    overpressure at the height the ring leaves it; s is the linked share of the ring.
+  - pressure: the drain of the step, taken as linear, plus πR² u / (β̄V) for the drop. β̄V is
+    `Reservoir.capacityM3PerPa()`. This is their eq. 2 with the conduit's own flow as outflow.
+  - backward Euler in (v, ln θ) with Newton steps; the step grows and shrinks with how much the
+    slip rate, the state and the load change. Within the step budget; what is left is owed to the
+    next step.
+- Stick-slip, smooth sinking or nothing follow from the same equations. No switch, no threshold.
+- What the block drops, πR² × drop, leaves the body's top cells and goes into its elastic store:
+  the magma held stays the same and the pressure rises (`Plumbing.press`). The roof refill uses
+  the same cell step (`fromRoof`).
+- Each event (slip faster than 0.1 m/s, Segall & Anderson's measure) raises `CalderaSlip` (ring,
+  slip, pressure step, volume, duration) and a `Quake` with moment G × ring area × slip.
+  `Campaign.collapsed` adds the event volumes up.
+- The ring's σ' is computed when a trace finishes: lithostatic less pore pressure over its height.
+- Deleted: `PlumbingEvent.RoofCollapse`, `rock.roofStrength`. Paper's `VolcanoAutoStart` now sums
+  `CalderaSlip` volumes (its caldera code goes in P21.4).
+- New settings: `caldera.rateStateA` 0.008, `caldera.rateStateBMinusA` 2.5e-3,
+  `caldera.slipWeakeningM` 1 mm. f0 is `stress.friction`.
+
+Measured (`CalderaPistonTest`, their rig: R 1 km, L 1.1 km, β̄V 3.5 m³/Pa, Δh 800 m, decay 0.5 d,
+water table 500 m; σf fitted to the recurrence, as they fit it):
+
+| | Typhon | Segall & Anderson Table 1 |
+|---|---|---|
+| σf (fitted to 1.4 d) | 1.16 | 0.33 to 1.5 (prior) |
+| recurrence | 1.40 d | 1.4 ± 0.3 d |
+| duration | 5.2 s | 5 to 10 s |
+| pressure step | 3.2 MPa | 3.0 ± 0.5 MPa |
+| slip | 3.6 m | 2.4 to 5.0 m |
+| strength (most shear held) | 8.6 MPa | 5.0 to 9.3 MPa |
+| moment magnitude | 5.2 | 4.7 to 5.4 |
+
+- πR² × slip equals β̄V × Δp within 5 %.
+- Vent 25 m higher (Δh 775 m): no event in 12 days; at 800 m an event every 1.4 days (their
+  Fig. 5).
+- b − a = −2e-3, or dc = 0.5 m: no events. The block sinks 4-8 m a day, and ever more slowly as
+  it lowers the head the magma leaves at (Bárðarbunga form).
+- In the plumbing: an arc over a 1e8 m³ sill 300 m down, let go at a third of its lithostatic
+  pressure, drops 13.7 m in one event. The magma held is unchanged.
+
+Deviations from the plan:
+
+1. b − a default 2.5e-3, not 3e-3. With 3e-3 the Kīlauea rig gives 3.8 MPa steps, outside Table 1;
+   2.5e-3 gives 3.2 MPa. Both are inside their posterior.
+2. Aging law, not the law printed as their eq. 4 (that is Ruina's slip law). Their integrated
+   equations (eq. 13c) use aging, and Beeler et al. 1994 favour it (Marone 1998).
+3. New setting `caldera.rateStateA` 0.008: they do not resolve a (Beeler et al. 1994 via Marone
+   1998).
+4. A ring that links starts at rest, with a friction state as old as the step. Theirs starts near
+   steady state; they drop the first event, and so does the test.
+5. The rig's Kīlauea and Δh tests leave out eq. 2's head loss ρ g u, as they do for the stick-slip
+   fit. With it, each 3.6 m event raises the head by 0.1 MPa and the events stop after about ten.
+   The smooth-sinking test keeps it.
+6. A body whose pressure a user holds keeps its block still: the hold fixes the pressure a drop
+   would raise.
+7. Gradual sinking raises no `CalderaSlip`, so it does not count toward a campaign's caldera goal
+   (owner question below).
+8. In the plumbing the piston fires only where a body is drawn down far enough. That still needs
+   the roof refill to depend on the roof (P21.1, owner question there).
+
+Owner decisions:
+
+- Plan questions: as in P21.1. Friction defaults: b − a taken as 2.5e-3 instead of the
+  recommended 3e-3 (deviation 1). Owner: pending review.
+- New: should smooth sinking count toward a campaign's caldera goal? Recommended: yes, once P21.3
+  writes the floor, by a whole block of drop. Owner: pending review.
+
 ### P22: flank stability
 
 - Goal: a factor of safety per flank, re-tested on change.
