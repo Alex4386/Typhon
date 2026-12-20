@@ -8244,6 +8244,67 @@ P17a as built (2026-12-20): `plumbing/DomePlug`, plug formation, stick-slip and 
 - Thresholds rows added for μ₀, c, u_ref, α₂, the jam, the base, the gas, B = Q, the moment,
   the cap and the numerical tolerances.
 
+P17b as built (2026-12-20): Vulcanian explosions from plug failure, `plumbing/Vulcanian`.
+
+- The trigger: `DomePlug` sticks until the pressure under it reaches its static limit or
+  σ_t + ρ_r g h, whichever comes first. The second is a failure. σ_t is
+  `RockTable.tensileStrengthPa` of the kind the magma sets as (andesite 0.62 MPa).
+- So a plug whose friction holds more than its strength (λ μ₀ m g/A > σ_t) explodes, and one
+  that holds less slides as in P17a. Light, tall plugs explode; dense ones slide. Diller et al.
+  2006 (read) say the same of low-density plugs.
+- A plug forms at its static limit (P17a). Where that is over its failure limit, it fails at
+  once: about 7 MPa for a 270 m Soufrière Hills plug, inside Voight's 3–8 MPa.
+- The explosion (Spieler et al. 2004, now read in full; σ_m 0.995 MPa, not **verify** any more):
+  the failure unloads the column by Δp. The magma breaks up down to where its porosity falls to
+  σ_m/Δp, or to the inlet. The plug breaks up where its own vesicles pass the same test, else it
+  leaves as blocks.
+- Launch: a shock tube driven by the dusty gas of all that is thrown out; the blocks are dragged
+  from rest over the plug's height. 79–180 m/s at 7–27 MPa.
+- The duration is the mass over the choked flux of that dusty gas; the rate is what comes out.
+- Products: the explosion's output leads the step's output (`VentOutput.lead`). Its blocks,
+  column, ash, fall-back and density currents go through the existing launcher, tephra and PDC
+  paths; its column decides the collapse. The classifier observes it over its duration.
+- The crater: `ExplosionCrater.blast` at the plug's base with the explosion's energy, dug through
+  `CraterListener.grew`, on the vent's phreatomagmatic crater state.
+- The repeat: the conduit is empty down to the front. The flow refills that mass
+  (`ConduitState.refillKg`) before anything reaches the vent or a plug forms again. At
+  Soufrière Hills inputs the explosions repeat every 10 h at 8 m³/s and 16 h at 5 m³/s, each
+  throwing out about 3e5 m³ of dense rock (Druitt's mean per event).
+- New event `PlumbingEvent.VulcanianExplosion`. `volcano.json` format 9.
+- Deviations from the plan:
+  - The guided part is not built. A guided Vulcanian still solves a steady fragmenting conduit
+    in the observed range and repeats on `guidedPlugPa` and `StyleSolver.repeatIntervalS`.
+    Typhon's conduit at Soufrière Hills water (4.3 wt %) fragments in the conduit, so no plug
+    forms there; a guided start at dome-growth rates needs the solver to find a degassed,
+    jamming conduit. `GuidedModeTest` keeps its 400 kg/s. Left for a later step of P17.
+  - No `BombField.blast` variant with a clast temperature: the blocks go through the vent
+    launcher, which already launches the vent's hot magma.
+  - The explosion's mass rate is a peak, about 1e8 kg/s for 10–20 s. The record's minutes of
+    high intensity then decay are not modelled.
+  - At Soufrière Hills inputs most of the column collapses (about 1 km columns), and the
+    classifier names such an explosion Pelean (more density current than ash). The 1997
+    columns rose 7–12 km.
+  - The tests' Soufrière Hills plug is built from the record (as P17a builds Iverson's), not
+    formed by the conduit. There is no plumbing-run test of the cycle yet.
+  - With B = Q (P17a), a plug that starts on its weight grows faster than the pressure under it
+    rises, so it never fails. It matters only for plugs that form under their failure limit.
+- Tests: `VulcanianTest` (failure at once at the formation pressure, 7.15 MPa; a plug on its
+  weight with no accretion fails at σ_t + ρ_r g h to 1e-9; Iverson's plug with 4 MPa slides; a
+  conduit-formed dacite plug fails exactly where λ μ₀ m g/A > σ_t; the front at φ = σ_m/Δp and
+  the column's melt A ΔP/g; 2.9e5 m³ of dense rock; repeats at 10.0 h and 16.0 h; launch
+  99–142 m/s for the mixture at 10–27 MPa; bombs + ash + PDC = erupted to 1e-9; deterministic
+  and saved). `DomePlugTest` passes. The plumbing tests that fail on this branch failed before
+  the step too (`GuidedModeTest.theTimeAskedCountsWhileTheVentShowsTheStyle`,
+  `GuidedFissureTest`, `PlumbingTephraTest`, `PlumbingBombsTest` (3), `ManualHoldWetFillTest`,
+  `PlumbingControlTest`).
+- Owner question 2, recommended answer taken (owner: pending review): the interval emerges, here
+  from the refill. `repeatIntervalS` becomes a check once the guided part is built.
+- Owner question 1 (intensity is the explosions' mass rate): recommended answer recorded
+  (owner: pending review); not built, see above.
+- Owner question 8 is moot: Spieler et al. 2004 came; σ_m is sourced.
+- Thresholds rows added for the failure, the unload, σ_m, the gas, the launch, the duration,
+  the energy, the step and the refill.
+
 ### P18: lava tubes, voids, skylights, inflation
 
 - Goal: drained tubes stay hollow; flows inflate.
