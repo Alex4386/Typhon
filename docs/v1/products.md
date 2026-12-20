@@ -10333,6 +10333,78 @@ Plan corrections:
 - The vault's water drains in `Jokulhlaups`, stepped by the products engine, not in the conduit's step, so floods
   come after the eruption too.
 
+#### As built, P26f
+
+Lahars in the hosts: what is drawn, what it does to players and mobs, what is said, and what the inspect tool shows.
+
+The passage of a cell:
+
+- `LaharLayer` now keeps, per cell, the last time the flow was at least 10 cm thick, and at its peak dynamic
+  pressure the flow's velocity and C_v. The physics is unchanged.
+- `Lahars` tells every inundated land cell at its arrival (`Lahars.Passages`), also cells with nothing to book.
+- `WorldRuntime` publishes it as `FieldView.Mudflow` (arrival, end, peak thickness and speed, velocity, mixture
+  density, C_v) and hands it to the display.
+
+Display (`LaharDisplay`):
+
+- One mud block display over each 4-block cell, as high as the flow's peak thickness, from its arrival to its end.
+- At most `display.laharCells` (512) at once. No fluid blocks.
+- Sent to every player: the mod does not draw lahars.
+
+Harm (`LaharHarm`, always on, owner decision 7):
+
+- The depth at a body is the flow's thickness less its feet over the ground and a raised floor. A bottom slab or
+  stair keeps out 0.3 m: Rabaul's code raises floors "by 0.3 m or more" against mudfill (Blong 2000, as Spence et al.
+  2005 quote it; read).
+- Push: ½ ρ_m u² Cd A on the part of the body under the mud, the body of `PdcHarm`, at most the flow's speed.
+- Mud over 0.9 of the body's height: 15 s of breath, then a tenth of full health a second (vanilla's air and
+  drowning, flag).
+- Burial is the ledger's: its blocks are written where the entity stands.
+- `FabricEffects` and `TyphonEffects` look once a second, as for density currents (on the entity's thread on Folia).
+
+Events: `Lahars.Started` and the new `Jokulhlaups.Flood` (a seal floated) go to `WorldRuntime.drainProductEvents`.
+Fabric announces them; Paper logs them.
+
+Inspect: the `lahar` layer (the last passage: depth, speed, C_v, its class, flowing or passed) and the `ice` layer
+(snow and ice from the floor down, Shreve's head at the bed, and the nearest vault's water, N at its seal and its
+flood). Nine new slots; `VisualProtocol.VERSION` 12.
+
+Tick guard: new scenarios "rain on fresh ash" (0.3 m of ash laid over the site, an hour's thunderstorm at a minute a
+tick) and "subglacial vent" (30 blocks of ice over the site). Written, not run here: the integration build runs the
+tick guard.
+
+Tests, passing here:
+
+- `LaharHarmTest`: no mud, no harm; the raised floor; the drag and its cap; breath, then drowning.
+- `LaharDisplayTest`: drawn from arrival to end for both clients; the cap; a later passage replaces an earlier.
+- `LaharsTest`: each inundated cell told once, at or after its arrival (1200 cells in the storm test).
+- `JokulhlaupsTest`: one `Flood` per flood, at the margin; `near` finds the vault.
+- `InspectorTest`: the lahar line from a published passage; 20 ice blocks read as 20 blocks.
+- `VisualProtocolTest`: the new layers and slots over the wire at version 12.
+- `LaharsTest`, `LaharLayerTest`, `JokulhlaupTest`, `GlacierTest`, `DammedLakeTest`, `PdcMeltTest`, `SubglacialTest`,
+  `PdcDisplayTest`, `VisualFeedTest`, `CommandTreeTest`, `SettingsDocTest`, `NoRandomTest`: pass.
+  `WorldRuntimeTest.aRescaleFreezesTheLavaAndStartsANewField` fails as before P26f.
+- `LaharGameTest` (Fabric, written, not run here): a passage over a pig and a player pushes the pig and drowns the
+  player.
+
+Not built in P26f:
+
+- Lakes as water blocks (owner decision 6). The next solve reads written water as a water cell, so the lakes would
+  have to tell their own columns apart, lower as the water goes into the ground, and use a DEPOSIT water mode. The
+  lakes stay in `Lahars.lakes`.
+- The Fabric game tests of a storm over ash and of a vent melting a cauldron in a world.
+
+Plan corrections:
+
+- The mud displays go to players with the mod too (the plan said none): `Displays` sends a mod client only what the
+  mod does not draw, and the mod draws no lahars.
+- No knee-height threshold: the drag acts on what of the body is under the mud.
+- Paper logs the events in `TyphonWorlds`, where its worlds' events are drained, not in `VolcanoAutoStart`: a lahar
+  belongs to no volcano.
+- The `lahar` and `ice` layers come before `airborne_ash` in the cycle.
+
+Papers: Spence et al. 2005 (NHESS 5:477, read) for the raised floor. Nothing new requested.
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).

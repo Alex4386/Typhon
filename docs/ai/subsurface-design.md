@@ -2673,6 +2673,12 @@ Everything not derived. Material properties and published law coefficients are n
 | the flood is handed to the lahars at the margin in pieces of 60 s, every hour of flood and at its end, each a lahar of its own; the lakes and vaults followed are not saved | `Jokulhlaups.CHUNK_S`, `hand` (products P26e) | numerical, flag | |
 | ponded water stays as lakes per 4-block cell and stands at the start of the next flow over it; between flows it goes into the ground at the cells' mean capacity; nothing evaporates; not saved, not written as blocks yet | `Lakes`, `Lahars.snapshot` (products P26e) | flag | owner decision 6 of P26: blocks in P26f |
 | the ground follows the erosion within a solve: a cell is lowered by the bed taken up | `LaharLayer.solve` (products P26e) | physics | replaces P26a's flag |
+| a lahar's passage over a cell: from its arrival to the last time it was 10 cm thick, at its peak thickness throughout; the push uses the velocity and C_v at its peak dynamic pressure | `FieldView.Mudflow`, `Lahars.pass` (products P26f) | flag | |
+| the flow pushes a body by ½ ρ_m u² Cd A on its part under the mud; Cd 1.2, A 0.7 m², 70 kg as `PdcHarm`; no buoyancy, no grip of the feet; at most the flow's speed a look | `LaharHarm` (products P26f) | flag | |
+| a slab or stair floor keeps out 0.3 m of flow | `LaharHarm.RAISED_FLOOR_M` (products P26f) | sourced value; the slab as that floor is a game choice | Rabaul code, Blong 2000, as Spence et al. 2005 (read) quote it |
+| under the mud over 0.9 of its height a body holds its breath 15 s, then loses a tenth of its full health a second | `LaharHarm.BREATH_S`, `DROWN_SHARE_PER_S` (products P26f) | flag: vanilla's air and drowning | |
+| a lahar is drawn as one mud block display per 4-block cell, as high as its peak thickness, at least a pixel; at most `display.laharCells` at once; sent to players with the mod too | `LaharDisplay` (products P26f) | presentation, setting | |
+| at most 256 products events wait for a host; older ones go | `WorldRuntime.MAX_PRODUCT_EVENTS` (products P26f) | work bound | |
 
 ## 3. Grids, stepping, budgets, threading
 
