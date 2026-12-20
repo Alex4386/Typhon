@@ -7493,6 +7493,16 @@ Step review-fixes (2026-12-20): findings of the review of the steps above.
   (`LayerStore.takeIfRead`; a patch parses in well under a millisecond). Test:
   `SurfaceModelTest.askingWhetherPatchesAreOnDiskLeavesNoReadUntaken` (before, the fifth region was
   on disk for good).
+- The guided replies still said the eruption ends when the time asked is up. Since step
+  fountain-duration that time counts the style only, and the decline wanes on after it.
+  - Start: "It shows hawaiian for about 2.0 h; then it wanes until physics ends it."
+  - Extend: "The eruption at main now shows hawaiian for about 2.0 h more; then it wanes until
+    physics ends it." `Plumbing.Extension` carries the style for it.
+  - The vent's report, once the time asked is up: "hawaiian time over, waning until physics ends
+    it" in place of "hawaiian for about 0 s more".
+  - The JSON fields `durationS` and `remainingS` keep their names; their javadoc says they count
+    the style.
+  - Test: `CommandTreeTest` checks the three texts.
 
 ### P16: domes emerge in `LavaField`
 

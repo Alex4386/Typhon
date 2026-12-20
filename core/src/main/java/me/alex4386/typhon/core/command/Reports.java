@@ -146,7 +146,10 @@ public final class Reports {
         String style = c.guidedStyle != null ? "asked " + low(c.guidedStyle) + ", observed " + low(seen) : "observed " + low(seen);
         String target = c.guidedStyle == null || c.guidedTargetS != c.guidedTargetS ? ""
                 : Double.isInfinite(c.guidedTargetS) ? (c.repeats() ? ", repeating" : ", until stopped")
-                : ", " + low(c.guidedStyle) + " for about " + Durations.text(Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS)) + " more";
+                : c.guidedTargetS > c.system.eruptionElapsedS
+                ? ", " + low(c.guidedStyle) + " for about " + Durations.text(c.guidedTargetS - c.system.eruptionElapsedS) + " more"
+                // the time asked counts the style only; the decline wanes on after it until physics ends the eruption
+                : ", " + low(c.guidedStyle) + " time over" + (c.system.erupting ? ", waning until physics ends it" : "");
         return f("vent %s: %s on %s, %s%s; erupted %.3g m3 in %s", c.vent, c.system.erupting ? "erupting" : "open", feed, style, target,
                 c.system.eruptedM3, Durations.text(c.system.eruptionElapsedS));
     }

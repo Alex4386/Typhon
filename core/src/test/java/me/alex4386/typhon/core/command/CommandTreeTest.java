@@ -354,9 +354,20 @@ class CommandTreeTest {
         ConduitState c = v.plumbing.conduit("main");
         assertInstanceOf(GuidedFeed.class, c.feed());
         assertEquals(6 * 3600, c.guidedTargetS);
+        // the time asked counts the style; the replies say the eruption wanes on after it
+        assertTrue(String.join(" ", told).contains("It shows hawaiian for about 6.0 h"), told.toString());
+        assertTrue(String.join(" ", told).contains("then it wanes until physics ends it"), told.toString());
         Reply extended = run(console, "volcano Etna vent main extend 2d");
         assertTrue(extended.ok(), extended.lines().toString());
+        assertTrue(extended.lines().get(0).contains("now shows hawaiian for about") && extended.lines().get(0).contains("then it wanes"),
+                extended.lines().toString());
         assertEquals(2 * 86400, c.guidedTargetS - c.system.eruptionElapsedS, 1e-6);
+        assertTrue(Reports.conduitLine(v, c).contains("hawaiian for about"), Reports.conduitLine(v, c));
+        double target = c.guidedTargetS;
+        c.guidedTargetS = c.system.eruptionElapsedS;
+        boolean erupting = c.system.erupting;
+        assertTrue(Reports.conduitLine(v, c).contains("hawaiian time over" + (erupting ? ", waning" : "")), Reports.conduitLine(v, c));
+        c.guidedTargetS = target;
         assertTrue(run(console, "volcano Etna vent main extend indefinite").ok());
         assertTrue(Double.isInfinite(c.guidedTargetS));
         assertTrue(run(console, "volcano Etna hold").lines().stream().anyMatch(l -> l.contains("duration main hawaiian indefinite")));

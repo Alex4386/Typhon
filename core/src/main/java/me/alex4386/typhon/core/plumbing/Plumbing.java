@@ -900,7 +900,8 @@ public final class Plumbing {
      * @param conduit the conduit opened, or null when the style is not feasible there (nothing opened)
      * @param solution what the style solver chose, or why it could not
      * @param reservoirId the reservoir the conduit draws on, or 0 for a solved feed
-     * @param durationS how long physics is expected to let it run (s); infinite while it is held steady
+     * @param durationS how long the vent is expected to show the style asked for (s); the decline wanes on after it until
+     *                  physics ends the eruption. For a repeating style, each eruption's whole length; infinite while held steady
      * @param repeats a transient style asked for indefinitely: it erupts again every {@code intervalS}
      * @param rechargeM3PerS the held recharge the target needs (m³/s)
      * @param note what the reply has to add (a target that could not be met as asked, ...)
@@ -1187,10 +1188,12 @@ public final class Plumbing {
     /**
      * What an {@code extend} did.
      *
-     * @param remainingS how long physics is now expected to let it run from now (s); infinite while held steady
+     * @param style the style asked for, or null when nothing was extended
+     * @param remainingS how long from now the vent is expected to show the style asked for (s); the decline wanes on after
+     *                   it until physics ends the eruption. Infinite while held steady or repeating
      * @param note what the reply has to add, or null
      */
-    public record Extension(boolean ok, double remainingS, double rechargeM3PerS, String note) {}
+    public record Extension(boolean ok, EruptionClassifier.Style style, double remainingS, double rechargeM3PerS, String note) {}
 
     /**
      * Changes the target of a running guided eruption, counted from now: the feed is sized again from
@@ -1201,7 +1204,7 @@ public final class Plumbing {
      */
     public Extension extend(String vent, double durationS) {
         ConduitState c = conduit(vent);
-        if (c == null || c.guidedStyle == null) return new Extension(false, 0, 0, "no guided eruption runs at vent " + vent);
+        if (c == null || c.guidedStyle == null) return new Extension(false, null, 0, 0, "no guided eruption runs at vent " + vent);
         readSettings();
         ScaleDomain domain = domainOf.get();
         VentEnvironment env = environment(c, domain);
@@ -1248,7 +1251,7 @@ public final class Plumbing {
         if (c.feed instanceof GuidedFeed solved) solved.rechargeM3PerS = recharge;
         else if (c.feed instanceof Reservoir r) r.heldSupplyM3PerS = recharge;
         c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : c.system.eruptionElapsedS + durationS;
-        return new Extension(true, remaining, recharge, note);
+        return new Extension(true, c.guidedStyle, remaining, recharge, note);
     }
 
     /**

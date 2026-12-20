@@ -902,7 +902,7 @@ public final class TyphonCommands {
         } else if (Double.isInfinite(start.durationS())) {
             b.line("Held steady: a recharge of %.3g m3/s keeps it erupting until you stop it.", start.rechargeM3PerS());
         } else {
-            b.line("Physics ends it after about %s%s.", Durations.describe(start.durationS(), tick),
+            b.line("It shows %s for about %s%s; then it wanes until physics ends it.", low(style), Durations.describe(start.durationS(), tick),
                     target == null ? " (the typical duration of " + low(style) + ")" : "");
             if (start.rechargeM3PerS() > 0) b.line("For that it holds a recharge of %.3g m3/s.", start.rechargeM3PerS());
         }
@@ -924,9 +924,11 @@ public final class TyphonCommands {
         }
         if (!e.ok()) throw new CommandException(e.note());
         double tick = v.settings.get(Settings.SCALE_TIME);
-        Reply.Builder b = Reply.of().line(Double.isInfinite(e.remainingS()) ? "The eruption at %s now runs until you stop it%s."
-                : "The eruption at %s now ends in about %s.", vent, Double.isInfinite(e.remainingS())
-                ? (e.rechargeM3PerS() > 0 ? f(" (recharge %.3g m3/s)", e.rechargeM3PerS()) : "") : Durations.describe(e.remainingS(), tick));
+        Reply.Builder b = Double.isInfinite(e.remainingS())
+                ? Reply.of().line("The eruption at %s now runs until you stop it%s.", vent,
+                        e.rechargeM3PerS() > 0 ? f(" (recharge %.3g m3/s)", e.rechargeM3PerS()) : "")
+                : Reply.of().line("The eruption at %s now shows %s for about %s more; then it wanes until physics ends it.", vent,
+                        low(e.style()), Durations.describe(e.remainingS(), tick));
         if (e.note() != null) b.line("Note: " + e.note() + ".");
         host.changed(v);
         return b.put("remainingS", Reports.finite(e.remainingS())).put("rechargeM3PerS", e.rechargeM3PerS()).build();
