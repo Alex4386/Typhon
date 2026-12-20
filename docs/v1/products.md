@@ -7441,6 +7441,32 @@ Step bomb-time-budget (2026-12-20): the rampart test gives the bombs time, not w
   (the loose-bomb cone, and `aVentInItsCrustingTailDrainsNothingBack` from step
   fountain-duration).
 
+Step game-tests (2026-12-20): the breach test's intermittent failure, and new worlds for every run.
+
+- Owner decision: game-test runs always start from a new world. The Gradle tasks already do
+  this since step vanilla-compat: `runGameTest` and `runGameTestVanillaCompat` each delete their
+  own `world` before they start (`fabric/build.gradle.kts`). Nothing changed there. Checked in
+  every run below with a marker file left in the old world: it was gone each time.
+- `magmaIsDrawnHeldBreachesAndSurvivesAReload` ("a dug breach extrudes ... breaches 0, wall
+  checks 0"), traced with temporary logging over 31 vanilla-compat runs. In the one that failed,
+  the hole's section was not tracked by `BlockExpression` at all, so the dig was dropped at
+  `blockChanged` and nothing read it again.
+- Cause: `near()` marks a drawn section and its six neighbours as near the body. It returned
+  early for a section that was already near, which is the case when a neighbour drew first. That
+  section's own neighbours were then never marked. The test's body spans two sections; which
+  draws first depends on the write budget, so the hole's section was missed now and then. Not
+  tied to the mode.
+- Fix: a section marks its neighbours the first time something is drawn in it (`Open.ringed`),
+  whether or not it was near already.
+- Test: `BlockExpressionTest.aBlockDugBesideAnySectionOfTheBodyIsChecked`, a body two sections
+  wide dug beyond each end. Before the fix one of the two digs is not checked (1 wall check of 2).
+- Results: `BlockExpressionTest` 24 pass. `:core:test` 1077 tests, 6 fail, all known (the 7 of
+  step fountain-duration less the rampart test, fixed in step bomb-time-budget). Game tests from
+  new worlds: `runGameTest` 4 of 4 and `runGameTestVanillaCompat` 4 of 4 passed, 41 tests each.
+- Seen on the way, not changed: `WorldService.serve` puts its chunk's work back with
+  `ready.put`, which would drop a request an engine made for the same chunk while the chunk was
+  being served. Logged over two runs, it did not happen there.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
