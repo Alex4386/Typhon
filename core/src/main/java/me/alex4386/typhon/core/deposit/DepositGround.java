@@ -39,6 +39,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
     public static final int MAX_LAYERS = 8;
     /** No Y: a field declared for a later step and not set. */
     public static final int NO_Y = Integer.MIN_VALUE;
+    /** A layer is not split nearer its edge than this (m): the float rounding of its thickness. Numerical. */
+    static final float SPLIT_M = 1e-5f;
 
     /**
      * One column. Lengths are metres at {@link #blockM}, the block length of the product that
@@ -66,6 +68,11 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * highest (P18), {@link #NO_Y} where none is drawn;
      * <li>{@code voidM}, {@code tubeRoofM}: the height of that void and the thickness of the rock roofing it (m, 0 for
      * none); the roof's top was the column's top when the tube froze, and later deposits lie on it;
+     * <li>{@code voidOverM}: what was laid on that roof since (m): the top of the layers, whose weight loads it (P18e);
+     * <li>{@code fallTo}, {@code debrisLo}, {@code debrisHi}: a roof that fell in and whose blocks are not all written yet
+     * (P18e): the floor the column's top goes down to, a block at a time as each one over it is taken away, and the void's
+     * blocks the rubble fills, lowest first; {@link #NO_Y} where none is left to write. Until then {@code residualM} is
+     * below the top block by the blocks still to go;
      * <li>{@code underfillM}: lava gone into voids under the column (m, P19);
      * <li>{@code roofAshM}, {@code roofLapilliM}, {@code roofKgPerM2}, {@code roofWaterKgPerM2}, {@code roofFKgPerM2}: tephra
      * lying on a player's roof over this floor (P7): its ash and lapilli thickness (true metres), dry load, the rain
@@ -89,7 +96,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         public float solubleFKgPerM2;
         public float glassKgPerM2, hairKgPerM2;
         public int voidBaseY = NO_Y, voidTopY = NO_Y;
-        public float voidM, tubeRoofM;
+        public float voidM, tubeRoofM, voidOverM;
+        public int fallTo = NO_Y, debrisLo = NO_Y, debrisHi = NO_Y;
         public float underfillM;
         public float roofAshM, roofLapilliM, roofKgPerM2, roofWaterKgPerM2, roofFKgPerM2;
         public double vegStartS = Double.NEGATIVE_INFINITY;
@@ -180,6 +188,65 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             return killed;
         }
 
+        /** Whether a void lies in the column under a roof that stands (P18e): a load on the column loads that roof. */
+        public boolean roofedVoid() {
+            return voidM > 0 && tubeRoofM > 0;
+        }
+
+        /** Whether blocks of a roof that fell in are still to be written: the top to take down, or rubble to fill in. */
+        public boolean falling() {
+            return fallTo != NO_Y || debrisLo != NO_Y;
+        }
+
+        /**
+         * The layers from {@code fromM} to {@code toM} under the top of the deposit become {@code k}: split where those
+         * depths fall inside a layer, so every thickness stays (a roof that fell in is rubble, P18e). Past {@link
+         * #MAX_LAYERS} the two deepest merge first, as {@link #push} does.
+         */
+        void relabel(double fromM, double toM, BlockKind k) {
+            if (!(toM > fromM)) return;
+            split(fromM);
+            split(toM);
+            double at = 0;
+            for (int i = 0; i < layers; i++) {
+                double mid = at + thicknessM[i] / 2;
+                if (mid > fromM && mid < toM) kind[i] = (byte) k.ordinal();
+                at += thicknessM[i];
+            }
+        }
+
+        /** Splits the layer {@code depthM} falls inside into the part over it and the part under it. */
+        private void split(double depthM) {
+            while (true) {
+                double at = 0;
+                int i = 0;
+                for (; i < layers; i++) {
+                    if (depthM < at + thicknessM[i]) break;
+                    at += thicknessM[i];
+                }
+                if (i >= layers) return;
+                float upper = (float) (depthM - at), lower = thicknessM[i] - upper;
+                if (!(upper > SPLIT_M) || !(lower > SPLIT_M)) return;
+                if (layers == MAX_LAYERS) {
+                    merge(layers - 2, layers - 1);
+                    layers--;
+                    continue;
+                }
+                grow(layers + 1);
+                int n = layers - i;
+                System.arraycopy(thicknessM, i, thicknessM, i + 1, n);
+                System.arraycopy(layerSilica, i, layerSilica, i + 1, n);
+                System.arraycopy(layerC, i, layerC, i + 1, n);
+                System.arraycopy(kind, i, kind, i + 1, n);
+                System.arraycopy(source, i, source, i + 1, n);
+                System.arraycopy(layerAtS, i, layerAtS, i + 1, n);
+                thicknessM[i] = upper;
+                thicknessM[i + 1] = lower;
+                layers++;
+                return;
+            }
+        }
+
         /** Whether the top listed layer is lava rock. */
         public boolean lavaOnTop() {
             return layers > 0 && source[0] == Source.LAVA.ordinal();
@@ -255,6 +322,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             underfillM *= f;
             voidM *= f;
             tubeRoofM *= f;
+            voidOverM *= f;
             for (int i = 0; i < layers; i++) thicknessM[i] *= f;
             blockM = (float) toBlockM;
         }
@@ -298,23 +366,33 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         /** Puts a column at {@code local}; answers the one it replaced, or null. */
         public Column put(int local, Column g) {
             Column there = columns.put(local, g);
-            if (there != null && there.owed > 0) owedColumns--;
-            if (g.owed > 0) owedColumns++;
+            if (there != null && owing(there)) owedColumns--;
+            if (owing(g)) owedColumns++;
             return there;
         }
 
         /** Takes the column at {@code local} out; answers it, or null. */
         public Column remove(int local) {
             Column g = columns.remove(local);
-            if (g != null && g.owed > 0) owedColumns--;
+            if (g != null && owing(g)) owedColumns--;
             return g;
         }
 
         /** Changes the blocks a column of this region owes by {@code delta}. */
         void owe(Column g, int delta) {
-            boolean before = g.owed > 0;
+            boolean before = owing(g);
             g.owed += delta;
-            boolean after = g.owed > 0;
+            changed(g, before);
+        }
+
+        /** Blocks a column owes: deposit blocks over its top, or those of a roof that fell in ({@link Column#falling}). */
+        static boolean owing(Column g) {
+            return g.owed > 0 || g.falling();
+        }
+
+        /** A column of the region that {@link #owing} said {@code before} of may have changed whether it owes blocks. */
+        void changed(Column g, boolean before) {
+            boolean after = owing(g);
             if (before != after) owedColumns += after ? 1 : -1;
         }
 
@@ -342,7 +420,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 5;
+        return 6;
     }
 
     @Override
@@ -386,6 +464,10 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         out.writeInt(g.voidTopY);
         out.writeFloat(g.voidM);
         out.writeFloat(g.tubeRoofM);
+        out.writeFloat(g.voidOverM);
+        out.writeInt(g.fallTo);
+        out.writeInt(g.debrisLo);
+        out.writeInt(g.debrisHi);
         out.writeFloat(g.underfillM);
         out.writeFloat(g.roofAshM);
         out.writeFloat(g.roofLapilliM);
@@ -528,6 +610,10 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         g.voidTopY = in.readInt();
         g.voidM = in.readFloat();
         g.tubeRoofM = in.readFloat();
+        g.voidOverM = in.readFloat();
+        g.fallTo = in.readInt();
+        g.debrisLo = in.readInt();
+        g.debrisHi = in.readInt();
         g.underfillM = in.readFloat();
         g.roofAshM = in.readFloat();
         g.roofLapilliM = in.readFloat();
@@ -570,7 +656,11 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) return "a column outside its region";
         if (g.baseY > g.topY) return "deposits that end below their start";
         if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) return "a column that is not one";
-        if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
+        if (g.fallTo != NO_Y && g.fallTo >= g.topY || (g.debrisLo == NO_Y) != (g.debrisHi == NO_Y) || g.debrisLo > g.debrisHi)
+            return "a fallen roof that is not one";
+        // the blocks a fallen roof still takes away stand over the residual
+        int falling = g.fallTo == NO_Y ? 0 : g.topY - g.fallTo;
+        if (!(g.residualM >= -g.blockM * (1 + falling)) || !(g.voidOverM >= 0) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
                 || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
                 || !(g.glassKgPerM2 >= 0) || !(g.hairKgPerM2 >= 0)
                 || !(g.underfillM >= 0) || !(g.voidM >= 0) || !(g.tubeRoofM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)

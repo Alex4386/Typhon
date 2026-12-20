@@ -14,6 +14,8 @@ import me.alex4386.typhon.core.deposit.DepositGround.Source;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.lava.LavaConfig;
+import me.alex4386.typhon.core.lava.TubeRoof;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -30,7 +32,8 @@ import me.alex4386.typhon.core.world.WorldReads;
  * column's deposit thinner than a block passes a block's length. Those blocks are owed until the
  * world's writer makes them ({@link #drain}, in the {@link BlockWriter#DEPOSIT} class); a write the
  * world refuses stays owed and is tried again when its chunk loads or its column changes. Booking
- * never needs the chunk loaded: catch-up on load is the same path.
+ * never needs the chunk loaded: catch-up on load is the same path. A booking on a column that keeps a drained tube's
+ * void loads the void's roof, which falls in where it no longer carries the load (products P18e).
  *
  * <p>Used under the world lock, from one thread at a time.
  */
@@ -256,6 +259,11 @@ public final class DepositLedger {
         owingTop.remove(col);
         waiting.remove(col);
         unpark(col);
+        if (falling.get(col) == g) {
+            falling.remove(col);
+            fallQueue.remove(col);
+            fallRefused.remove(col);
+        }
     }
 
     /** Entries dropped and the thickness they listed (m), by reconciliation and by floors that moved. */
@@ -353,8 +361,11 @@ public final class DepositLedger {
             g.voidTopY = voidTopY;
             g.voidM = (float) voidM;
             g.tubeRoofM = (float) roofM;
+            g.voidOverM = 0;
         }
         double thickness = Math.max(0, rock * blockM + residualM - veneerM - (hollow ? voidM : 0));
+        // rock over a void the column kept loads its roof (P18e)
+        if (!hollow && g.roofedVoid()) g.voidOverM += (float) thickness;
         g.push((float) thickness, kind, Source.LAVA, (float) silica, (float) frozenC, frozenAtS);
         // nothing that grew on the column lives under lava rock: its succession begins on the rock (P25)
         g.kill(SuccessionConstants.ALL, frozenAtS);
@@ -365,6 +376,7 @@ public final class DepositLedger {
         hot(x, z, g, kind);
         if (g.owed > 0) queue(Keys.column(x, z), topY);
         moved(x, z, topY, belowWater);
+        if (!hollow) loaded(x, z, g);
     }
 
     private Column fresh(int x, int z, int floorY, double blockM) {
@@ -427,6 +439,7 @@ public final class DepositLedger {
         g.lastAtS = Math.max(g.lastAtS, atS);
         g.belowWater = belowWater;
         g.push(th, kind, source, (float) silicaWt, (float) tempC, atS);
+        if (g.roofedVoid()) g.voidOverM += th;
         plants(g, thicknessM, source, tempC, atS);
         g.residualM += th;
         // the thickness at which the next block shows, in the column's lengths
@@ -443,6 +456,7 @@ public final class DepositLedger {
             queue(Keys.column(x, z), g.topY);
         }
         dirty(regionKey, region);
+        loaded(x, z, g);
         return raised;
     }
 
@@ -518,6 +532,278 @@ public final class DepositLedger {
         return g;
     }
 
+    // ---- tube roofs under loads (products P18e) ----
+
+    /** Roofs of voids that fell in under a load since this object was made, and their rock that became rubble (m, at each column's length). */
+    public long roofsFallen;
+    public double fallenRoofM;
+
+    /** Columns whose fallen roof has blocks left to write, by column, and those of them waiting for their writes. */
+    private final Long2ObjectOpenHashMap<Column> falling = new Long2ObjectOpenHashMap<>();
+    private final LongLinkedOpenHashSet fallQueue = new LongLinkedOpenHashSet();
+    /** Writes of a fallen roof on their way, by column, and the columns one of whose writes was refused meanwhile. */
+    private final Long2IntOpenHashMap fallFlight = new Long2IntOpenHashMap();
+    private final LongOpenHashSet fallRefused = new LongOpenHashSet();
+    /** Columns whose fallen roof had a write refused, by chunk: tried again when it loads. */
+    private final Long2ObjectOpenHashMap<LongArrayList> fallParked = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * The load on the roof of a column's void (Pa): the weight of what was laid on it since it formed ({@code voidOverM},
+     * the top of the layers, each at its kind's density), and of the tephra and water a player's roof over the column
+     * carries (P7), which its walls bring down onto it.
+     */
+    public double voidRoofLoadPa(Column g) {
+        double kg = g.roofKgPerM2 + g.roofWaterKgPerM2, left = g.voidOverM;
+        for (int i = 0; i < g.layers() && left > 0; i++) {
+            double t = Math.min(left, g.thicknessM(i));
+            kg += t * me.alex4386.typhon.core.field.RockTable.density(g.kind(i));
+            left -= t;
+        }
+        return kg * me.alex4386.typhon.core.physics.Magma.GRAVITY;
+    }
+
+    /**
+     * The load (Pa) the roof of a column's void carries beyond what lies on it: its {@link TubeRoof#capacityPa} as a beam of
+     * the lava's crust strength and density, less {@link #voidRoofLoadPa}. Below 0 where it no longer stands; +∞ where the
+     * column has no roofed void. The span is the run of neighbouring columns with a roofed void across the narrower axis
+     * ({@link TubeRoof#MAX_SPAN_CELLS} on each side), times the block; a lone one holds a tube of {@code tubeWidthM}, as a
+     * molten roof does ({@link TubeRoof#spanM}). Neighbours in a region not in memory end the run. Reads nothing from the world.
+     */
+    public double roofSparePa(int x, int z, Column g) {
+        if (g == null || !g.roofedVoid() || g.falling()) return Double.POSITIVE_INFINITY;
+        LavaConfig rock = context.surface();
+        int across = Math.min(voidRun(x, z, g, 1, 0) + voidRun(x, z, g, -1, 0), voidRun(x, z, g, 0, 1) + voidRun(x, z, g, 0, -1)) + 1;
+        double span = across == 1 ? Math.min(rock.tubeWidthM, g.blockM) : across * (double) g.blockM;
+        return TubeRoof.capacityPa(g.tubeRoofM, span, rock.densityKgPerM3, rock.crustTensileStrengthPa) - voidRoofLoadPa(g);
+    }
+
+    /** {@link #roofSparePa(int, int, Column)} of the column whose floor is at {@code floorY}, as far as its region is in memory. */
+    public double roofSparePa(int x, int z, int floorY) {
+        Column g = storedIfLoaded(x, floorY, z);
+        return g == null || g.topY != floorY ? Double.POSITIVE_INFINITY : roofSparePa(x, z, g);
+    }
+
+    /** Columns with a roofed void beyond {@code x, z} in the direction {@code dx, dz}, up to {@link TubeRoof#MAX_SPAN_CELLS}. */
+    private int voidRun(int x, int z, Column g, int dx, int dz) {
+        int n = 0;
+        while (n < TubeRoof.MAX_SPAN_CELLS) {
+            int ax = x + dx * (n + 1), az = z + dz * (n + 1);
+            DepositGround.Region region = ground.ifLoaded(Keys.regionOf(ax, g.topY, az));
+            Column c = region == null ? null : region.columns.get(DepositGround.local(ax, az));
+            if (c == null || !c.roofedVoid() || c.falling()) break;
+            n++;
+        }
+        return n;
+    }
+
+    /** A load came on a column: the roof of its void falls in where it no longer stands. Answers whether it fell. */
+    private boolean loaded(int x, int z, Column g) {
+        if (!g.roofedVoid() || roofSparePa(x, z, g) >= 0) return false;
+        fall(x, z, g, false);
+        return true;
+    }
+
+    /**
+     * The load on a player's roof over the column whose floor is at {@code floorY} changed (P7): the roof of a void under
+     * it is checked. Answers whether it fell in.
+     */
+    public boolean roofLoaded(int x, int z, int floorY) {
+        Column g = storedIfLoaded(x, floorY, z);
+        return g != null && g.topY == floorY && loaded(x, z, g);
+    }
+
+    /**
+     * Molten lava {@code loadPa} heavy stands on the column whose floor is at {@code floorY} ({@code LavaField}). Where the
+     * roof of a void under it no longer stands, it falls in: its rock becomes rubble in the void, the column's blocks
+     * stay (the top block then stands ahead of the rock), and the lava takes the room the void left. Answers the void's
+     * height as a share of a block, by which the lava's floor drops; 0 where the roof stands or there is none; NaN where
+     * the room is not the lava's to take within its floor block (a void drawn two blocks or more, the rock under the lava
+     * then shown more than a block ahead of itself, or the floor dropping {@code roomShare} of a block or more): then the
+     * roof is checked again when the lava's rock is booked on it.
+     */
+    public double roofUnderLava(int x, int z, int floorY, double loadPa, double roomShare) {
+        Column g = storedIfLoaded(x, floorY, z);
+        if (g == null || g.topY != floorY || !g.roofedVoid() || g.falling() || roofSparePa(x, z, g) >= loadPa) return 0;
+        double share = g.voidM / g.blockM;
+        if (g.voidTopY != g.voidBaseY || !(g.residualM - g.voidM > -g.blockM) || !(share < roomShare)) return Double.NaN;
+        fall(x, z, g, true);
+        return share;
+    }
+
+    /**
+     * The roof of a column's void falls in: a skylight (products P18e). Its rock becomes rubble ({@link BlockKind#DEBRIS},
+     * G3) where it lay in the layers, so every thickness stays; the rubble fills the void from its floor by the roof's
+     * volume and the column comes down by the void's height, with what lay on the roof. In blocks: the void's blocks are
+     * filled from the lowest by as many as the roof had, and as many blocks as the void had are taken off the top (over
+     * the residual, which keeps the metres), so the blocks are conserved too. The column has no void left: what the rubble
+     * does not fill is open to the sky, the column's air over its new top. Under molten lava ({@code underLava}) the
+     * blocks stay and the lava takes that room instead ({@link #roofUnderLava}). The blocks are written by {@link #drain}
+     * before any deposit block, and the top comes down a block at a time as each is taken away.
+     */
+    private void fall(int x, int z, Column g, boolean underLava) {
+        long regionKey = Keys.regionOf(x, g.topY, z);
+        DepositGround.Region region = ground.region(regionKey);
+        boolean before = DepositGround.Region.owing(g);
+        double block = g.blockM, voidM = g.voidM;
+        boolean drawn = g.voidBaseY != DepositGround.NO_Y;
+        g.relabel(g.voidOverM, g.voidOverM + g.tubeRoofM, BlockKind.DEBRIS);
+        roofsFallen++;
+        fallenRoofM += g.tubeRoofM;
+        if (underLava) {
+            g.residualM -= (float) voidM;
+            if (drawn) {
+                g.debrisLo = g.voidBaseY;
+                g.debrisHi = g.voidTopY;
+            }
+        } else {
+            int voidBlocks = drawn ? g.voidTopY - g.voidBaseY + 1 : 0;
+            int top = g.topY - voidBlocks;
+            double residual = g.residualM + voidBlocks * block - voidM;
+            while (residual <= -block) {
+                top--;
+                residual += block;
+            }
+            while (residual >= block && top < g.topY) {
+                top++;
+                residual -= block;
+            }
+            int filled = Math.min(g.voidTopY, top);
+            if (drawn && g.voidBaseY <= filled) {
+                g.debrisLo = g.voidBaseY;
+                g.debrisHi = filled;
+            }
+            if (top < g.topY) g.fallTo = top;
+            g.residualM = (float) (residual - (g.topY - top) * block);
+        }
+        g.voidBaseY = g.voidTopY = DepositGround.NO_Y;
+        g.voidM = g.tubeRoofM = g.voidOverM = 0;
+        region.changed(g, before);
+        dirty(regionKey, region);
+        if (!g.falling()) return;
+        long col = Keys.column(x, z);
+        falling.put(col, g);
+        owing.remove(col); // its deposit blocks wait for the fall ({@link #queue})
+        fallQueue.add(col);
+    }
+
+    /**
+     * Queues the blocks of fallen roofs, a column at a time, within the allowance: the rubble into the void, lowest first,
+     * then the top taken down (air, or water under water). Only air is filled and only natural ground or air is taken away:
+     * never a player's block (G6). A column with writes on their way waits for their answers.
+     */
+    private int drainFalls(int allowance, StepBudget budget) {
+        while (allowance > 0 && !fallQueue.isEmpty()) {
+            long col = fallQueue.removeFirstLong();
+            budget.work(1);
+            Column g = falling.get(col);
+            if (g == null || !g.falling()) {
+                endFall(col);
+                continue;
+            }
+            int x = Keys.columnX(col), z = Keys.columnZ(col), sent = 0;
+            Palette.SilicaClass silica = Palette.SilicaClass.of(g.silica);
+            if (g.debrisLo != DepositGround.NO_Y) {
+                for (int y = g.debrisLo; y <= g.debrisHi && allowance > 0; y++, allowance--, sent++)
+                    writer.place(BlockWriter.DEPOSIT, x, y, z, BlockKind.DEBRIS, BlockWriter.MODE_FILL, HostWorld.AXIS_Y, silica);
+            }
+            if (g.fallTo != DepositGround.NO_Y) {
+                BlockKind open = g.belowWater ? BlockKind.WATER : BlockKind.AIR;
+                for (int y = g.topY; y > g.fallTo && allowance > 0; y--, allowance--, sent++)
+                    writer.place(BlockWriter.DEPOSIT, x, y, z, open, BlockWriter.MODE_POOL, HostWorld.AXIS_Y, silica);
+            }
+            fallFlight.put(col, sent);
+        }
+        return allowance;
+    }
+
+    /** The receipt of a fallen roof's block: the rubble's lowest block is in, or the top came down by one. */
+    private void fallReceipt(int x, int y, int z, byte mode, boolean done) {
+        long col = Keys.column(x, z);
+        Column g = falling.get(col);
+        if (g != null) {
+            if (!done) fallRefused.add(col);
+            else if (mode == BlockWriter.MODE_FILL) {
+                if (y == g.debrisLo) filled(x, z, g);
+            } else if (y == g.topY && g.fallTo != DepositGround.NO_Y) {
+                taken(x, z, g);
+            }
+        }
+        if (fallFlight.addTo(col, -1) > 1) return;
+        fallFlight.remove(col);
+        Column now = falling.get(col);
+        if (now == null) {
+            fallRefused.remove(col);
+            return;
+        }
+        if (!now.falling()) {
+            endFall(col);
+            return;
+        }
+        if (fallRefused.remove(col)) {
+            long chunk = Keys.column(x >> 4, z >> 4);
+            LongArrayList list = fallParked.get(chunk);
+            if (list == null) fallParked.put(chunk, list = new LongArrayList());
+            if (!list.contains(col)) list.add(col);
+        } else {
+            fallQueue.add(col);
+        }
+    }
+
+    /** The rubble's lowest block left to write is in. */
+    private void filled(int x, int z, Column g) {
+        long regionKey = Keys.regionOf(x, g.topY, z);
+        DepositGround.Region region = ground.region(regionKey);
+        boolean before = DepositGround.Region.owing(g);
+        if (g.debrisLo < g.debrisHi) {
+            g.debrisLo++;
+        } else {
+            g.debrisLo = g.debrisHi = DepositGround.NO_Y;
+        }
+        region.changed(g, before);
+        dirty(regionKey, region);
+    }
+
+    /** The top block of a fallen roof's column was taken away: the column's top is the block under it. */
+    private void taken(int x, int z, Column g) {
+        int y = g.topY, local = DepositGround.local(x, z);
+        long oldKey = Keys.regionOf(x, y, z), newKey = Keys.regionOf(x, y - 1, z);
+        DepositGround.Region region = ground.region(oldKey);
+        boolean before = DepositGround.Region.owing(g);
+        if (oldKey != newKey) {
+            region.remove(local);
+            dirty(oldKey, region);
+        }
+        g.topY = y - 1;
+        g.residualM += g.blockM;
+        if (g.baseY > g.topY) g.baseY = g.topY;
+        if (g.topY == g.fallTo) g.fallTo = DepositGround.NO_Y;
+        if (oldKey != newKey) {
+            region = ground.region(newKey);
+            Column there = region.put(local, g);
+            if (there != null && there != g) forget(x, z, there);
+        } else {
+            region.changed(g, before);
+        }
+        dirty(newKey, region);
+        long col = Keys.column(x, z);
+        if (owingTop.containsKey(col)) owingTop.put(col, g.topY);
+        if (parkedTop.containsKey(col)) parkedTop.put(col, g.topY);
+        reads.invalidate(x, z);
+        moved(x, z, g.topY, g.belowWater);
+    }
+
+    /** A fallen roof's blocks are all written: its column's deposit blocks go on. */
+    private void endFall(long col) {
+        Column g = falling.remove(col);
+        fallRefused.remove(col);
+        if (g != null && g.owed > 0 && owingTop.containsKey(col) && !inFlight.contains(col) && !waiting.contains(col)) owing.add(col);
+    }
+
+    /** Columns whose fallen roof has blocks left to write. */
+    public int fallingColumns() {
+        return falling.size();
+    }
+
     /**
      * The warm top after {@code th} of a deposit at {@code tempC} came on a column whose warm top was
      * {@code g.slabM} at {@code nowC}: the heat over the air both hold is kept, in the thickness of the
@@ -570,6 +856,8 @@ public final class DepositLedger {
             return;
         }
         owingTop.put(col, topY);
+        // the blocks of a roof that fell in go first: the column waits until they are written
+        if (!falling.isEmpty() && falling.containsKey(col)) return;
         if (!inFlight.contains(col) && !waiting.contains(col)) owing.add(col);
     }
 
@@ -833,8 +1121,16 @@ public final class DepositLedger {
             holdsPruneAt = 2 * holds.size() + 256;
         }
         release(now, budget);
-        if (owing.isEmpty()) return;
         int allowance = writer.allowance(BlockWriter.DEPOSIT);
+        if (!fallQueue.isEmpty()) {
+            allowance = drainFalls(allowance, budget);
+            // a fallen roof's blocks go out before any deposit block: those of its column wait behind them
+            if (!fallQueue.isEmpty()) {
+                writer.unmet(BlockWriter.DEPOSIT, fallQueue.size() + owing.size());
+                return;
+            }
+        }
+        if (owing.isEmpty()) return;
         // the rock picks: read once a call; off, no pick is asked for
         boolean picks = context.rockPicks();
         // one column is served in every call, even with a budget the engines before took: owed blocks always get on. A held
@@ -935,14 +1231,22 @@ public final class DepositLedger {
         int x0 = Keys.regionX(regionKey) << Keys.REGION_SHIFT, z0 = Keys.regionZ(regionKey) << Keys.REGION_SHIFT;
         for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) {
             Column g = e.getValue();
-            if (g.owed <= 0) continue;
+            if (g.owed <= 0 && !g.falling()) continue;
             long col = Keys.column(x0 + (e.getIntKey() & 255), z0 + (e.getIntKey() >> 8));
-            if (!owingTop.containsKey(col) && !isParked(col)) queue(col, g.topY);
+            if (g.falling() && !falling.containsKey(col)) {
+                falling.put(col, g);
+                fallQueue.add(col);
+            }
+            if (g.owed > 0 && !owingTop.containsKey(col) && !isParked(col)) queue(col, g.topY);
         }
     }
 
     /** The receipt of the {@link BlockWriter#DEPOSIT} class. */
     public void receipt(int x, int y, int z, int kind, byte mode, boolean done) {
+        if (mode != BlockWriter.MODE_COVER) {
+            fallReceipt(x, y, z, mode, done);
+            return;
+        }
         long col = Keys.column(x, z);
         inFlight.remove(col);
         if (done) blocksWritten++;
@@ -1054,6 +1358,9 @@ public final class DepositLedger {
             g.baseY = HostWorld.shifted(g.baseY, fromY, dy);
             g.voidBaseY = HostWorld.shifted(g.voidBaseY, fromY, dy);
             g.voidTopY = HostWorld.shifted(g.voidTopY, fromY, dy);
+            g.fallTo = HostWorld.shifted(g.fallTo, fromY, dy);
+            g.debrisLo = HostWorld.shifted(g.debrisLo, fromY, dy);
+            g.debrisHi = HostWorld.shifted(g.debrisHi, fromY, dy);
             long newKey = Keys.regionOf(x, g.topY, z);
             DepositGround.Region region = ground.region(newKey);
             if (newKey != keys[k]) {
@@ -1086,6 +1393,10 @@ public final class DepositLedger {
     /** A chunk loaded: its parked columns are tried again. */
     public void columnLoaded(int cx, int cz) {
         if (geodes != null) geodes.chunkLoaded(cx, cz);
+        LongArrayList fell = fallParked.isEmpty() ? null : fallParked.remove(Keys.column(cx, cz));
+        if (fell != null) {
+            for (int i = 0; i < fell.size(); i++) if (falling.containsKey(fell.getLong(i))) fallQueue.add(fell.getLong(i));
+        }
         LongArrayList list = parked.remove(Keys.column(cx, cz));
         if (list == null) return;
         for (int i = 0; i < list.size(); i++) {

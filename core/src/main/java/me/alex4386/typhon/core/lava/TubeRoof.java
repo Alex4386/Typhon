@@ -23,8 +23,11 @@ import me.alex4386.typhon.core.physics.Magma;
  * melt pays. The roof grows by what its top loses less that heat and melts back where the stream gives more, so
  * a steady tube keeps a roof of fixed thickness and its lava cools along it (Keszthelyi 1994, thesis ch. 5: the
  * Wahaula tube's lava lost 0.44-1.2 °C/km under roofs 1-3 m thick).
+ *
+ * <p>The roof of a drained tube that the deposit ledger keeps carries what is later laid on it by the same beam
+ * ({@link #capacityPa}, {@code DepositLedger.roofSparePa}).
  */
-final class TubeRoof {
+public final class TubeRoof {
     private TubeRoof() {}
 
     /**
@@ -32,20 +35,30 @@ final class TubeRoof {
      * scan). A span of 17 cells is 170 m at 10 m a cell: it would need a roof hundreds of metres thick,
      * so a longer run fails as surely.
      */
-    static final int MAX_SPAN_CELLS = 8;
+    public static final int MAX_SPAN_CELLS = 8;
 
     /**
      * Bending stress at the clamped ends of a roof beam (Pa): σ = (ρ g c + q) L² / (2 c²), a crust c
      * thick of density ρ, spanning L, carrying a load q (Pa) on top. Infinite for a roof of no thickness.
      */
-    static double beamStressPa(double crustM, double spanM, double loadPa, double densityKgPerM3) {
+    public static double beamStressPa(double crustM, double spanM, double loadPa, double densityKgPerM3) {
         if (!(crustM > 0)) return Double.POSITIVE_INFINITY;
         return (densityKgPerM3 * Magma.GRAVITY * crustM + loadPa) * spanM * spanM / (2 * crustM * crustM);
     }
 
     /** Whether a roof c thick spanning L under the load q stays up: its bending stress is within the tensile strength. */
-    static boolean stands(double crustM, double spanM, double loadPa, double densityKgPerM3, double strengthPa) {
+    public static boolean stands(double crustM, double spanM, double loadPa, double densityKgPerM3, double strengthPa) {
         return strengthPa > 0 && beamStressPa(crustM, spanM, loadPa, densityKgPerM3) <= strengthPa;
+    }
+
+    /**
+     * The load on top (Pa) under which a roof c thick spanning L reaches its tensile strength T: q = 2 c² T / L² − ρ g c,
+     * the beam stress ({@link #beamStressPa}) solved for q. Below 0 where the roof does not carry itself; −∞ for a roof of
+     * no thickness or no strength. A roof {@link #stands} exactly while its load is at most this.
+     */
+    public static double capacityPa(double crustM, double spanM, double densityKgPerM3, double strengthPa) {
+        if (!(crustM > 0) || !(strengthPa > 0)) return Double.NEGATIVE_INFINITY;
+        return 2 * crustM * crustM * strengthPa / (spanM * spanM) - densityKgPerM3 * Magma.GRAVITY * crustM;
     }
 
     /**

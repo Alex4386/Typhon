@@ -392,6 +392,9 @@ class DepositLedgerTest {
             c.underfillM = 0.25f;
             c.voidM = 1.4f;
             c.tubeRoofM = 0.6f;
+            c.voidOverM = 0.3f;
+            c.debrisLo = 50;
+            c.debrisHi = 51;
             c.solubleFKgPerM2 = 0.001f;
             c.roofAshM = 0.12f;
             c.roofLapilliM = 0.03f;
@@ -411,6 +414,10 @@ class DepositLedgerTest {
             assertEquals(52, read.voidTopY);
             assertEquals(1.4f, read.voidM);
             assertEquals(0.6f, read.tubeRoofM);
+            assertEquals(0.3f, read.voidOverM);
+            assertEquals(50, read.debrisLo);
+            assertEquals(51, read.debrisHi);
+            assertEquals(DepositGround.NO_Y, read.fallTo);
             assertEquals(0.25f, read.underfillM);
             assertEquals(210f, read.roofKgPerM2);
             assertEquals(40f, read.roofWaterKgPerM2);
@@ -465,6 +472,133 @@ class DepositLedgerTest {
         assertEquals(65, over.voidBaseY);
         assertEquals(1.8f, over.voidM);
         assertEquals(0.9f, over.tubeRoofM);
+    }
+
+    // ---- roofs of booked voids under loads (products P18e) ----
+
+    /** A 2.5 m void under a 0.5 m roof, thinner than a block at 10 m a block and not drawn: lava 3 m thick froze on the floor at 64. */
+    private static Column undrawnTube(Rig r, int x, int z, double roofM) {
+        r.ledger.lavaFroze(x, z, 64, 0, 2.5 + roofM, 0, 10, 1100, 3, 0, 600, 50, BlockKind.BASALT, false, DepositGround.NO_Y,
+                DepositGround.NO_Y, 2.5, roofM);
+        return r.ledger.at(x, 64, z);
+    }
+
+    @Test
+    void ashOnATubeRoofBreaksItOnlyAboveTheBeamLoadAndTheRubbleIsTheRoof() {
+        Rig r = new Rig(flat());
+        Column c = undrawnTube(r, 1, 1, 0.5);
+        me.alex4386.typhon.core.lava.LavaConfig rock = new me.alex4386.typhon.core.lava.LavaConfig();
+        // a lone tube spans the 4 m sub-grid tube: q = 2 c² T / L² − ρ g c
+        double capacity = me.alex4386.typhon.core.lava.TubeRoof.capacityPa(0.5, rock.tubeWidthM, rock.densityKgPerM3, rock.crustTensileStrengthPa);
+        assertEquals(2 * 0.25 * rock.crustTensileStrengthPa / 16 - rock.densityKgPerM3 * me.alex4386.typhon.core.physics.Magma.GRAVITY * 0.5,
+                capacity, 1e-6);
+        assertEquals(capacity, r.ledger.roofSparePa(1, 1, c), 1e-6);
+        double ashKgPerM3 = me.alex4386.typhon.core.field.RockTable.density(BlockKind.ASH);
+        double atCapacityM = capacity / (ashKgPerM3 * me.alex4386.typhon.core.physics.Magma.GRAVITY);
+
+        // just under the beam load: it stands, and the ash's weight is the roof's load
+        r.ledger.book(1, 1, 64, atCapacityM - 0.01, 10, BlockKind.ASH, Source.TEPHRA, 65, 300, 10, false);
+        assertTrue(c.roofedVoid(), "it stands under " + (atCapacityM - 0.01) + " m of ash");
+        assertEquals((atCapacityM - 0.01) * ashKgPerM3 * me.alex4386.typhon.core.physics.Magma.GRAVITY, r.ledger.voidRoofLoadPa(c), 1e-2);
+        assertEquals(0, r.ledger.roofsFallen);
+        double total = c.totalM(), height = 64 * 10 + c.residualM;
+
+        // past it: the roof falls in
+        r.ledger.book(1, 1, 64, 0.02, 10, BlockKind.ASH, Source.TEPHRA, 65, 300, 11, false);
+        assertEquals(1, r.ledger.roofsFallen);
+        assertFalse(c.roofedVoid());
+        assertEquals(0, c.voidM);
+        assertEquals(0, c.tubeRoofM);
+        assertEquals(DepositGround.NO_Y, c.voidBaseY);
+        assertEquals(total + 0.02, c.totalM(), 1e-5, "every layer keeps its thickness: the rubble is the roof");
+        assertEquals(BlockKind.ASH, c.kind(0));
+        assertEquals(BlockKind.DEBRIS, c.kind(1));
+        assertEquals(0.5, c.thicknessM(1), 1e-5, "the rubble is as thick as the roof was");
+        assertEquals(Source.LAVA, c.source(1));
+        assertEquals(64, c.topY, "a void thinner than a block takes no block away");
+        assertEquals(height + 0.02 - 2.5, 64 * 10 + c.residualM, 1e-4, "the column came down by the void's height");
+        assertFalse(c.falling());
+
+        // a thick roof carries the same ash
+        Column thick = undrawnTube(r, 3, 1, 2);
+        r.ledger.book(3, 1, 64, atCapacityM + 0.01, 10, BlockKind.ASH, Source.TEPHRA, 65, 300, 12, false);
+        assertTrue(thick.roofedVoid());
+        assertEquals(1, r.ledger.roofsFallen);
+    }
+
+    @Test
+    void aFallenRoofsRubbleFillsItsPassageAndTheColumnComesDownABlockAtATimeWithinTheAllowance() {
+        Rig r = new Rig(flat());
+        // passages carved in the floor blocks at 64 under one-block roofs at 65, at x 1 and 2 (P18c)
+        for (int x = 1; x <= 2; x++) {
+            r.world.set(x, 64, 1, BlockKind.AIR);
+            r.world.set(x, 65, 1, BlockKind.BASALT);
+            r.ledger.lavaFroze(x, 1, 64, 1, -7, 0, 10, 1100, 3, 0, 600, 50, BlockKind.BASALT, false, 64, 64, 2.5, 0.5);
+        }
+        Column c = r.ledger.at(1, 65, 1), next = r.ledger.at(2, 65, 1);
+        assertEquals(0.5, c.thicknessM(0), 1e-6);
+        // the tube runs along x: across it each is a lone 4 m tube
+        assertTrue(r.ledger.roofSparePa(1, 1, c) > 0);
+        // a booking clears a residual below 0 that is not a display thickness's (book): the ash comes on 65 * 10 + 0
+        double before = 65 * 10 + Math.max(0, c.residualM + 2) - 2;
+
+        r.ledger.book(1, 1, 65, 2, 10, BlockKind.ASH, Source.TEPHRA, 65, 300, 10, false);
+        assertEquals(1, r.ledger.roofsFallen);
+        assertTrue(c.falling());
+        assertEquals(1, r.ledger.fallingColumns());
+        assertTrue(next.roofedVoid(), "the tube beyond keeps its void and roof");
+        assertEquals(2.5f, next.voidM);
+
+        // one block a tick: the rubble first, into the passage; the top stays until its block is taken away
+        r.writer.newTick(1);
+        r.ledger.drain(StepBudget.unlimited());
+        r.writer.flushAll(r.world);
+        assertEquals(BlockKind.DEBRIS, r.world.kind(1, 64, 1));
+        assertEquals(BlockKind.BASALT, r.world.kind(1, 65, 1));
+        assertEquals(65, c.topY);
+        assertEquals(c, r.ledger.at(1, 65, 1), "the entry keeps the floor the world still shows");
+        r.writer.newTick(1);
+        r.ledger.drain(StepBudget.unlimited());
+        r.writer.flushAll(r.world);
+        assertEquals(BlockKind.AIR, r.world.kind(1, 65, 1));
+        assertEquals(64, c.topY);
+        assertFalse(c.falling());
+        assertEquals(0, r.ledger.fallingColumns());
+        assertEquals(c, r.ledger.at(1, 64, 1));
+        assertTrue(r.moves.contains("1,1:64"), "the listeners hear the top come down");
+        assertEquals(before + 2 - 2.5, 64 * 10 + c.residualM, 1e-4, "the column came down by the void's height");
+        assertEquals(BlockKind.DEBRIS, c.kind(1));
+        assertEquals(0.5, c.thicknessM(1), 1e-5);
+        // the passage beyond stays as it was
+        assertEquals(BlockKind.AIR, r.world.kind(2, 64, 1));
+        assertEquals(BlockKind.BASALT, r.world.kind(2, 65, 1));
+    }
+
+    @Test
+    void aFallenRoofsBlocksAreWrittenAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        TestWorld world = flat();
+        world.set(1, 64, 1, BlockKind.AIR);
+        world.set(1, 65, 1, BlockKind.BASALT);
+        me.alex4386.typhon.core.store.StoreIo io = me.alex4386.typhon.core.store.StoreIo.inline((level, message) -> {});
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            r.ledger.lavaFroze(1, 1, 64, 1, -7, 0, 10, 1100, 3, 0, 600, 50, BlockKind.BASALT, false, 64, 64, 2.5, 0.5);
+            r.ledger.book(1, 1, 65, 2, 10, BlockKind.ASH, Source.TEPHRA, 65, 300, 10, false);
+            assertEquals(1, r.ledger.fallingColumns());
+            store.save();
+        }
+        assertEquals(BlockKind.AIR, world.kind(1, 64, 1), "nothing written before the restart");
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            for (int i = 0; i < 4; i++) r.tick();
+            assertEquals(BlockKind.DEBRIS, world.kind(1, 64, 1));
+            assertEquals(BlockKind.AIR, world.kind(1, 65, 1));
+            Column c = r.ledger.at(1, 64, 1);
+            assertNotNull(c);
+            assertFalse(c.falling());
+            assertEquals(BlockKind.DEBRIS, c.kind(1));
+            assertEquals(0, r.ledger.fallingColumns());
+        }
     }
 
     /** Grass, flowers and a snow layer are buried; a trunk or a block a player built is not. */

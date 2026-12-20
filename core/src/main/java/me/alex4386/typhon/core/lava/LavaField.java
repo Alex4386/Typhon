@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositGround.Column;
+import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.heat.SurfaceBalance;
@@ -68,7 +69,9 @@ import java.util.PriorityQueue;
  *       than a block is drawn as a one-block passage where {@code display.tubePassages} says so (D9). Melt that runs
  *       with a free surface under a roof cuts the tube's floor ({@link TubeRoof#cutM}, 10 cm/day): the eroded rock
  *       joins the melt ({@link Stats#erodedM3}), and a tube that cuts through its floor block moves down onto the
- *       block under it. A full tube does not cut; it inflates.
+ *       block under it. A full tube does not cut; it inflates. Lava that comes onto a void the ledger keeps loads its
+ *       roof; a roof that no longer carries it falls in ({@link DepositLedger#roofUnderLava}), and the lava's floor
+ *       drops by the void's height.
  *   <li><b>Stopping</b>: a cell is rock once its core is at the solidus or its crust has reached the
  *       floor. Nothing else stops lava: no timers, no dice.
  *   <li><b>Deposit</b>: by real volume. Frozen lava raises the column by the whole blocks it makes
@@ -173,6 +176,12 @@ public final class LavaField {
         double fall;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
+        /**
+         * The load (Pa) the roof of a void under the column carries beyond what lay on it when the lava came (products P18e,
+         * {@link DepositLedger#roofSparePa}); +∞ where there is none, or once it was checked under the lava's full weight.
+         * Lava heavier than this breaks it ({@link LavaField#roofGives}).
+         */
+        double voidRoofPa = Double.POSITIVE_INFINITY;
         /**
          * Volume fractions of the crystals the lava brought from its vent and of its vesicles, mixed by
          * volume as the silica is. The crystals it grows by cooling are not in here: {@link
@@ -380,7 +389,7 @@ public final class LavaField {
 
     private final double[] out = new double[8];
     /** Answers of {@link #look}. */
-    private double lookGroundM, lookVeneer, lookGroundC, lookSlabM, lookAge;
+    private double lookGroundM, lookVeneer, lookGroundC, lookSlabM, lookAge, lookVoidPa;
     private int lookBase, lookWater;
     private Cell lookBelow;
     private int[] wx = new int[256], wy = new int[256], wz = new int[256];
@@ -642,6 +651,7 @@ public final class LavaField {
             return;
         }
         if (skylight(cell)) moved = true; // its surface rose by the roof that fell in: it may flow again
+        if (cell.h * config.densityKgPerM3 * Magma.GRAVITY > cell.voidRoofPa && roofGives(cell)) moved = true;
         boolean fed = cell.fed;
         cell.fed = false;
         if (!cell.region.dirty) lava.touch(cell.region);
@@ -1047,6 +1057,30 @@ public final class LavaField {
     }
 
     /**
+     * The lava's weight is more than the roof of a void under its column carried beyond its load when the lava came
+     * (products P18e): the ledger checks it again, and where it falls in ({@link DepositLedger#roofUnderLava}) the lava's
+     * floor drops by the void's height, its volume the same, so its surface drops and its neighbours flow in. That is
+     * the room over the rubble in its own column only; lava pouring on into the voids under the columns around it is
+     * products P19's. Where the ledger leaves the fall to the lava's rock, the roof is not asked again until that is
+     * booked. Answers whether the floor dropped.
+     */
+    private boolean roofGives(Cell cell) {
+        double load = cell.h * config.densityKgPerM3 * Magma.GRAVITY;
+        double spare = lava.deposits.roofSparePa(cell.x, cell.z, cell.base);
+        if (load <= spare) {
+            cell.voidRoofPa = spare;
+            return false;
+        }
+        cell.voidRoofPa = Double.POSITIVE_INFINITY;
+        double share = lava.deposits.roofUnderLava(cell.x, cell.z, cell.base, load, (cell.veneer + block) / block);
+        if (!(share > 0)) return false;
+        cell.veneer -= share * block;
+        for (Cell other : cell.neighbours) if (other != null && other.asleep) wake(other);
+        if (!cell.region.dirty) lava.touch(cell.region);
+        return true;
+    }
+
+    /**
      * A roof formed: the roofs in line with it along both axes now span farther, so the sleeping ones among them are
      * woken to check theirs at their next update.
      */
@@ -1130,6 +1164,7 @@ public final class LavaField {
             lookSlabM = top.slabM;
             lookAge = remembered(top.age, top.frozenAt);
             lookBelow = top;
+            lookVoidPa = Double.POSITIVE_INFINITY;
         } else {
             if (!lava.reads.cached(x, z)) {
                 lava.reads.request(x, z, hint);
@@ -1141,6 +1176,7 @@ public final class LavaField {
             lookBelow = null;
             Column g = lava.groundAt(x, lookBase, z);
             if (g == LavaWorld.UNVERIFIED) return UNREAD;
+            lookVoidPa = lava.deposits.roofSparePa(x, z, g);
             if (g == null) {
                 lookVeneer = 0;
                 lookGroundC = lava.ambientC(x, z);
@@ -1176,6 +1212,7 @@ public final class LavaField {
         cell.groundSlabM = lookSlabM;
         cell.age = lookAge;
         cell.below = lookBelow;
+        cell.voidRoofPa = lookVoidPa;
         cell.cooledAt = seconds;
         link(cell);
         return cell;

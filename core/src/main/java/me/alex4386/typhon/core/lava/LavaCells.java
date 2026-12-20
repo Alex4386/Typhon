@@ -83,7 +83,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public int version() {
-        return 6;
+        return 7;
     }
 
     @Override
@@ -243,6 +243,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
         out.writeFloat(c.crystals);
         out.writeFloat(c.porosity);
         out.writeDouble(c.roof);
+        out.writeDouble(c.voidRoofPa);
         if (c.rock >= 0) {
             out.writeDouble(c.residual);
             out.writeDouble(c.frozenC);
@@ -292,6 +293,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             c.crystals = in.readFloat();
             c.porosity = in.readFloat();
             c.roof = in.readDouble();
+            c.voidRoofPa = in.readDouble();
             if (rock >= 0) {
                 c.residual = in.readDouble();
                 c.frozenC = in.readDouble();
@@ -306,7 +308,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             if (base >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a cell outside its region");
             if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0)
                     || !(c.uncooled >= 0) || !(c.crystals >= 0 && c.crystals <= 1) || !(c.porosity >= 0 && c.porosity < 1)
-                    || !(c.roof >= 0) || c.roof > 0 && !(c.h - c.crust < c.roof)
+                    || !(c.roof >= 0) || c.roof > 0 && !(c.h - c.crust < c.roof) || Double.isNaN(c.voidRoofPa)
                     || (c.voidLo < 0 ? c.voidHi != -1 || c.voidLo != -1 : c.voidHi < c.voidLo || c.voidHi >= Math.max(1, rock) || c.roof <= 0)
                     || !Double.isFinite(c.h + c.t + c.crust + c.silica + c.age + c.groundC + c.groundSlabM + c.veneer + c.uncooled
                             + c.residual + c.frozenC + c.slabM + c.frozenAt + c.roof))

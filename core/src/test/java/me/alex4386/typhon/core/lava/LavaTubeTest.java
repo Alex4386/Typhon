@@ -853,4 +853,116 @@ class LavaTubeTest {
         assertEquals(BlockKind.BUILT, built.kind(x, 198, 0));
         assertConserved(over, built);
     }
+
+    // ---- roofs of booked voids under later loads (P18e) ----
+
+    /**
+     * The drained pit of {@link #drainedPit} (its void drawn as a passage in the floor block at 100 under the roof's block at
+     * 101), and then 3 m of new lava poured into it for ten minutes.
+     */
+    static LavaField pouredPit(TerrainWorld world, double crustM) {
+        LavaField field = drainedPit(world, passages(true, 1), crustM);
+        field.add(0, 0, 3 * TEN.columnAreaM2(), HOT);
+        LavaFieldTest.run(field, world, 10 * MINUTE);
+        return field;
+    }
+
+    /** The deposit ledger's owed blocks written through a writer of its own: rubble is no lava rock of the field's books. */
+    static void writeDeposits(LavaField field, TerrainWorld world) {
+        DepositLedger ledger = field.lava.deposits;
+        me.alex4386.typhon.core.engine.BlockWriter writer = new me.alex4386.typhon.core.engine.BlockWriter();
+        ledger.writer = writer;
+        writer.receipt(me.alex4386.typhon.core.engine.BlockWriter.DEPOSIT, ledger::receipt);
+        writer.newTick(100);
+        ledger.drain(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        writer.flushAll(world);
+    }
+
+    @Test
+    void lavaOverAThinTubeRoofBreaksItIntoRubbleAndTakesTheRoomWhileAThickRoofCarriesIt() {
+        // a 0.5 m roof over a 4 m tube carries 18.5 kPa: 0.7 m of lava. 3 m breaks it.
+        TerrainWorld thin = pit();
+        LavaField broke = pouredPit(thin, 0.5);
+        DepositLedger ledger = broke.lava.deposits;
+        DepositGround.Column g = ledger.stored(0, 101, 0);
+        assertEquals(101, g.topY);
+        assertEquals(1, ledger.roofsFallen);
+        assertFalse(g.roofedVoid());
+        assertEquals(0, g.voidM);
+        assertEquals(BlockKind.DEBRIS, g.kind(0));
+        assertEquals(0.5, ledger.fallenRoofM, 1e-3);
+        assertEquals(ledger.fallenRoofM, g.thicknessM(0), 1e-6, "the rubble is the roof's rock");
+        assertEquals(0.5 + 2.5 - 10 - 2.5, g.residualM, 1e-3, "the roof's block stands ahead of the rock by the void as well now");
+        LavaField.Cell c = broke.lava.columns.get(Keys.column(0, 0));
+        assertTrue(c != null && c.rock < 0, "still molten");
+        assertEquals(101, c.base);
+        assertEquals(-2.5, c.veneer, 1e-3, "the lava's floor dropped by the void's height");
+        assertEquals(3, c.h, 1e-3, "its volume the same");
+        assertConserved(broke, thin);
+        writeDeposits(broke, thin);
+        assertEquals(BlockKind.DEBRIS, thin.kind(0, 100, 0), "the rubble fills the passage");
+        assertTrue(DepositLedger.solid(thin.kind(0, 101, 0)), "the roof's block stays under the lava");
+
+        // a 1.5 m roof over a 1.5 m void carries 243 kPa: the 3 m of lava stand on it
+        TerrainWorld thick = pit();
+        LavaField held = pouredPit(thick, 1.5);
+        DepositGround.Column h = held.lava.deposits.stored(0, 101, 0);
+        assertTrue(h.roofedVoid());
+        assertEquals(1.5, h.voidM, 1e-3);
+        assertEquals(0, held.lava.deposits.roofsFallen);
+        LavaField.Cell d = held.lava.columns.get(Keys.column(0, 0));
+        assertEquals(0, d.veneer, 1e-9);
+        assertConserved(held, thick);
+        writeDeposits(held, thick);
+        assertEquals(BlockKind.AIR, thick.kind(0, 100, 0), "the passage stays");
+    }
+
+    @Test
+    void lavaOverATallVoidLoadsItsRoofAsRockAndTheColumnComesDownByTheVoid() {
+        // at 5 m a block a 12 m void, drawn as one block under the roof's, under a 1 m roof that carries 99.5 kPa: 3.9 m of
+        // lava (the melt is set by hand, as in frozenPit, so the field's volume books do not hold here). The 6 m poured on it would leave the roof's block shown more than a block ahead of the rock: the molten lava
+        // does not take the room, the roof is checked again when the lava's rock is booked on it, and falls in then
+        TerrainWorld world = pit();
+        LavaField field = new LavaWorld(new WorldReads(world)).field(1, "main", unbounded(), LavaFieldTest.SCALE, passages(true, 1), 0, 0);
+        field.add(0, 0, 3 * LavaFieldTest.SCALE.columnAreaM2(), HOT);
+        LavaFieldTest.run(field, world, 10 * MINUTE);
+        LavaField.Cell c = field.lava.columns.get(Keys.column(0, 0));
+        c.h = 1.0005;
+        c.crust = 1;
+        c.roof = 12;
+        field.wake(c);
+        LavaFieldTest.run(field, world, MINUTE);
+        DepositLedger ledger = field.lava.deposits;
+        DepositGround.Column g = ledger.stored(0, 102, 0);
+        assertTrue(g.roofedVoid());
+        assertEquals(101, g.voidBaseY);
+        assertEquals(101, g.voidTopY);
+        double residual = g.residualM;
+
+        field.add(0, 0, 6 * LavaFieldTest.SCALE.columnAreaM2(), HOT);
+        LavaFieldTest.run(field, world, MINUTE);
+        LavaField.Cell lava = field.lava.columns.get(Keys.column(0, 0));
+        assertTrue(lava.rock < 0 && lava.h > 3.9, "molten, past the roof's load: " + lava.h);
+        assertEquals(0, ledger.roofsFallen, "the room is not the molten lava's");
+        assertEquals(residual, lava.veneer, 1e-6, "it stands on the rock over the void");
+        field.freezeAll(world);
+        LavaFieldTest.run(field, world, MINUTE);
+        assertEquals(1, ledger.roofsFallen, "the rock booked on it breaks it");
+        // the lava's rock: one block (103) and 4 m on the 3 m it stood on; the column comes down by the 12 m void
+        DepositGround.Column after = ledger.stored(0, 103, 0);
+        assertEquals(103, after.topY, "its blocks are owed: no writer");
+        assertEquals(102, after.fallTo);
+        assertEquals(101, after.debrisLo);
+        assertEquals(101, after.debrisHi);
+        assertEquals(BlockKind.DEBRIS, after.kind(1));
+        assertEquals(ledger.fallenRoofM, after.thicknessM(1), 1e-5, "the rubble is the roof");
+
+        writeDeposits(field, world);
+        assertEquals(BlockKind.ROCK, world.kind(0, 100, 0));
+        assertEquals(BlockKind.DEBRIS, world.kind(0, 101, 0));
+        assertTrue(DepositLedger.solid(world.kind(0, 102, 0)), "the rock over the rubble: " + world.kind(0, 102, 0));
+        assertEquals(BlockKind.AIR, world.kind(0, 103, 0));
+        assertEquals(102, after.topY, "the column came down a block");
+        assertEquals(103 * 5 + residual + 6 - 5 - 12, 102 * 5 + after.residualM, 1e-3, "by the void's height");
+    }
 }

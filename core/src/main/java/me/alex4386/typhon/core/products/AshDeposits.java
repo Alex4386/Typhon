@@ -558,6 +558,8 @@ public final class AshDeposits {
         ledger.markDirty(Keys.regionOf(x, floor, z));
         follow(x, z, floor);
         check(x, z, floor, roof, e, mpb);
+        // the building stands on the column: a void's roof under it carries this too (P18e)
+        ledger.roofLoaded(x, z, floor);
     }
 
     /** The nearest column without a roof within {@link #SHED_REACH}, ring by ring, in a fixed order; MIN_VALUE if none. */
