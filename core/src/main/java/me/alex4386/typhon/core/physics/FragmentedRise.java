@@ -30,6 +30,12 @@ public final class FragmentedRise {
     public static final double LAMINAR_PIPE = 64, LAMINAR_FISSURE = 24;
     /** Steps of the integration, even in ln P (the density goes as 1 / P). */
     static final int STEPS = 64;
+    /**
+     * Newton's method for a step's end (numerical): at most this many iterations, done at this relative change, the
+     * derivative by this relative step, and no iteration below this share of the energy before it.
+     */
+    static final int NEWTON_STEPS = 30;
+    static final double NEWTON_TOLERANCE = 1e-10, DERIVATIVE_STEP = 1e-6, NEWTON_FLOOR = 0.5;
 
     /**
      * The mixture's speed at the vent (m/s).
@@ -72,15 +78,15 @@ public final class FragmentedRise {
             // the wall's share at the step's end, so that the narrow jet's friction, steep in u, cannot overshoot: solved by
             // Newton's method from the frictionless end, an upper bound, on a convex residual
             double en = eOld + drive;
-            for (int k = 0; k < 30; k++) {
+            for (int k = 0; k < NEWTON_STEPS; k++) {
                 double u = Math.sqrt(2 * en);
                 double loss = friction(u, rho, massKgPerS, slotLengthM, slot, gasViscosityPaS);
                 double h = en - eOld - drive + dz * loss;
                 // d(loss)/de by a relative step: the factor goes as u^2.5 to u^3
-                double d = 1e-6 * en;
+                double d = DERIVATIVE_STEP * en;
                 double dh = 1 + dz * (loss - friction(Math.sqrt(2 * (en - d)), rho, massKgPerS, slotLengthM, slot, gasViscosityPaS)) / d;
-                double next = Math.max(en - h / dh, 0.5 * en);
-                if (Math.abs(next - en) <= 1e-10 * en) {
+                double next = Math.max(en - h / dh, NEWTON_FLOOR * en);
+                if (Math.abs(next - en) <= NEWTON_TOLERANCE * en) {
                     en = next;
                     break;
                 }
