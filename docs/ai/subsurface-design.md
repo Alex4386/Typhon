@@ -2633,7 +2633,6 @@ Everything not derived. Material properties and published law coefficients are n
 | a face is a wall for a cell whose surface lies below the other's ground; the upper cell spills with its own velocity | `LaharLayer.Faces` (products P26a) | numerical | DenseLayer's ground-slope source kept cells beside cliffs flowing |
 | a closed lahar is at rest when its depths change nowhere faster than 1e-6 m/s over two steps | `LaharLayer.SETTLED_M_PER_S` (products P26a) | numerical | mud swapping in a dip narrower than a cell |
 | a closed lahar that keeps more than half of what its friction took over a gravity wave's crossing time is set at rest | `LaharLayer.PUMPED_SHARE` (products P26a) | numerical, flag | a pool circulation the first-order scheme drives beside walls |
-| the ground's slope does not follow erosion within one lahar solve | `LaharLayer` (products P26a) | flag | |
 | LAHARZ test band: B within a factor of 4 of 200 V^(2/3) | `LaharLayerTest` (products P26a) | flag, **verify** | Schilling 1998 (read); the scatter of Iverson et al. 1998 is not read; runs give 0.32–0.58 |
 | Rudd Creek test ground: a 15 % canyon 600 m long onto a 6 % fan | `LaharLayerTest` (products P26a) | flag | stand-in for O'Brien et al. 1993's fan |
 | thunderstorm rain 16 mm/h at downfall 1 (`water.stormRain`), once the rain is full; every vanilla thunderstorm taken as that storm; plain rain keeps the yearly mean | `Atmosphere.rainPerDownfall` (products P26b) | flag, setting | Collins & Dunne 2019 (read), Table I: 2-year 1-hour storm at Mount St. Helens |
@@ -2663,6 +2662,17 @@ Everything not derived. Material properties and published law coefficients are n
 | the cauldron sinks by the melted volume as ice, from the top, vent column first then ring by ring; no ice flow into the void; owed ice with no ice over the footprint counts as melted beyond it | `Plumbing.sinkCauldron` (products P26d) | flag | |
 | at most 1024 blocks sunk and 4096 columns looked at per step | `Plumbing.MAX_SINKS`, `MAX_LOOKS` (products P26d) | performance, flag | |
 | the conduit's length runs to the top of the ice, which counts as rock; the products are laid as on any vent, so the melt's heat is also in them | `Plumbing.underIce` (products P26d) | flag | |
+| the channel's friction F₁ 530 kg m^-8/3 (Manning 0.1), creep closure K₀ 5e-24 Pa⁻³ s⁻¹, Glen's n 3 | `Jokulhlaup.F1`, `K0`, `GLEN_N` (products P26e) | flag | Ng & Björnsson 2003 (read): their Grímsvötn fit |
+| a flood starts only when the seal floats (N = 0); no leak below flotation | `Jokulhlaup.Lake.step` (products P26e) | owner decision 5 of P26 | Björnsson 2010 (read); Grímsvötn's start at N ≈ 6 bar (Fowler 1999, not read) is left out |
+| the channel starts at the lake's inflow, at least 1e-3 m³/s | `Jokulhlaup.MIN_Q` (products P26e) | numerical, flag | Ng & Björnsson take the inflow |
+| the channel does not close above flotation (N < 0 counts as 0) | `Jokulhlaup.Channel.dq` (products P26e) | flag | the creep law fails for N < 0 (Ng & Björnsson) |
+| Ψ is (Φ_seal − Φ_margin) over the way's length, down the priority-flood's way from the seal to the first bed with no snow or ice | `Jokulhlaup.basin` (products P26e) | flag | Ng & Björnsson average Ψ over the seal's ice and the bed's drop to the snout |
+| the lake's hypsometry is that of the closed low of Shreve's head, cell by cell | `Jokulhlaup.Cells` (products P26e) | flag | not a power-law fit |
+| a lake's grid is 128 cells of 4 blocks around the vent, each read at its middle column; a cell not read yet is a way out at the lowest bed known; the shape is read again every hour while it holds water and does not flood | `Jokulhlaups.GRID`, `GEOMETRY_S`, `basin` (products P26e) | work bound, flag | 512 blocks |
+| a lake held by bare ground at its seal runs over at once above its spill level | `Jokulhlaups.step` (products P26e) | flag | |
+| the flood is handed to the lahars at the margin in pieces of 60 s, every hour of flood and at its end, each a lahar of its own; the lakes and vaults followed are not saved | `Jokulhlaups.CHUNK_S`, `hand` (products P26e) | numerical, flag | |
+| ponded water stays as lakes per 4-block cell and stands at the start of the next flow over it; between flows it goes into the ground at the cells' mean capacity; nothing evaporates; not saved, not written as blocks yet | `Lakes`, `Lahars.snapshot` (products P26e) | flag | owner decision 6 of P26: blocks in P26f |
+| the ground follows the erosion within a solve: a cell is lowered by the bed taken up | `LaharLayer.solve` (products P26e) | physics | replaces P26a's flag |
 
 ## 3. Grids, stepping, budgets, threading
 

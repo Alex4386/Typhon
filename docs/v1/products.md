@@ -10159,6 +10159,86 @@ Plan corrections:
   under ice are built).
 - `CoarseSprint` and the previews stay dry (decision 10): `environmentAt` does not read the ice.
 
+#### As built, P26e
+
+Floods from under the ice and lakes behind dams: `products/lahar/Jokulhlaup` (pure), `Jokulhlaups` (a world's
+vaults), `Lakes` (water the lahars leave standing).
+
+Where the water goes under the ice:
+
+- Shreve's head at the bed, φ = z_b + (snow and ice per m²) / ρ_w (Shreve 1972, read).
+- A priority-flood over φ gives the closed low that holds the vent, its spill level, the seal it spills over and
+  the way down to the first bed with no ice (the margin).
+- The lake's area and volume come from the cells of that low.
+- Unknown cells are ways out (flag).
+
+The flood (Ng & Björnsson 2003, eq. 10–12, read):
+
+- N at the seal is ρ_w g (φ_seal − the lake's head).
+- It starts when the seal floats, N = 0 (owner decision 5).
+- The channel grows by melting and closes by creep. F₁ 530, K₀ 5e-24 and n 3 are their Grímsvötn fit (flag).
+- Ψ = (Φ_seal − Φ_margin) over the way's length.
+- It ends when the discharge is back to the inflow with N > 0 (sealed), or when the lake is empty.
+- Runge–Kutta 4 in substeps of at most 1 % change; O(1) per step, bit for bit.
+
+In a world:
+
+- Plumbing tells the ice cover of each vault at each step (`IceCover.vault`); `Glacier` hands it to `Jokulhlaups`.
+  A vault is then followed after its eruption ends, until its water is gone.
+- The lake's shape: 128 × 128 cells of 4 blocks around the vent, read on the world's thread in budgeted pieces
+  (floor and snow and ice at each cell's middle column), the priority-flood on a worker. Read again every hour while
+  the vault holds water and does not flood, as the cauldron sinks (flag).
+- The vault's water is the lake's. What drains is booked in the vault (`drainedKg`, `floodM3PerS`; `volcano.json`
+  format 12) and handed to the lahars as meltwater at the margin cell, in pieces of a minute, every hour of flood
+  and at its end (flag: each hand-over is a lahar of its own).
+- A lake whose seal has no ice over it is held by the ground: water above its spill level runs over at once.
+
+Lakes the lahars leave:
+
+- Water a flow leaves ponded at rest stays per cell (`Lahars.lakes`) and stands on its cells at the start of the next
+  flow over them, less what went into the ground meanwhile at the cells' capacity. Nothing evaporates (flag).
+- The solver's ground now follows its erosion (`LaharLayer`): a cell is lowered by the bed taken up. A lake that runs
+  over a dam of loose deposit cuts it, so the breakout is the solver's own. Lava rock is not loose and is not cut.
+- The lakes are not written as blocks (owner decision 6: P26f) and not saved (flag).
+
+Tests, all passing:
+
+- `JokulhlaupTest`:
+  - The Grímsvötn scales: [Q] 4.25e5 m³/s (paper 4.27e5), [N] 15.3 bar, α 2.80, λ 4.92e-5 (4.89e-5).
+  - From each observed peak of Table 3 the flood ends within 40 m of the observed end level, and the volume from the
+    observed start is within 25 % of the observed (asserted 50 %, the paper's own words).
+  - From each observed start level at the inflow: volumes within 35 % for nine floods (asserted 50 %), peaks within a
+    factor of 3.5 (asserted 4). 1983 does not flood from its start level: closure wins there, the start the model
+    lacks (Ng & Björnsson, section 3.1).
+  - No flood below flotation; it starts at N = 0; it seals again; the books close; two runs agree bit for bit.
+  - Table 4 lakes from flotation: Summit, Flood and Grænalón within a factor of 2 of the Clague–Mathews band.
+    Hazard (a thin dam, where their footnote warns) is 6 times under it, printed only.
+  - φ over an analytic ice dome: the seal on the rim within a cell, its head to 5 %, the margin at the ice's edge; a
+    steeper dome drains the same basin (the surface slope weighs about 11 times the bed's).
+- `JokulhlaupsTest`: a vault fed 50 m³/s under a dome holds its water up to the capacity, floods four times to the
+  margin and empties each time; the vault's books and the water handed to the lahars close to 1e-9.
+- `DammedLakeTest`: a river over a lake behind a notched loose dam cuts it 5 m and drains the lake from 4.0e4 to
+  1.9e4 m³; a lava-rock dam keeps it; the solver's books close.
+- `LaharsTest`: the water a storm left standing (6.9e4 m³) stands at the next storm an hour later (5.4e4 m³ after the
+  ground took 1.5e4); the lakes' and the lahars' books close.
+- `LaharLayerTest`, `LaharsTest`, `PdcMeltTest`, `SubglacialTest`, `GlacierTest`, `CraterLakeTest`,
+  `ConduitColumnTest`, `WorldFilesTest`: pass. `WorldRuntimeTest.aRescaleFreezesTheLavaAndStartsANewField` fails with
+  and without P26e.
+
+What the tests found:
+
+- A lake that floats its seal floods much harder than one that starts below flotation: Grímsvötn's 1991 shape from
+  flotation gives 15 000 m³/s against the 2000 m³/s observed from 60–70 m below it. This fits Gjálp 1996, the one
+  observed flotation start, which was far larger than the usual floods (Björnsson 2010).
+- Lakes small against their channel empty in every flood (as most lakes of Ng & Björnsson's Table 4 do).
+
+Plan corrections:
+
+- The lakes are kept by `Lahars` per cell and given to the solver as standing water, not by depression and level:
+  the solver fills, spills and cuts them itself.
+- The vault's water drains in `Jokulhlaups`, stepped by the products engine, not in the conduit's step, so floods
+  come after the eruption too.
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).
