@@ -9747,6 +9747,72 @@ Plan corrections:
 - The ground's slope does not follow erosion within one solve (flag); the bed's pores are taken
   as dry (flag).
 
+#### As built, P26b
+
+Rain-made lahars in a world: `products/lahar/Lahars`, owned by `ProductsEngine` and stepped in its apply share after the density
+currents. Snapshots and results go through `Solvers` and `ApplyQueue`, as for `Pdc`.
+
+Rain and capacity:
+
+- Storms: `water.stormRain` (world, 16 mm/h at downfall 1; Collins & Dunne 2019, Table I, the 2-year 1-hour storm at Mount St.
+  Helens). A thunderstorm rains at it once the rain level is full; plain rain keeps the yearly mean.
+  `Atmosphere.rainPerDownfall` gives the rain per unit of downfall.
+- `water/SurfaceInfiltration`: fresh fine ash (ASH on top of the ledger) takes in 3.5 mm/h, rising toward 17 mm/h as
+  1 − e^(−t/6.2 yr). That puts 5.5 mm/h a year on and 16.4 mm/h after 20 years, inside the measured 4–7 and 9–25 mm/h (flag).
+  Any other deposit takes in at its kind's conductivity, bare ground at its surface kind's.
+- `Groundwater.recharge` takes no more than the same capacity (`surfaceCapacity`, set by `WorldRuntime`).
+
+Where and when:
+
+- The ledger tells `Lahars` of every booking (`DepositLedger.bookings`). A 64-block square where fine tephra at least 10 cm thick
+  came to rest on land is remembered with the time, and forgotten after about 19 years (work bounds, flag).
+- While it rains, a spell sums the rain. It closes when the rain stops or after an hour.
+- Each closed spell is solved over every group of remembered squares, with 128 blocks around them and at most 256 cells a side.
+- Runoff per column is the rain beyond the capacity. The flow then loses water only where capacity is left over the rain.
+- The bed is the loose top layers of the ledger (ash, pumice, scoria, debris; not lava rock or tuff).
+
+Booking:
+
+- One solve at a time per world. A square's snapshot starts only once every cell of the solve before it is booked, so slow and
+  fast workers give the same ledger.
+- A cell is booked when the clock reaches its arrival. Its erosion is split over its columns by their loose bed.
+- `DepositLedger.erode(x, z, floorY, m, blockM)` takes thickness off the top layers in order. Owed blocks go first; written
+  blocks are taken away a block at a time through the DEPOSIT writer, as a fallen roof's top. A booking on a column coming down
+  keeps the blocks it fills. P23's scars can use the same operation.
+- Deposits are `Source.LAHAR` (`deposit.ground` version 7): the bed's fine share as ash, the rest as DEBRIS (flag). What enters
+  standing water is booked under it; water reaching the sea is counted (D28). Ponded water stays counted until P26e.
+- `Lahars.Started` is told once per solve that inundated ground at least 10 cm deep.
+
+Books close in `LaharsTest`: water in = pores + ponded + into water + out + flowing + infiltrated; solids eroded = their routes;
+the ledger's erosion and deposits match the solver's at packing.
+
+Tests, all passing:
+
+- `LaharsTest`: no lahar without rain; no runoff under the capacity; a storm over fresh ash erodes the beds and books lahar
+  deposits down the valley; slow and fast workers give the same ledger bit for bit; ash 10 years old runs off by the capacity
+  left; spells that wait merge; a deposit in a closed chunk is booked, owed and written when the chunk loads.
+- `DepositLedgerTest`: erosion keeps the layer order, cancels owed blocks first, waits for a write on its way, is taken in a
+  closed chunk when it loads, and comes down after a restart; a deposit on an eroding column keeps the blocks it fills.
+- `AtmosphereTest`: the storm intensity. `GroundwaterTest`: recharge under the capacity.
+
+What the tests found:
+
+- Over a 2 km² valley of fresh ash, an hour at 40 mm/h makes no flow 10 cm deep. The thin sheets take up ash to packing within
+  their cells and stop: the erosion law of P26a (flag) fills a sheet before it can gather. At 80 mm/h the flow reaches 15 cm and
+  runs 2.2 km as a hyperconcentrated flow (C_v 0.45); the tests use 80 mm/h. Montserrat's lahars came at 25–34 mm/h, so the
+  erosion law needs a sourced entrainment limit (decision 8; Iverson et al. 2011 requested).
+
+Plan corrections:
+
+- Storm rain only while thundering with the rain fully set in. "Thundering or full rain level" would make every steady vanilla
+  rain a storm.
+- Squares around remembered tephra instead of G5 basins: a basin needs held tiles over its whole watershed. What leaves a
+  square is counted as gone.
+- `LaharStarted` is a products event (`Lahars.events`), not a `PlumbingEvent`: a lahar belongs to no volcano. Hosts hear it in
+  P26f.
+- Not built yet: the forecast's LAHARZ reach line (optional), harm and display (P26f), saving the remembered squares (a reopened
+  world forgets them until tephra falls again, flag).
+
 ### P27: gamification layer
 
 - Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).

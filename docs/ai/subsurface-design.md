@@ -2636,6 +2636,16 @@ Everything not derived. Material properties and published law coefficients are n
 | the ground's slope does not follow erosion within one lahar solve | `LaharLayer` (products P26a) | flag | |
 | LAHARZ test band: B within a factor of 4 of 200 V^(2/3) | `LaharLayerTest` (products P26a) | flag, **verify** | Schilling 1998 (read); the scatter of Iverson et al. 1998 is not read; runs give 0.32–0.58 |
 | Rudd Creek test ground: a 15 % canyon 600 m long onto a 6 % fan | `LaharLayerTest` (products P26a) | flag | stand-in for O'Brien et al. 1993's fan |
+| thunderstorm rain 16 mm/h at downfall 1 (`water.stormRain`), once the rain is full; every vanilla thunderstorm taken as that storm; plain rain keeps the yearly mean | `Atmosphere.rainPerDownfall` (products P26b) | flag, setting | Collins & Dunne 2019 (read), Table I: 2-year 1-hour storm at Mount St. Helens |
+| fresh fine ash takes in 3.5 mm/h, rising to 17 mm/h as 1 − e^(−t/6.2 yr); only ASH seals | `SurfaceInfiltration` (products P26b) | flag: form chosen, points measured | Collins & Dunne 2019 (read): 2–5, 4–7, 9–25 mm/h in 1980, 1981, 2000 |
+| recharge capped by the surface capacity, read when a cell's recharge is worked out, not as the surface ages | `Groundwater.recharge` (products P26b) | flag | |
+| a square remembers fine tephra at least 10 cm thick on land | `Lahars.MIN_BED_M` (products P26b) | work bound, flag | Thouret et al. 2007 (read): no lahars from tephra under 10 cm at Ruiz |
+| a remembered square is forgotten three recovery times (about 19 years) after its last fine tephra; the squares are not saved | `Lahars.FORGET_S`, `Lahars.tiles` (products P26b) | work bound, flag | |
+| a rain spell closes after 1 h; spells that wait merge into one continuous spell | `Lahars.SPELL_S` (products P26b) | flag | the storm is a 1-hour intensity |
+| a solve covers its squares with 128 blocks around them, at most 256 cells a side; follows the flow 1 h after the rain; one solve at a time per world | `Lahars.MARGIN_BLOCKS`, `MAX_CELLS`, `MAX_FLOW_S` (products P26b) | work bound, flag | |
+| rain uniform over a square but for the downfall; the flow loses water only where the ground has capacity left over the rain, also after the rain; ground of unknown capacity takes all its rain and none of the run-on | `Lahars` snapshot (products P26b) | flag | |
+| lahar deposit: the square's fine bed share as ash, the rest DEBRIS, at the bed's mean silica and the air's temperature; erosion split over a cell's columns by their loose bed | `Lahars.bookCell` (products P26b) | flag | |
+| a water cell at sea level is the sea | `Lahars.sea` (products P26b) | flag | |
 
 ## 3. Grids, stepping, budgets, threading
 
