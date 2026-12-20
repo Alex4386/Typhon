@@ -2588,6 +2588,10 @@ Everything not derived. Material properties and published law coefficients are n
 | a face toward the burst (along the larger horizontal step) takes the reflected overpressure, any other shown face the side-on, against `Walls.breakPa` at 20 °C | `BlastHarm.breaks`, `Blasts.column` (products P17d) | flag | Glasstone Table 5.145: panels not facing need twice the side-on; oblique incidence is taken as head on |
 | what a blast breaks is not booked into the deposits; effects at once, the arrival time kept for sound; no terrain shadow | `Blasts` (products P17d) | flag | |
 | at most 64 blasts kept for the hosts; bodies within 32 blocks of a player | `Blasts.MAX_TOLD`, hosts' `REACH` (products P17d) | numerical, flag | as the density currents' look |
+| a conduit's wall collapses where the magma's pressure is under P_collapse: Kirsch's stresses at the wall (σθ = 3σH − σh − P, σr = P, σz = σv + 2ν(σH − σh)) on the Mogi–Coulomb envelope, effective stresses | `WallStability.collapsePa` (products P17e) | sourced form, **verify** | Aravena et al. 2018 Table S7 (read, with the paper), after Al-Ajmi & Zimmerman 2006 (not read). The table heads it "P ≥ P_collapse"; it is the least pressure that holds the wall. Case 3's root has 12(G² − b′AG), not the printed + b′AG: solving the criterion gives −, and the test checks all three cases on the envelope |
+| instability index max(P_collapse − P) over 256 even depths of the conduit | `WallStability.index`, `SAMPLES` (products P17e) | sourced form; numerical (the depths) | their eq. 1 |
+| critical radius by doubling the radius at most 10 times, then bisecting to 1 %, the feed's overpressure held | `WallStability.criticalRadiusM`, `WIDEN_STEPS`, `RADIUS_TOLERANCE` (products P17e) | numerical | they fit a second-order curve through their runs; a search that stops at a change of flow regime can return kilometres |
+| the wall check is not wired into the run | (products P17e) | flag | Typhon's fragmented column is not choked and weighs (1 − φf) ρ g, so the index rises with the radius, the opposite of theirs; see products P17e |
 
 ## 3. Grids, stepping, budgets, threading
 

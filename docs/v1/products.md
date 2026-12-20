@@ -8435,6 +8435,57 @@ P17d as built (2026-12-20): the air blast, `products/BlastWave`, `BlastHarm` and
   Vulcanian's blast energy, the buried share, one blast per band, the harm, the push, the
   impact, the faces, what is not modelled, and the caps.
 
+P17e as built (2026-12-20), in part: conduit wall collapse, `physics/WallStability`.
+
+- The model: Aravena et al. 2018, read in full with their supplement (fetched for this step from
+  Nature's open page). Kirsch's stresses at the wall of a vertical hole, on the Mogi–Coulomb
+  envelope (their Table S7, after Al-Ajmi & Zimmerman 2006, **verify**: not read).
+- `collapsePa` gives the least magma pressure that holds the wall, for each order of the three
+  stresses. `index` gives max(P_collapse − P) over the conduit and the band where it is
+  positive. `criticalRadiusM` widens the radius, the feed's overpressure held, until the index
+  is no longer positive.
+- Two corrections to the supplement:
+  - The table heads the column "collapse occurs if P ≥ P_collapse". The value is the least
+    pressure that holds the wall (their own text), so the wall collapses where P < P_collapse.
+  - Case 3 (σθ ≥ σr ≥ σz) prints 12(G² + b′AG) under the root. Solving the criterion in that
+    order gives 12(G² − b′AG). The test checks all three cases against the envelope.
+- Not built: the wall check in the run, the widening, the lithics and the pulsing. The reason
+  is a gap in the conduit model, measured here:
+  - Typhon's fragmented column weighs (1 − φf) ρ g and hangs from the air's pressure at the
+    vent. It is not choked, so a wider, faster flow does not raise the pressure in the upper
+    conduit, as it does in their model.
+  - With their Table S8 wall and no pore pressure (their Fig. 1 matches that), a 5 km dacite
+    conduit (65 wt % SiO₂, 850 °C, 4.5–6.5 wt % water, 115–135 MPa at the inlet) has an index
+    of −2.9 to −4.4 MPa at every radius from 2.5 to 80 m. It never collapses. A rhyolite
+    (75 wt %) gives −2.3 to −4.5 MPa.
+  - The index rises slightly with the radius, and the fragmentation level deepens (2143 m at
+    2.5 m, 2806 m at 80 m for 5.5 wt % at 125 MPa). Theirs falls with the radius: a dacite needs
+    more than 20 m.
+  - With hydrostatic pore pressure every such conduit collapses at every radius (index +10 to
+    +22 MPa). The search then stops only where the flow changes regime, at 3–4 km.
+  - So the plan's tests (dacite unstable under about 20 m, rhyolite's critical radius larger)
+    cannot pass on this profile, and wiring it in would widen conduits to kilometres or not at
+    all.
+- Cost measured: one drain solve 0.1–0.7 ms; a search that ends 2–7 ms. Wired in, it would need
+  its own budgeted part.
+- Tests: `WallStabilityTest`.
+  - The three cases on the Mogi–Coulomb envelope to 1e-9 of σv over a grid of stress states;
+    a lower pressure fails and a higher one holds.
+  - Their wall: P_collapse 1.3 MPa at 1 km, 7.3 MPa at 2 km and 13.3 MPa at 3 km (their Fig. 1
+    reads about 0, 10 and 16). Pore pressure weakens it.
+  - An open hole over a standing column collapses from where the wall needs more than the air
+    down past the level, until the magma's weight holds it.
+  - A stable conduit keeps its own radius.
+- Owner question 7, recommended answer taken (owner: pending review): Aravena et al. 2018's
+  wall collapse replaces Macedonio et al. 1994. Macedonio and Al-Ajmi & Zimmerman are still
+  wanted (REQUESTS.md).
+- Owner question (new), recommendation recorded (owner: pending review): give the fragmented
+  column a choked exit and an expanding mixture (as their 1D model has) before the wall check
+  is wired. This is conduit physics, so it belongs to track 가 with the other conduit items. The
+  wiring (widen to the critical radius over the band, lithics as wall volume × the rock's
+  density through the launcher, pulsing where no radius holds) follows it.
+- Thresholds rows added for the criterion, the index, the search and the unwired check.
+
 ### P18: lava tubes, voids, skylights, inflation
 
 - Goal: drained tubes stay hollow; flows inflate.
