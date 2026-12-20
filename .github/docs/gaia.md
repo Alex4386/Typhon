@@ -49,6 +49,10 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
   your head keeps you safe until it breaks. `bombs.apparentHitArea` sets how large a target is.
 - **Steam blasts.** When boiling ground water throws off its sealed cap, the crater's rock flies out
   as bombs and lands around it.
+- **Air blasts.** When a dome's plug blows out, or water and magma explode near the surface, a
+  pressure wave runs out from the vent. Near it the wave hurts players and mobs and throws them
+  away; being thrown against a wall hurts most. Farther out it breaks the windows that face the
+  vent, and closer in doors and masonry (`effects.blastHarm`, `effects.blastGlass`).
 - **Flank vents.** A dike that comes up away from the main vent opens a vent there, as a fissure
   along the dike. Narrow parts of the fissure freeze first, until one crater is left. When the vent
   freezes shut and no reservoir lies under it, the vent is removed; its lava stays.

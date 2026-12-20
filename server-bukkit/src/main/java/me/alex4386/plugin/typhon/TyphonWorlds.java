@@ -324,6 +324,7 @@ public final class TyphonWorlds implements Listener {
                 }
                 effects = drainEffects(runtime);
                 if (world != null) TyphonBombHits.drain(world, runtime);
+                if (world != null) TyphonBlasts.drain(world, runtime);
                 if (world != null) TyphonEffects.drainIgnitions(world, runtime);
                 if (!TyphonMultithreading.isPaperMultithread || world == null) {
                     if (world != null && steam != null) steam(world, steam);
