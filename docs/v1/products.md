@@ -8555,6 +8555,60 @@ P18b as built (2026-12-20): heat from the stream to the tube's roof, and the Kes
 - Papers (D39): Keszthelyi 1994 thesis chapter 5 and appendix A.1.1 read again. Shah & London
   1978 not read (REQUESTS.md); Kerr 2001 not available.
 
+P18c as built (2026-12-20): drained tubes freeze hollow, the ledger keeps the void, and the passage
+setting (D9).
+
+- A cell that freezes under a roof with headspace freezes hollow. What is left of the melt lines
+  the floor (over the veneer), the void stays, and the roof's rock stands over it. The column's
+  height is the roof's top.
+- The old shortcut is gone: the roof no longer closes onto the floor when its cell freezes, and the
+  last of the melt freezing onto a roof no longer takes the roof away.
+- How the void is drawn:
+  - A void of a block or more: the blocks whose centres lie in it are air, under at least the top
+    block, which is the roof.
+  - A lower void, at least `display.tubePassageMin` high, with `display.tubePassages` on: one
+    block. Inside the rock where the column stands two blocks or more; else the floor block is
+    carved, under a one-block roof, so the column keeps the height its lava showed. That roof
+    stands ahead of its rock: the residual is negative, as for ash shown ahead of its thickness.
+  - The floor is carved only where it is natural ground when the rock is written (a convert to
+    air). A block a player built is never carved: the roof stands on it, the void is not drawn.
+- `DepositLedger.lavaFroze` takes the void: the blocks it is drawn as (`voidBaseY`, `voidTopY`,
+  `NO_Y` where none is drawn), its height `voidM` and the roof's thickness `tubeRoofM`. The void is
+  no deposit: the lava's layer is its rock only. A column keeps one void; lava over it later leaves
+  it. `deposit.ground` format 5.
+- `lava.cells` format 5: a frozen cell keeps the blocks its void is drawn as until it is written.
+- `LavaField.drain` (a pond draining back into its vent) uses the same roof rule: a crust that stands
+  as a tube roof stays over the void; a weaker one sinks to a glaze as before.
+- Inspect: slots `tubeVoidM` and `tubeRoofM`, from the molten tube, the frozen cell waiting to be
+  written, or the ledger at the cached floor. The lava line ends with "tube: … void under a … roof".
+- Settings: `display.tubePassages` (on) and `display.tubePassageMin` (1 m), per volcano.
+- Results: the benchmark channel roofed by hand after three hours (0.3 m of melt made crust, 1.5 m of
+  headspace), its supply ended, run for forty days: all 24 roofed cells froze hollow, with voids of
+  1.44–1.5 m under roofs of 0.87–2.47 m, each drawn as a passage in its floor block. Most of the
+  melt did not drain: it froze onto the roofs' undersides, which the booking above keeps as
+  headspace.
+- Owner questions, recommended answers taken (owner: pending review):
+  - Question 1: a void lower than a block goes inside the rock where the column stands two blocks
+    or more, else into the floor block under a one-block roof; never a block a player built.
+  - Question 2: `display.tubePassageMin` defaults to 1 m.
+- Plan deviations:
+  - The plan's test "a tube drains and freezes" uses a hand-roofed channel, as the P18b benchmark
+    does; tubes on the P18a stepped ramp pond behind each step and freeze full.
+  - The floor carve is decided when the rock is written, not when the cell freezes: a column that is
+    closed at the freeze then gets the same blocks as one written at once.
+- Tests: `LavaTubeTest` (the drained channel: air in the void, lava rock over it, ground under it,
+  the ledger and inspect agree; a drained pond with the setting on, off, under its threshold, over a
+  built floor, and under a crust too thin to stand; a void of a block or more at true scale and a
+  lower one inside two blocks of rock). `LavaStoreTest` (a tube frozen into a closed column, saved,
+  written after a restart equal to a direct run; the ledger keeps the void through a save).
+  `DepositLedgerTest` (the void round-trips; the lava's layer leaves out the void; lava over it
+  keeps it).
+- Failures: none new. The 18 lava failures from P16 fail with the same messages.
+  `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun` failed before and fails after,
+  with slightly different masses. The Keszthelyi benchmark (long) still passes. The tick guard was
+  not run here.
+- Papers (D39): none new; the passage threshold leans on Keszthelyi 1994 Table 5-1 (read).
+
 ### P19: lava underfill, laze, rootless and littoral cones
 
 - Goal: lava into caves; lava meeting the sea.
