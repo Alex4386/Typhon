@@ -8305,6 +8305,71 @@ P17b as built (2026-12-20): Vulcanian explosions from plug failure, `plumbing/Vu
 - Thresholds rows added for the failure, the unload, σ_m, the gas, the launch, the duration,
   the energy, the step and the refill.
 
+P17c as built (2026-12-20): dome collapse, `products/DomeCollapse`.
+
+- The model: Voight & Elsworth 2000 (read in full again for this step, all four pages). A
+  sector of the dome (ξ = 90°) slides on a planar basal plane that rises at α from the
+  sector's toe; F_s is their equation, summed over the lava field's columns. The sweep looks
+  at 8 sectors and planes from 6° to 84°; the lowest F_s is the critical one.
+- Strength: their own values. The hot core has c 0.5 MPa and φ 25°; the carapace (the lava
+  field's crust) c 0 and φ 60°.
+- Gas: `plumbing/CarapaceGas`. The pressure under the plug (0 without one) diffuses from a
+  cavity of the conduit's radius into a hemispherical shell. The shell's outer radius is the
+  pile's equivalent hemisphere. The solution is exact (images early, Fourier series late).
+  Pressure changes add up (Duhamel), at most 16 kept. Saved with the conduit.
+- κ = k E/μ with their 0.1 mD and 10 GPa and the conduit's gas viscosity: about 3e3 m²/day.
+- Shaking: the plug's largest slip acceleration (now kept by `DomePlug`), spread as 1/r from
+  the plug's margin to the block's centre, only in the step of the slip.
+- Where F_s ≤ 1 the block's lava is taken off the field (`LavaField.remove`). Of each
+  column, the part within the crust becomes talus of the dome's own kind at the toe. The rest
+  is the hot core: it goes to `Pdc.collapse`, a new public entry, as a dense source at the toe.
+  It enters with its fall to the toe less the plane's friction, over its slide time.
+- New event `PlumbingEvent.DomeCollapse`.
+- The dome now weighs on the plug: `DomePlug.loadPa` is the lava standing over the vent, set
+  each step. It raises the static and failure limits by the same amount, so the cycle is
+  unchanged. A collapse unloads the plug and can let the gas break it (P17b).
+- Cost: a dome is looked at only when woken (its height at the vent, its gas, a slip). A look
+  is a snapshot of at most 65 × 65 columns, then 320 planes, then the removal, each piece in
+  the products budget. `volcano.json` format 10.
+- Deviations from the plan:
+  - Strength is not from `RockTable.hoekBrown`. The rock table's intact-rock cohesion is
+    several MPa and would hold any dome. Voight & Elsworth's assumed values are used instead.
+  - κ does not use `conduit.permeability` (1e-11 m², the rising foam's): it would make the
+    gas reach the steady state at once. Their dome-rock values are used.
+  - The plan's "hot threshold" is the crust: molten cells are above the solidus anyway, and
+    frozen dome rock is ground, which nothing removes yet.
+  - The shaking is the plug's own acceleration, not a magnitude–distance law (none read).
+    Drumbeats of Iverson's baseline peak at 1.8e-3 m/s², about 2e-4 g: they never bring a
+    dome down. Other quakes do not shake the dome yet.
+  - The dome-collapse shortcut (`conduit.domeViscosity`, `VentOutput.domeCollapseKgPerS`)
+    is not deleted. Guided Pelean starts are solved on it, and the classifier does not see
+    the new collapses. Owner question below.
+  - The 0.1 g shaking of fig. 3 is given in the test, not made by the plug.
+- Measured (`DomeCollapseTest`, their dome b 200 m, a 15 m):
+  - F_s 1.18 unpressurised (fig. 2 shows about 1.47), 1.09 at 5 MPa, 0.99 at 10 MPa, on a
+    plane at 36–40°. Their block's geometry is not fully given; ours stands less.
+  - A carapace (c 0, φ 60°) fails on planes steeper than 60°, F_s = tan φ/tan α.
+  - Fig. 3 (10 MPa, κ 1e3 m²/day, δ 0.1 g, α 34°): F_s falls over days and reaches 1 at
+    2.5 days (theirs about 4).
+  - In a lava field: a settled rhyolite dome (25 m) without gas only sheds carapace from its
+    steep margin (1.3 m³ as talus). Under 12 MPa a sector goes, 2976 m³, most of it hot core;
+    removed = talus + core to 1e-9. A look in pieces of 50 units ends as one in one go, bit
+    for bit.
+- Tests: `DomeCollapseTest` (new); `DomePlugTest` gains the dome's load (same drumbeats,
+  limits up by the load, a weak plug fails once unloaded). `VulcanianTest`,
+  `PlumbingDomeLoadTest`, `ConduitRecordTest`, `WorldFilesTest`, `PlumbingPdcTest`,
+  `PdcApplyTest`, `CoarseSprintTest`, `PhreatomagmaticTest`, `CampaignTest` and
+  `SubsurfaceRuntimeTest` pass. `FissureTest` (1) and `PlumbingBombsTest` (3) fail as they did
+  before the step.
+- Owner question (new), recommended answer recorded (owner: pending review): delete the
+  dome-collapse shortcut in the step that lets the classifier count `DomeCollapse` events as
+  the vent's density currents, so that guided Pelean starts are served by real collapses.
+  Until then a stiff exit still loses its shortcut share, and the dome it builds can also
+  collapse.
+- Thresholds rows added for the sector block, the clamp, ξ and the search, the strengths,
+  the gas and κ, the history, the shaking, the dome rule, the wake, the snapshot, the talus
+  and the hot core's entry.
+
 ### P18: lava tubes, voids, skylights, inflation
 
 - Goal: drained tubes stay hollow; flows inflate.
