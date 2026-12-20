@@ -7485,6 +7485,14 @@ Step review-fixes (2026-12-20): findings of the review of the steps above.
   test gives 23 % at 10³ and 29 % at 10⁴ kg s⁻¹ m⁻¹. Corrected. Its numerical constants (64
   steps in ln P, Newton's 30 iterations, tolerance, derivative step and floor) are named in the
   code and have their own row now.
+- A surface read that the bombs started was often never taken. `BombField.World.onDisk` asks for
+  the four corners around a column, then the bomb reads its height from a terrain tile and never
+  touches those patches. The read stayed in `LayerStore.reading` for good, with its payload. After
+  four such reads every later request failed: bomb plans, terrain tiles, density currents and the
+  plumbing's waits stalled for good. Now `SurfaceModel.onDisk` takes up a read that is in
+  (`LayerStore.takeIfRead`; a patch parses in well under a millisecond). Test:
+  `SurfaceModelTest.askingWhetherPatchesAreOnDiskLeavesNoReadUntaken` (before, the fifth region was
+  on disk for good).
 
 ### P16: domes emerge in `LavaField`
 

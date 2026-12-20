@@ -194,6 +194,16 @@ public final class LayerStore<R> {
     }
 
     /**
+     * Takes up a region whose {@link #request requested} read is in, parsing it on the caller: for a caller that asks
+     * whether a region is on disk but may read it through another way, or not at all. A read nobody takes would keep its
+     * place among the {@link #READS_IN_FLIGHT} and its payload for good. Does nothing for a region not read.
+     */
+    public void takeIfRead(long regionKey) {
+        java.util.concurrent.CompletableFuture<byte[]> f = reading.get(regionKey);
+        if (f != null && f.isDone()) entry(regionKey);
+    }
+
+    /**
      * Works off a queue of regions an engine wants in memory: each is {@link #request requested}, and
      * those read are handed to {@code load} (which takes them up) while the budget lasts. The others
      * go back to the queue, in order, for the next step. One region read is taken up (or a piece of

@@ -41,6 +41,28 @@ class SurfaceModelTest {
         assertEquals(1, surface.loaded());
     }
 
+    /**
+     * Asking whether patches are on disk takes up each read that is in: reads that nobody took filled the reads in flight,
+     * and every patch asked after them was on disk for good (review of step reopen-reads).
+     */
+    @Test
+    void askingWhetherPatchesAreOnDiskLeavesNoReadUntaken(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        me.alex4386.typhon.core.store.StoreIo io = me.alex4386.typhon.core.store.StoreIo.inline((level, message) -> {});
+        int regions = 8;
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            SurfaceModel surface = new SurfaceModel(store);
+            for (int r = 0; r < regions; r++) surface.observe(r * 256 + 10, 10, 80 + r, false);
+            store.save();
+        }
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            SurfaceModel surface = new SurfaceModel(store);
+            for (int round = 0; round < 2; round++) {
+                for (int r = 0; r < regions; r++) assertFalse(surface.onDisk(r * 256 + 10, 10), "region " + r + ", round " + round);
+            }
+            for (int r = 0; r < regions; r++) assertEquals(80 + r, surface.topY(r * 256 + 10, 10, 63));
+        }
+    }
+
     @Test
     void theSurfaceIsWhatWasObservedElseTheNearestElseTheFallback() {
         SurfaceModel surface = new SurfaceModel(null);

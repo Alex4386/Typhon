@@ -119,10 +119,16 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
 
     /**
      * Whether what is known of the column is on disk and not read yet: its read is then started off
-     * the world's thread, and asking for the column now would wait for the disk.
+     * the world's thread, and asking for the column now would wait for the disk. A read that is in is
+     * taken up at once (a patch parses in well under a millisecond): callers ask this for columns they
+     * may then read through the terrain's tiles, or not at all, and a read left untaken would hold its
+     * place among the reads in flight for good.
      */
     public boolean onDisk(int x, int z) {
-        return !patches.request(key(x, z));
+        long key = key(x, z);
+        if (!patches.request(key)) return true;
+        patches.takeIfRead(key);
+        return false;
     }
 
     /** Whether the block column is the one its column cell is observed through. */
