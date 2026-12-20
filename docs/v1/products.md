@@ -9790,6 +9790,63 @@ Owner decision taken as recommended (owner: pending review):
 - Q3, thermal pressurisation: built in P22 as substep d. It feeds the pore pressure that both FS
   and the S8 failure test read.
 
+#### As built, P22e
+
+The search now shows itself: an inspect layer, flank lines in the forecast, and a failure record for
+P23. Quake loading is not applied.
+
+What it gives (`products/flank/FlankStability`):
+
+- `lowestAt(x, z)`: the search whose grid holds a column with the lowest F there. `Map.volumeM3`
+  gives the volume of that surface.
+- `flanks(uid)`: each compass flank's least stable surface (F, volume, area), least stable first.
+  Flanks are the search's octants, named "east flank" to "north-east flank".
+- `FlankFailure` (new): when a volcano's critical surface falls below F = 1 as a result is applied.
+  It holds the sphere, F, slip direction, volume, area, weight, column count and width, the mass's
+  centre in blocks and the flank. It goes to `WorldRuntime`'s products events; Fabric announces it
+  and Paper logs it.
+- A failure is told once. The volcano tells another only after its critical F has come back to 1 or
+  above; P23 taking the mass off is what will do that. Nothing writes blocks, and no command forces
+  a failure (D16).
+
+Presentation:
+
+- Inspect layer `flank` with slots `flankF` and `flankVolumeM3`, `VisualProtocol` 13. The line gives
+  F and the volume above the surface, "(failing)" below 1. The bar and the overlay ramp are 1/F, so
+  failing ground is brightest. The Fabric HUD and the Paper tool needed no change: they draw every
+  layer the same way.
+- `Forecast.Flank` and `Forecast.withFlanks`: the forecast reply lists "Flank: north flank, F 1.08,
+  0.3 km3 …", least stable first, and gives them as `flanks` in its data. They are a list of their
+  own, not stressed zones: a zone is a group of stress cells, a flank entry a slip surface.
+
+Measured:
+
+- `FlankStabilityTest`, the 300 m cone at 30° (λ 0.125): intact F 2.318, every octant has a
+  surface, least stable first. Altered through (Reid et al. 2001's highly altered class, as
+  `FlankInputs` maps it) and saturated to the ground: F 0.900, one failure told. Searched again
+  while it still fails: no second one. Back above 1 and below again: a second one.
+- `InspectorTest`: the layer gives the search's F at a sampled flank column; the slots give the same
+  line over the wire; the forecast's flanks come least stable first.
+- `VisualProtocolTest` and the Fabric game test: the layer and its slots round-trip at version 13.
+
+Deviations and limits:
+
+1. Quake loading is off. k_eq = 0.5 PGA/g (Hynes-Griffin & Franklin 1984) needs a peak ground
+   acceleration from magnitude and distance; there is no ground-motion model in the code, and
+   GL-84-13 is still in the paper requests. Bishop's equations already take k_eq. The plan's test
+   "a quake raises F only for that event" is not written.
+2. Only the global critical surface can fail. Two flanks below 1 at once give one failure, the
+   lower one.
+3. `PlumbingEvent` is unchanged: the failure is a products event, not a plumbing one, as lahars
+   and glacial floods are.
+
+Owner decisions taken as recommended (owner: pending review):
+
+- Q4, quake loading: off and flagged until a ground-motion model and Hynes-Griffin & Franklin 1984
+  are read.
+- Q5, F < 1 before P23: publish a `FlankFailure`, with the inspect layer and the forecast, and write
+  no blocks. P23 adds the avalanche, scar and blast. No manual forcing (D16).
+
 ### P23: debris avalanche and lateral blast
 
 - Goal: flank failure runs out; unloading blasts.
