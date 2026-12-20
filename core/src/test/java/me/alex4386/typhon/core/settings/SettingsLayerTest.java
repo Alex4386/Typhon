@@ -44,7 +44,7 @@ class SettingsLayerTest {
         assertEquals(1, volcano.get(Settings.SPEED_HEAT_CONDUCTION));
         assertEquals(1, volcano.get(Settings.SPEED_HYDROTHERMAL));
         assertEquals(1, volcano.get(Settings.SPEED_GAS_DIFFUSION));
-        assertEquals(100, volcano.get(Settings.SPEED_SUCCESSION));
+        assertEquals(10, volcano.get(Settings.SPEED_SUCCESSION));
         assertEquals(1000, volcano.get(Settings.SPEED_WEATHERING));
         assertFalse(volcano.enabled(Settings.WORLD_BIOME_CHANGES));
         for (Setting s : Settings.all()) assertFalse(s.check(Settings.INHERIT) == null && s != Settings.SCALE_DATUM_Y,
@@ -69,15 +69,15 @@ class SettingsLayerTest {
 
     @Test
     void minusOneClearsAndFollowsTheParentAgain() {
-        global.set(Settings.SPEED_SUCCESSION, 50);
-        volcano.set(Settings.SPEED_SUCCESSION, 20);
-        assertEquals(20, volcano.get(Settings.SPEED_SUCCESSION));
-        assertTrue(volcano.set(Settings.SPEED_SUCCESSION, -1).applied());
-        assertEquals(50, volcano.get(Settings.SPEED_SUCCESSION));
-        global.set(Settings.SPEED_SUCCESSION, 75);
-        assertEquals(75, volcano.get(Settings.SPEED_SUCCESSION), "live again after the override is cleared");
-        global.set(Settings.SPEED_SUCCESSION, Settings.INHERIT);
-        assertEquals(100, volcano.get(Settings.SPEED_SUCCESSION));
+        global.set(Settings.SPEED_HYDROTHERMAL, 50);
+        volcano.set(Settings.SPEED_HYDROTHERMAL, 20);
+        assertEquals(20, volcano.get(Settings.SPEED_HYDROTHERMAL));
+        assertTrue(volcano.set(Settings.SPEED_HYDROTHERMAL, -1).applied());
+        assertEquals(50, volcano.get(Settings.SPEED_HYDROTHERMAL));
+        global.set(Settings.SPEED_HYDROTHERMAL, 75);
+        assertEquals(75, volcano.get(Settings.SPEED_HYDROTHERMAL), "live again after the override is cleared");
+        global.set(Settings.SPEED_HYDROTHERMAL, Settings.INHERIT);
+        assertEquals(1, volcano.get(Settings.SPEED_HYDROTHERMAL));
         assertTrue(global.overrides().isEmpty());
     }
 
@@ -117,14 +117,14 @@ class SettingsLayerTest {
         assertFalse(global.resolve(Settings.SCALE_TIME).inherited());
         assertEquals(3.6, global.resolve(Settings.SCALE_TIME).parentValue(), "the built-in is the global layer's parent");
 
-        world.set(Settings.SPEED_SUCCESSION, 100);
-        volcano.set(Settings.SPEED_SUCCESSION, 20);
-        r = volcano.resolve(Settings.SPEED_SUCCESSION);
+        world.set(Settings.SPEED_HYDROTHERMAL, 100);
+        volcano.set(Settings.SPEED_HYDROTHERMAL, 20);
+        r = volcano.resolve(Settings.SPEED_HYDROTHERMAL);
         assertEquals(Level.VOLCANO, r.source());
         assertEquals("etna", r.sourceName());
         assertFalse(r.inherited());
         assertEquals(100, r.parentValue());
-        assertEquals("speed.succession = 20 × (set on this volcano; parent says 100)", r.describe());
+        assertEquals("speed.hydrothermal = 20 × (set on this volcano; parent says 100)", r.describe());
         assertEquals(Settings.all().size(), volcano.resolveAll().size());
     }
 

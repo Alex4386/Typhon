@@ -277,7 +277,7 @@ class CommandTreeTest {
         assertTrue(run(console, "typhon settings world w speed.succession 20").ok());
         assertEquals(20, v.settings.get(Settings.SPEED_SUCCESSION));
         assertTrue(run(console, "typhon settings world w speed.succession inherit").ok());
-        assertEquals(100, v.settings.get(Settings.SPEED_SUCCESSION));
+        assertEquals(10, v.settings.get(Settings.SPEED_SUCCESSION));
     }
 
     /** Cl and F are magma inputs like the rest: the site's until set, kept when the supply is computed again, and saved. */

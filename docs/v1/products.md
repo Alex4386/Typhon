@@ -7935,6 +7935,45 @@ Taken from the P20 plan's recommended answers; they bind the later substeps.
   `DepositGroundSnapshotTest` (the plants round trip, whole and in pieces), `AshDepositsTest` (15 cm
   under a shown 10 m block kill the cryptogams only).
 
+#### As built, P25b
+
+- `core/succession/Succession`: a pure, allocation-free model. A caller fills one reused `Site`.
+- Cover of a killed life form: `1 − exp(−m(d)·(k·τ/τ_L)²)`.
+  - τ: effective age (`speed.succession` × time since the form's clock started) less the
+    amelioration lag, 3 years for vascular plants (del Moral & Wood 1993: 2-7), none for
+    cryptogams.
+  - τ_L: 25, 50, 100 and 300 years for cryptogams, herbs, shrubs and trees (calibration).
+  - k: substrate × climate. Substrate classes from the top layer: lava 1, coarse tephra 1,
+    fine ash and density-current deposits 2, debris 2, and the old ground of a disturbance-only
+    entry 4 (vascular plants; cryptogams 1 everywhere). All flagged.
+  - Climate: season share × Q10 2 per 10 K of growing-season warmth over 15 °C × moisture from
+    biome downfall (squared for vascular plants). Calibration.
+  - m(d), seed rain near survivors, distance in metres:
+    - herbs 1 + 18.4 m / d, capped at 81.8 / 4.24 (Fuller & del Moral 2003 Table 3; every bin
+      within 5 %);
+    - shrubs and trees an exponential with the same peak, 0.5 m and 65 m (flag);
+    - cryptogams none (spores).
+- Clock of each form: the later of its death and the time the top deposit's base cooled below its
+  heat limit (54, 43, 52, 52 °C after Smathers & Mueller-Dombois 1974), solved by bisection on
+  the ledger's erf slab.
+- Shown stage: the highest killed form whose `StateHash` number is below its cover. Forms still
+  standing are left to the world. `Succession.advance` never lowers the stored stage.
+- Tree line, growing season from a sinusoidal year (half-range 15 K) around the biome's annual
+  mean at the block's elevation (6.5 K/km), less a cooling hook for P24 (0 for now):
+  - trees need 6.4 °C ± 0.7 K (a hash band) and 94 days with a daily mean of at least 0.9 °C
+    (Körner 2012);
+  - herbs and shrubs need 45 days (Körner 2012 for herbs; shrubs flagged).
+  - Taiga (2.2 °C) has an 11.2 °C season and grows trees; grove (−7.7 °C) does not.
+- Anchors checked in `SuccessionTest`: Sakurajima (herbs over half at 47 years, forest at 475),
+  Kamchatka 4.2× slower, Ksudach lichens ahead of herbs at 87 years, Mount St. Helens dry lava
+  under 10 % herbs at 2000 years.
+- `speed.succession`: world scope, default 10 (D38, owner decision 2).
+  - `SettingsLayerTest` now uses `speed.hydrothermal` for its volcano-level examples.
+  - The default checks in `SettingsLayerTest`, `CommandTreeTest` and `TyphonGameTest` say 10.
+- Tests: `SuccessionTest` (10^4 steps against one jump, monotone in time, Fuller Table 3 within
+  10 %, the heat gate, survivors, the tree line ±300 m, vanilla seasons, ×10 speed at a tenth of
+  the time, the anchors).
+
 #### Owner decisions, P25 (owner: pending review)
 
 Taken from the P25 plan's recommended answers; they bind the later substeps.

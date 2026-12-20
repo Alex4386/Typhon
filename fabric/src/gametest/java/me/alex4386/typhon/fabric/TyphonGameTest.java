@@ -186,7 +186,7 @@ public class TyphonGameTest {
                 && loaded.core.mode() == volcano.core.mode()
                 && loaded.core.ventMagma("main").equals(volcano.core.ventMagma("main")), "state survives the save");
         server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession inherit");
-        helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 100, "-1 follows the parent again");
+        helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 10, "-1 follows the parent again");
 
         server.getCommands().performPrefixedCommand(source, "volcano gametest stop");
         helper.assertTrue(loaded.conduit() == null && !loaded.erupting(), "stop closes the conduit");

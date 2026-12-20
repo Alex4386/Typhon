@@ -94,8 +94,13 @@ public final class Settings {
             "Speed of hydrothermal circulation and alteration");
     public static final Setting SPEED_GAS_DIFFUSION = speed("gasDiffusion", 1,
             "Speed of gas moving through the ground");
-    public static final Setting SPEED_SUCCESSION = speed("succession", 100,
-            "Speed of vegetation returning to new ground");
+    /**
+     * Speed of vegetation succession (P25). World scope: the plants it moves belong to the world's deposit ledger, not
+     * to a volcano (owner decision P25.2, pending review). 10 (decision D38): forest back on new lava in 100-300 years
+     * takes 10-30 years of world time, a few months of uptime on the 72× clock.
+     */
+    public static final Setting SPEED_SUCCESSION = register(Setting.number("speed.succession", Apply.LIVE, Scope.WORLD,
+            0, 1_000_000_000, 10, "×", "Speed of vegetation returning to new ground"));
     public static final Setting SPEED_WEATHERING = speed("weathering", 1000,
             "Speed of rock weathering to soil");
 
