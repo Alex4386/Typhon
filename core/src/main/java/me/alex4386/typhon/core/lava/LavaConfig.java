@@ -45,6 +45,12 @@ public class LavaConfig {
      * length is far longer than a tube, so this is the low side. 0 = the stream gives the crust no heat.
      */
     public double streamNusselt = 4.86;
+    /**
+     * How fast melt running with a free surface in a tube with headspace cuts its floor (m/s). 10 cm/day, observed in
+     * Kilauea's tubes (Kauahikaua et al. 1998, read only as cited by Kauahikaua et al. 2003, USGS PP1676 ch. 6).
+     * Flagged: a calibration, to be replaced by Kerr 2001's thermal erosion from the stream's heat. 0 = no tube cuts.
+     */
+    public double tubeDowncutMPerS = 0.1 / 86400;
     /** Conductivity (W/m/K) and volumetric heat capacity (J/m³/K) of the ground under the flow. */
     public double groundConductivityWPerMK = 2, groundHeatCapacityJPerM3K = 2.4e6;
     /** Water temperature (°C). The air and ground temperature is the world's ({@code LavaWorld.ambientC}). */

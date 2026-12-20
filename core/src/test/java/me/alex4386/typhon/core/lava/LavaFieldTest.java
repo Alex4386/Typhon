@@ -74,8 +74,9 @@ class LavaFieldTest {
 
     static void assertConserved(LavaField field, TerrainWorld world) {
         LavaField.Stats stats = field.stats();
-        assertEquals(stats.eruptedM3(), stats.pendingM3() + stats.fieldM3() + stats.solidifiedM3() + stats.droppedM3() + stats.removedM3(),
-                1e-6 * stats.eruptedM3(), "erupted = waiting at the vent + standing + rock + taken off as another product");
+        assertEquals(stats.eruptedM3() + stats.erodedM3(),
+                stats.pendingM3() + stats.fieldM3() + stats.solidifiedM3() + stats.droppedM3() + stats.removedM3(), 1e-6 * stats.eruptedM3(),
+                "erupted + cut from tube floors = waiting at the vent + standing + rock + taken off as another product");
         assertEquals(stats.solidifiedM3(), field.scale.blocksToCubicMetres(stats.placedBlocks()) + stats.residualM3(),
                 1e-6 * stats.eruptedM3(), "rock = blocks + what is thinner than a block");
         assertEquals(stats.placedBlocks() - stats.waitingBlocks(), world.rockPlaced, "every block of rock counted is in the world");

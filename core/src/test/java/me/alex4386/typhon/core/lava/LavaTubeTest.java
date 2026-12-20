@@ -33,8 +33,8 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Tube roofs in the lava field (products P18a, P18b, P18c): when a crust stands over headspace, when it falls in, the
- * heat the stream under it gives it, and the hollow rock a drained tube leaves.
+ * Tube roofs in the lava field (products P18a to P18d): when a crust stands over headspace, when it falls in, the
+ * heat the stream under it gives it, the hollow rock a drained tube leaves, and the floor a tube with headspace cuts.
  */
 class LavaTubeTest {
     /** One block = 10 m: the scale the tube width of 4 m is a sub-grid width at. */
@@ -673,5 +673,184 @@ class LavaTubeTest {
             assertTrue(DepositLedger.solid(lined.kind(0, 102, 0)), "the roof");
             assertEquals(BlockKind.AIR, lined.kind(0, 103, 0));
         }
+    }
+
+    // ---- downcutting and inflation (P18d) ----
+
+    /**
+     * The benchmark's channel ({@link #channelFloor}) fed 3 m³/s of liquidus basalt that goes on, its tube cutting at
+     * {@code rate} (m/s). At three hours the cells from {@code from} to {@code to} are roofed by hand as in {@link
+     * #drainedChannel}: 0.3 m of melt becomes their crust, 1.5 m over the melt left, and their floors then (m, over Y 0)
+     * go into {@code ground} by x. The run ends {@code hours} later.
+     */
+    static LavaField cuttingChannel(TerrainWorld world, double rate, int from, int to, int hours, double[] ground) {
+        LavaConfig config = unbounded();
+        config.tubeDowncutMPerS = rate;
+        return cuttingChannel(world, LavaTubeTest::channelFloor, config, from, to, hours, ground);
+    }
+
+    /**
+     * {@link #cuttingChannel} on a channel whose floor (in blocks) is {@code floor} by x, with {@code config}. A cell whose
+     * melt is under a metre is roofed with a third of it.
+     */
+    static LavaField cuttingChannel(TerrainWorld world, java.util.function.IntToDoubleFunction floor, LavaConfig config, int from,
+            int to, int hours, double[] ground) {
+        LavaField field = new LavaWorld(new WorldReads(world)).field(1, "main", config, TEN, LavaFieldTest.settings(), 0, 0);
+        double block = TEN.metresPerBlock();
+        for (int x = 1; x <= SINK; x++) {
+            double y = floor.applyAsDouble(x);
+            int base = (int) Math.floor(y);
+            field.lava.deposits.lavaFroze(x, 0, base, 0, (y - base) * block, 0, block, field.lava.ambientC(x, 0), 0, -1e9, 0,
+                    HOT.silicaWt(), BlockKind.BASALT, false);
+        }
+        field.source(0, 0, 3, HOT);
+        int tick = 10;
+        for (int t = 0; t < (3 + hours) * HOUR; t += tick) {
+            if (t == 3 * HOUR) {
+                for (int x = from; x <= to; x++) {
+                    LavaField.Cell c = field.lava.columns.get(Keys.column(x, 0));
+                    double crust = Math.min(0.3, (c.h - c.crust) / 3), melt = c.h - crust;
+                    c.crust = crust;
+                    c.roof = melt + 1.5;
+                    ground[x] = c.base * TEN.metresPerBlock() + c.veneer;
+                    field.wake(c);
+                }
+            }
+            field.lava.advance(world, tick);
+            field.step(world, tick);
+            field.drain(SINK, 0);
+        }
+        return field;
+    }
+
+    /** How far a cell's floor is below where it was ({@code ground} by x, m). */
+    static double cutM(LavaField.Cell c, double[] ground) {
+        return ground[c.x] - (c.base * TEN.metresPerBlock() + c.veneer);
+    }
+
+    @Test
+    void aTubeWithHeadspaceCutsItsFloorAtItsRateAndAFlatFullTubeInflatesWithoutCutting() {
+        assertEquals(0.1 / 86400, new LavaConfig().tubeDowncutMPerS, 1e-18, "10 cm/day (Kauahikaua et al. 1998)");
+        // 0.5 m an hour instead of 10 cm a day, so that two hours show it; the 4 m tube cuts 0.4 of its 10 m cell's floor
+        double rate = 0.5 / HOUR, share = new LavaConfig().tubeWidthM / TEN.metresPerBlock(), twoHours = rate * share * 2 * HOUR;
+        TerrainWorld world = channel();
+        double[] ground = new double[SINK + 1];
+        LavaField field = cuttingChannel(world, rate, 1, KNEE - 1, 2, ground);
+        double cut = 0;
+        int tubes = 0;
+        for (int x = 1; x < KNEE; x++) {
+            LavaField.Cell c = field.lava.columns.get(Keys.column(x, 0));
+            String at = "at x " + x + ": cut " + cutM(c, ground) + " m, roof " + c.roof + " m over " + (c.h - c.crust) + " m of melt";
+            assertTrue(c.rock < 0, "molten " + at);
+            cut += cutM(c, ground);
+            if (!(c.roof > 0)) continue; // its roof fell in or the tube filled: it cut only while it had headspace
+            tubes++;
+            // it cuts while its melt runs: at most the rate over the two hours; near the vent, where the melt runs on
+            // without a pause, the rate over the two hours (farther down the stream comes in pulses)
+            assertTrue(cutM(c, ground) > 0 && cutM(c, ground) <= twoHours + 1e-4, "the floor dropped by the rate " + at);
+            if (x <= 5) assertEquals(twoHours, cutM(c, ground), 0.01 * twoHours, "the rate " + at);
+        }
+        assertTrue(tubes >= 20, tubes + " tubes with headspace");
+        // the last runs out onto the open channel, which does not cut: no deeper than that bed (its base level)
+        LavaField.Cell last = field.lava.columns.get(Keys.column(KNEE - 1, 0)), open = field.lava.columns.get(Keys.column(KNEE, 0));
+        assertTrue(cutM(last, ground) <= ground[KNEE - 1] - (open.base * TEN.metresPerBlock() + open.veneer) + 1e-9,
+                "the tube's end cut " + cutM(last, ground) + " m");
+        assertEquals(cut * TEN.columnAreaM2(), field.stats().erodedM3(), 1e-6 * field.stats().erodedM3(), "the cut rock joined the melt");
+        assertConserved(field, world);
+
+        // the same run again is the same, bit for bit
+        TerrainWorld again = channel();
+        assertEquals(field.stateHash(), cuttingChannel(again, rate, 1, KNEE - 1, 2, new double[SINK + 1]).stateHash());
+
+        // A flat trough fed by its vent under a crust that holds: the tube stays full, inflates and cuts nothing.
+        LavaConfig config = unbounded();
+        config.tubeDowncutMPerS = rate;
+        TerrainWorld flat = troughWorld();
+        LavaField full = LavaFieldTest.field(flat, config, LavaFieldTest.SCALE);
+        full.source(0, 0, 0.5, HOT);
+        LavaFieldTest.run(full, flat, 30 * MINUTE);
+        full.source(0, 0, 0.1, HOT);
+        List<LavaField.Cell> cells = new ArrayList<>();
+        for (LavaField.Cell c : full.lava.columns.values()) if (c.field == full && c.rock < 0) cells.add(c);
+        assertEquals(12, cells.size(), "the trough is covered");
+        double[] before = new double[cells.size()];
+        for (int i = 0; i < cells.size(); i++) {
+            LavaField.Cell c = cells.get(i);
+            c.crust = Math.min(0.5, c.h / 2); // riding on the melt; it spans a 4 m tube as a beam over 0.2 m
+            before[i] = c.base * LavaFieldTest.SCALE.metresPerBlock() + c.topM();
+            full.wake(c);
+        }
+        LavaFieldTest.run(full, flat, 2 * HOUR);
+        for (int i = 0; i < cells.size(); i++) {
+            LavaField.Cell c = cells.get(i);
+            String at = "at x " + c.x + " z " + c.z + ": top " + before[i] + " to " + (c.base * LavaFieldTest.SCALE.metresPerBlock() + c.topM())
+                    + " m, roof " + c.roof + ", melt " + (c.h - c.crust);
+            assertTrue(c.rock < 0, "molten " + at);
+            // a flat bed is its own base level: at most a frozen film on it is taken up, never the rock under it
+            assertTrue(c.veneer >= -1e-9, "its floor is not cut " + at + ", veneer " + c.veneer + " m");
+            assertTrue(c.base * LavaFieldTest.SCALE.metresPerBlock() + c.topM() > before[i] + 0.1, "it inflated " + at);
+        }
+        assertTrue(full.stats().erodedM3() < 1e-3 * 12 * LavaFieldTest.SCALE.columnAreaM2(), "a flat tube cuts nothing: "
+                + full.stats().erodedM3() + " m³ of films");
+        assertConserved(full, flat);
+    }
+
+    /**
+     * The benchmark's channel to x 24, then a flat basin three blocks lower to the ocean entry at {@link #SINK}: a tube that
+     * ends at x 24 runs out over a cliff into the lava ponded in the basin.
+     */
+    static double cliffFloor(int x) {
+        return x < KNEE ? channelFloor(x) : channelFloor(KNEE - 1) - 3;
+    }
+
+    static TerrainWorld cliff() {
+        return new TerrainWorld((x, z) -> z == 0 && x >= 0 && x <= SINK ? (int) Math.floor(cliffFloor(x)) : 300);
+    }
+
+    @Test
+    void aTubeThatCutsThroughItsFloorBlockMovesDownOntoTheBlockUnderIt() {
+        // a tube at the lip of a cliff, over 8 m of veneer on its floor block, cutting while its melt runs, for four hours:
+        // down through blocks, to the floor of the basin it runs out into. Its melt at the lip is thin, so the tube is a
+        // metre wide and a roof a third of the melt spans it; its floor drops 100 m an hour, the cell's 10 m an hour.
+        double rate = 100.0 / HOUR, block = TEN.metresPerBlock();
+        LavaConfig config = unbounded();
+        config.tubeDowncutMPerS = rate;
+        config.tubeWidthM = 1;
+        TerrainWorld world = cliff();
+        int x = KNEE - 1;
+        double[] ground = new double[SINK + 1];
+        LavaField field = cuttingChannel(world, LavaTubeTest::cliffFloor, config, x, x, 4, ground);
+        assertEquals(198.8 * block, ground[x], 1e-3, "on the veneer, under a film at most");
+        LavaField.Cell c = field.lava.columns.get(Keys.column(x, 0));
+        String at = "base " + c.base + ", veneer " + c.veneer + " m, roof " + c.roof + " m, shown " + c.shown + ":";
+        for (int y = c.base - 1; y <= 200; y++) at += " " + y + " " + world.kind(x, y, 0);
+        assertTrue(c.rock < 0 && c.roof > 0, "still a tube " + at);
+        assertTrue(c.base < 198, "it moved down through its floor block " + at);
+        assertTrue(c.veneer > -block && c.veneer <= 0, "what it cut into the block it stands on is its veneer " + at);
+        assertTrue(cutM(c, ground) <= rate / 10 * 4 * HOUR + 1e-4, "cut " + cutM(c, ground) + " m " + at);
+        double basin = cliffFloor(KNEE) * block;
+        assertTrue(c.base * block + c.veneer >= basin - 1e-6, "no deeper than the basin it runs out into " + at);
+        // the column: the ground under it, its lava from the lowest block it cut up, air over it
+        assertEquals(BlockKind.ROCK, world.kind(x, c.base, 0), at);
+        assertTrue(c.base + c.shown >= 198, at);
+        for (int y = c.base + 1; y <= c.base + c.shown; y++) {
+            BlockKind kind = world.kind(x, y, 0);
+            assertTrue(kind == BlockKind.LAVA || kind == BlockKind.MOLTEN_CRUST, "lava in block " + y + " " + at);
+            assertTrue(field.holds(x, y, 0), "the field's lava in block " + y + " " + at);
+        }
+        assertEquals(BlockKind.AIR, world.kind(x, c.base + c.shown + 1, 0), at);
+        assertEquals(198 - c.base, world.converted, "each floor block it cut through was turned to lava");
+        assertEquals(field.stats().erodedM3(), cutM(c, ground) * TEN.columnAreaM2(), 1e-6 * field.stats().erodedM3());
+        assertConserved(field, world);
+
+        // a floor a player built is never cut through (G6): the cut stops at it
+        TerrainWorld built = cliff();
+        built.place(x, 198, 0, BlockKind.BUILT);
+        LavaField over = cuttingChannel(built, LavaTubeTest::cliffFloor, config, x, x, 4, ground);
+        LavaField.Cell b = over.lava.columns.get(Keys.column(x, 0));
+        assertEquals(198, b.base);
+        assertEquals(-block, b.veneer, 1e-6, "cut through the veneer and down to the bottom of the block, no further");
+        assertEquals(BlockKind.BUILT, built.kind(x, 198, 0));
+        assertConserved(over, built);
     }
 }

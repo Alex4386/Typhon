@@ -65,7 +65,10 @@ import java.util.PriorityQueue;
  *       crust's weight counts in the head (inflation). A roof that no longer spans its tube falls in: a
  *       skylight. A tube that drains or freezes under its roof freezes hollow: the melt left lines its floor,
  *       the void stays, and the roof's rock stands over it. The deposit ledger keeps the void; a void lower
- *       than a block is drawn as a one-block passage where {@code display.tubePassages} says so (D9).
+ *       than a block is drawn as a one-block passage where {@code display.tubePassages} says so (D9). Melt that runs
+ *       with a free surface under a roof cuts the tube's floor ({@link TubeRoof#cutM}, 10 cm/day): the eroded rock
+ *       joins the melt ({@link Stats#erodedM3}), and a tube that cuts through its floor block moves down onto the
+ *       block under it. A full tube does not cut; it inflates.
  *   <li><b>Stopping</b>: a cell is rock once its core is at the solidus or its crust has reached the
  *       floor. Nothing else stops lava: no timers, no dice.
  *   <li><b>Deposit</b>: by real volume. Frozen lava raises the column by the whole blocks it makes
@@ -96,7 +99,9 @@ import java.util.PriorityQueue;
  * a tube that freezes keeps its headspace and only what is left of the melt lines the floor; the stream's
  * heat to a crust has the laminar Nusselt number of a fully developed duct whatever the speed, and
  * none where the melt did not move in its last update (flagged until Kerr 2001); there is no viscous
- * heating; the whole core of a column has one temperature, so the
+ * heating; a tube cuts its floor at a fixed rate whatever its heat (Kerr 2001's thermal erosion not read), the eroded
+ * rock joins the melt at the solidus, and the ground's heat books and the deposit ledger's layers under the floor are
+ * not told of what it cut; the whole core of a column has one temperature, so the
  * ground chills it as a whole instead of freezing a basal layer; heat mixes by temperature, not
  * enthalpy, when lava moves; a sleeping cell does not notice a neighbour of another field freezing
  * until that rock is written.
@@ -128,14 +133,20 @@ public final class LavaField {
     /** Heat that turns a kilogram of sea water into steam, apart from warming it to the boil (J/kg). */
     private static final double WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
     private static final int OPEN = 0, WALL = 1, UNREAD = 2;
-    public static final int FORMAT = 3;
+    public static final int FORMAT = 4;
 
     static final class Cell {
         final int x, z;
-        /** Y of the floor block the lava stands on, and the blocks of water that stood on it. */
-        final int base, water;
-        /** Frozen lava on the floor block that no block shows (m): the real ground is this much higher. */
-        final double veneer;
+        /**
+         * Y of the floor block the lava stands on, and the blocks of water that stood on it. A tube that cuts through its
+         * floor block moves down onto the one under it ({@link TubeRoof#cutM}).
+         */
+        int base, water;
+        /**
+         * Frozen lava on the floor block that no block shows (m): the real ground is this much higher. Below 0 where a tube
+         * has cut into its floor block, down to −1 block, when the cell moves down.
+         */
+        double veneer;
         LavaField field;
         /**
          * Lava in the column, crust included (m); core temperature (°C); crust (m); SiO2 (wt%); seconds lava
@@ -148,6 +159,18 @@ public final class LavaField {
          * or no tube). While it is above 0 the melt is below it: {@code h - crust < roof}.
          */
         double roof;
+        /**
+         * The melt under the roof had headspace when the cell's update began: it runs with a free surface, and cuts its
+         * floor ({@link TubeRoof#cutM}). A full tube's crust that lets melt go for an instant, until the cell is fed
+         * again within the same sweep, does not count.
+         */
+        boolean freeSurface;
+        /**
+         * How far the ground under the cell stands over the lowest ground its melt went to in its last update (m); 0 where
+         * the melt went nowhere lower. A tube cuts its floor only where its stream runs down its bed, and no deeper than
+         * the bed it runs out onto ({@link TubeRoof#cutM}).
+         */
+        double fall;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
         /**
@@ -243,7 +266,7 @@ public final class LavaField {
 
     /**
      * Where the volume is and how far the lava got.
-     * {@code eruptedM3 = pendingM3 + fieldM3 + solidifiedM3 + droppedM3 + removedM3}, and
+     * {@code eruptedM3 + erodedM3 = pendingM3 + fieldM3 + solidifiedM3 + droppedM3 + removedM3}, and
      * {@code solidifiedM3 = placedBlocks × m³ per block + residualM3}.
      *
      * @param eruptedM3 everything handed to the field so far
@@ -270,12 +293,14 @@ public final class LavaField {
      * @param steamKgPerS water boiled off by lava in water over the last internal step
      * @param skippedSeconds physical time given up because the field could not keep up: it is this far
      *     behind the world for good (0 for a field the budget never held back for long)
+     * @param erodedM3 rock that tubes cut from their floors and took into their melt (products P18d)
      */
     public record Stats(double eruptedM3, double pendingM3, double fieldM3, double solidifiedM3, double residualM3,
             double droppedM3, long placedBlocks, long waitingBlocks, int waitingCells, int cells, int activeCells,
             int sleepingCells,
             double lengthM, double areaM2, double seconds, double lagSeconds, double steamKgPerS,
-            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds, double drainedM3, double removedM3) {}
+            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds, double drainedM3, double removedM3,
+            double erodedM3) {}
 
     /**
      * The pile of molten lava standing over a column, as an observer would measure a dome: the lava's thickness at the
@@ -324,6 +349,8 @@ public final class LavaField {
     private double drainedM3;
     /** Molten lava taken off as another product ({@link #remove}), m³: it erupted, so it stays in {@link #eruptedM3}. */
     private double removedM3;
+    /** Rock a tube cut from its floor and took into its melt ({@link TubeRoof#cutM}), m³: volume that did not erupt. */
+    private double erodedM3;
     /** Changes to the cells outside a step ({@link #drain}, {@link #remove}): with the step count, when a {@link #pile} is stale. */
     private long edits;
     /** The last {@link #pile} read, where, at which step and edit, and the walk's own count and queue (reused). */
@@ -339,6 +366,8 @@ public final class LavaField {
     private double standingM;
     private long placedBlocks, waitingBlocks, steps, calls;
     private int liveCells, waitingCells, cursor, sleepCount, ceiling = Integer.MAX_VALUE, updates, written;
+    /** The lowest block of the world, as {@link #ceiling} is the highest lava may show in; {@code Integer.MIN_VALUE} for none. */
+    private int bottom = Integer.MIN_VALUE;
     private boolean inSweep;
     /** Cooling sub-steps since the field was made: a cell update is one, the turn of a sleeping cell may be several. */
     long coolCalls;
@@ -487,8 +516,10 @@ public final class LavaField {
     private int ahead;
 
     private void run(HostWorld world, double elapsed) {
-        int top = (world != null ? world : lava.reads.world()).maxY();
+        HostWorld host = world != null ? world : lava.reads.world();
+        int top = host.maxY(), low = host.minY();
         ceiling = top == HostWorld.UNKNOWN ? Integer.MAX_VALUE : top - 1;
+        bottom = low == HostWorld.UNKNOWN ? Integer.MIN_VALUE : low;
         stepStart = seconds;
         ahead = world == null ? (int) Math.clamp(Math.ceil(elapsed / dt), 1, 4) : 0;
         if (world != null) {
@@ -598,8 +629,9 @@ public final class LavaField {
 
     /** One internal step of a cell in the sweep. */
     private void update(Cell cell) {
-        cell.drive = cell.shear = 0;
+        cell.drive = cell.shear = cell.fall = 0;
         cell.asked = false;
+        cell.freeSurface = cell.roof > 0;
         boolean moved = false;
         if (!solid(cell)) {
             moved = flow(cell);
@@ -827,6 +859,7 @@ public final class LavaField {
             }
             receive(to, out[k] * share, cell.t, cell.silica, cell.crystals, cell.porosity, cell.vent);
             moved += out[k] * share;
+            cell.fall = Math.max(cell.fall, cell.base * block + cell.veneer - (to.base * block + to.veneer));
         }
         if (moved <= 0) return false;
         cell.h -= moved;
@@ -944,6 +977,23 @@ public final class LavaField {
             melt += stirred;
             cell.crust -= stirred;
         }
+
+        // Melt that runs with a free surface under a roof cuts the tube's floor (Kauahikaua et al. 2003). The eroded rock
+        // joins the melt at the solidus, as a stirred crust does: the floor drops, the melt deepens by as much, and its
+        // surface and the roof stay where they were. Through the whole floor block, the cell moves down when it is written.
+        double cut = TubeRoof.cutM(cell, config.tubeDowncutMPerS, step, block, config.tubeWidthM);
+        if (cut > 0) {
+            enthalpy = (enthalpy * melt + heatCapacity * solidus * cut) / (melt + cut);
+            melt += cut;
+            cell.h += cut;
+            cell.roof += cut;
+            cell.veneer -= cut;
+            cell.fall -= cut;
+            standingM += cut;
+            erodedM3 += cut * area;
+        }
+        // through the whole floor block: asked again until it may move down (a frozen cell under it waits to be written)
+        if (TubeRoof.cuts(cell) && cell.veneer <= -block * (1 - 1e-9)) queue(cell);
 
         // Conduction into ground that has been warming for as long as lava has stood on it (this lava, and
         // what froze there shortly before): the half-space flux k ΔT / √(π κ t), integrated over this step.
@@ -1236,7 +1286,8 @@ public final class LavaField {
     }
 
     private int shownBlocks(Cell cell) {
-        double blocks = displayedM(cell.topM()) / block;
+        // a tube cut into its floor block stands that much lower: its top is where it was
+        double blocks = (displayedM(cell.topM()) + Math.min(0, cell.veneer)) / block;
         if (blocks < config.displayThresholdBlocks || cell.base >= ceiling) return 0;
         return (int) Math.clamp(Math.round(blocks), 1, Math.min(Integer.MAX_VALUE, (long) ceiling - cell.base));
     }
@@ -1280,11 +1331,13 @@ public final class LavaField {
             // frozen lava thinner than a block makes no block: the floor itself becomes lava rock, unless
             // lava that froze there before already made it so
             BlockKind floor = solid && blocks == 0 ? rock(cell, 0) : null;
-            boolean convert = floor != null && cell.veneer == 0;
+            boolean convert = floor != null && cell.veneer <= 0;
             // a drained tube's passage in the floor block
             boolean carve = solid && cell.voidLo == 0;
+            // a tube that cut through its floor block: the block goes and the cell moves down onto the one under it
+            boolean lower = !solid && sinks(cell);
             int cost = (solid || kind != cell.shownKind ? Math.max(blocks, cell.shown) : Math.abs(blocks - cell.shown))
-                    + (convert || carve ? 1 : 0);
+                    + (convert || carve || lower ? 1 : 0);
             if (written > 0 && written + syncAlters + cost > budget) break; // the rest keeps its place for the next step
             // through the world's writer a column taller than the allowance waits for a tick that has room for it,
             // unless no tick ever has (it is taller than the whole budget)
@@ -1311,6 +1364,10 @@ public final class LavaField {
                 continue;
             }
             cell.queued = false;
+            if (lower && carvable(world, cell)) {
+                lower(cell, kind);
+                blocks = shownBlocks(cell);
+            }
             BlockKind top = floor, shown = floor;
             if (convert) put(cell, 0, floor, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
             if (carve) {
@@ -1347,6 +1404,40 @@ public final class LavaField {
         } else {
             for (int i = 0; i < written; i++) writer.place(BlockWriter.LAVA, wx[i], wy[i], wz[i], wk[i], wm[i], wa[i]);
         }
+    }
+
+    /**
+     * Whether a molten cell's tube has cut through its whole floor block ({@link TubeRoof#cutM}) and may move down onto the
+     * block under it: within the world, and not onto lava of its own column that is not written yet.
+     */
+    private boolean sinks(Cell cell) {
+        return cell.veneer <= -block * (1 - 1e-9) && cell.below == null && (long) cell.base - 1 >= bottom;
+    }
+
+    /**
+     * Moves a cell whose tube cut through its floor block down onto the block under it (owner question 4 of P18, pending
+     * review). The floor block is converted to the lava shown ({@code kind}): only natural ground, as {@link #carvable}
+     * checked; never a player's block. The column's lava keeps its place in the world: its blocks are one more over the
+     * new floor, and what was cut beyond the old block stays with the cell as its veneer.
+     */
+    private void lower(Cell cell, BlockKind kind) {
+        put(cell, 0, kind, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
+        lava.held(cell, cell.shown, 0);
+        cell.base--;
+        cell.veneer += block;
+        if (cell.water > 0) cell.water++;
+        cell.shown++;
+        lava.held(cell, 0, cell.shown);
+        LavaCells.Region region = lava.cellRegion(cell.x, cell.base, cell.z);
+        if (region != cell.region) {
+            LavaCells.Region old = cell.region;
+            old.remove(cell);
+            lava.touch(old);
+            region.add(cell);
+        }
+        lava.touch(cell.region);
+        // the column's floor is lower: it is read again before anything asks for it
+        lava.reads.invalidate(cell.x, cell.z);
     }
 
     /** Alterations queued by the pass of {@link #sync} that is running: they share the tick's blocks with its lava. */
@@ -1579,7 +1670,7 @@ public final class LavaField {
         return new Stats(eruptedM3, pending, (standingM + expectedM) * area, solidifiedM3, residualM3, droppedM3,
                 placedBlocks, waitingBlocks + expectedBlocks, waitingCells + expectedFrozen, cells, active.size(),
                 liveCells - active.size(), lengthM,
-                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS, drainedM3, removedM3);
+                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS, drainedM3, removedM3, erodedM3);
     }
 
     /**
@@ -1869,13 +1960,13 @@ public final class LavaField {
      */
     public long stateHash() {
         long hash = 0x9E3779B97F4A7C15L;
-        hash = mix(hash, seconds, debt, eruptedM3, solidifiedM3, residualM3, groundLossJ, standingM, removedM3);
+        hash = mix(hash, seconds, debt, eruptedM3, solidifiedM3, residualM3, groundLossJ, standingM, removedM3, erodedM3);
         hash = mix(hash, coolCalls, placedBlocks, liveCells, active.size());
         for (int i = 0; i < liveCells; i++) {
             Cell c = molten(i);
-            hash = mix(hash, c.x, c.z, c.asleep ? 1 : 0, c.due);
-            hash = mix(hash, c.h, c.t, c.crust, c.roof, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ, c.crystals,
-                    c.porosity);
+            hash = mix(hash, c.x, c.z, c.base, c.asleep ? 1 : 0, c.due);
+            hash = mix(hash, c.h, c.t, c.crust, c.roof, c.veneer, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ,
+                    c.crystals, c.porosity);
         }
         return hash;
     }
@@ -1981,6 +2072,7 @@ public final class LavaField {
         totals.addProperty("droppedM3", droppedM3);
         totals.addProperty("drainedM3", drainedM3);
         totals.addProperty("removedM3", removedM3);
+        totals.addProperty("erodedM3", erodedM3);
         totals.addProperty("lengthM", lengthM);
         totals.addProperty("placedBlocks", placedBlocks);
         o.add("totals", totals);
@@ -2024,8 +2116,8 @@ public final class LavaField {
         if (Json.int32(origin, "x") != originX || Json.int32(origin, "z") != originZ)
             throw new IOException("lava field: saved with another origin");
         JsonObject totals = Json.object(o, "totals");
-        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "drainedM3", "removedM3", "lengthM",
-                "placedBlocks");
+        Json.keys(totals, "totals", "eruptedM3", "solidifiedM3", "residualM3", "droppedM3", "drainedM3", "removedM3", "erodedM3",
+                "lengthM", "placedBlocks");
         ArrayList<Source> read = new ArrayList<>();
         for (JsonElement e : Json.array(o, "sources")) {
             if (!e.isJsonObject()) throw new IOException("lava field: a source is not an object");
@@ -2051,6 +2143,7 @@ public final class LavaField {
         double erupted = Json.number(totals, "eruptedM3"), solidified = Json.number(totals, "solidifiedM3");
         double residual = Json.number(totals, "residualM3"), dropped = Json.number(totals, "droppedM3");
         double length = Json.number(totals, "lengthM"), drained = Json.number(totals, "drainedM3"), removed = Json.number(totals, "removedM3");
+        double eroded = Json.number(totals, "erodedM3");
         long placed = Json.integer(totals, "placedBlocks");
         seconds = clock;
         debt = owed;
@@ -2061,6 +2154,7 @@ public final class LavaField {
         droppedM3 += dropped;
         drainedM3 = drained;
         removedM3 = removed;
+        erodedM3 = eroded;
         placedBlocks += placed;
         lengthM = length;
         sources.addAll(read);

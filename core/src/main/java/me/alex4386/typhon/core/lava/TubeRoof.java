@@ -89,6 +89,31 @@ final class TubeRoof {
         return nusselt * conductivity * (coreC - solidusC) / (2 * meltM);
     }
 
+    /**
+     * Whether a cell's tube cuts its floor: melt of a vent ran down its bed in the cell's last update, with a free surface
+     * under a roof that stood over headspace since the update began. Kauahikaua et al. 2003 (USGS PP1676 ch. 6): tubes on
+     * slopes over a few degrees have headspace and cut down; tubes on flat ground stay full, overpressured and inflating,
+     * and do not. A stream cuts no deeper than the bed it runs out onto (its base level), so a flat bed is not cut, and a
+     * full tube's crust that lets melt go only until the cell is fed again in the same sweep has no free surface.
+     */
+    static boolean cuts(Cell cell) {
+        return cell.freeSurface && cell.roof > 0 && cell.vent && cell.shear > 0 && cell.fall > 0;
+    }
+
+    /**
+     * How far a tube lowers its cell's floor over {@code step} seconds (m, over the whole cell) where it {@link #cuts}: the
+     * tube's floor drops at {@code rate}, over the tube's width ({@link #spanM}) of the cell's. Never below the lowest bed
+     * its melt went to ({@link Cell#fall}), nor deeper than through its floor block (the veneer and one block), after which
+     * the cell moves down onto the block under it. The rate is Kauahikaua et al. 1998's 10 cm/day as Kauahikaua et al.
+     * 2003 cite it, a calibration, flagged until Kerr 2001's thermal erosion replaces it. Melting the rock costs the melt
+     * its latent heat, as Keszthelyi 1994 (thesis eq. 5.11) books thermal erosion: the eroded rock joins it at the solidus.
+     */
+    static double cutM(Cell cell, double rate, double step, double blockM, double tubeWidthM) {
+        if (!(rate > 0) || !cuts(cell)) return 0;
+        double share = Math.min(1, spanM(cell, blockM, tubeWidthM) / blockM);
+        return Math.max(0, Math.min(Math.min(rate * share * step, cell.fall), cell.veneer + blockM));
+    }
+
     /** Cells with a roof over headspace beyond {@code cell} in the direction k, up to {@link #MAX_SPAN_CELLS}. */
     private static int run(Cell cell, int k) {
         int n = 0;

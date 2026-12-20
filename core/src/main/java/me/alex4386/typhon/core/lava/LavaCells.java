@@ -83,7 +83,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public int version() {
-        return 5;
+        return 6;
     }
 
     @Override
@@ -304,7 +304,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
                 if (c.seq >= lava.sequence) lava.sequence = c.seq + 1;
             }
             if (base >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a cell outside its region");
-            if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0) || !(c.veneer >= 0)
+            if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0)
                     || !(c.uncooled >= 0) || !(c.crystals >= 0 && c.crystals <= 1) || !(c.porosity >= 0 && c.porosity < 1)
                     || !(c.roof >= 0) || c.roof > 0 && !(c.h - c.crust < c.roof)
                     || (c.voidLo < 0 ? c.voidHi != -1 || c.voidLo != -1 : c.voidHi < c.voidLo || c.voidHi >= Math.max(1, rock) || c.roof <= 0)
